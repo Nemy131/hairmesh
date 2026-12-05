@@ -4,10 +4,10 @@
 """Walls: one flat (optionally bulged) surface between two curves of a lock, from the lock's row table
 (hair-modeler.clean.html:2718-2830, 2861-2865, 8890)."""
 import math
+from math import sin as _sin
 
 from . import model as M
 from .crown import connT
-from .fdlibm import sin as _sin
 from .geom import ease, pointOnCurve, segPos   # noqa: F401 (segPos re-exported: it lives in geom to avoid an import cycle with crown.py)
 from .js import at, clamp, includes, js_max, js_or, js_sign, nullish, to_int32, truthy
 from .trace import br as _br, dec as _dec
@@ -116,7 +116,7 @@ def surfaceData(P, sf, T):
         w = B[k].clone().sub(A[k]); f = fade(k)
         for j in range(Mw):
             s = segPos(j / segs, sf.p, segs)
-            q = A[k].clone().addScaledVector(w, s).addScaledVector(nr[k], bulge * f * wd[k] * _sin(math.pi * s))   # Math.sin = fdlibm's (V8)
+            q = A[k].clone().addScaledVector(w, s).addScaledVector(nr[k], bulge * f * wd[k] * _sin(math.pi * s))
             if delta:
                 q.addScaledVector(delta[j], 1 - f)
             pos.append(q)

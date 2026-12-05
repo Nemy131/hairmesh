@@ -110,6 +110,49 @@ def _evens_part(P, items, order, cache):
     return [[items[k.id] for k in evs], _shapes(P, items, seen, cache)]
 
 
+def shell_set_fp(st):
+    """ours (lot 1.4c, item 3): what a Proxy shell's set (shell.shellSetsBuild) gives the locks taking it, by content —
+    every value it holds (a vector and a float by repr, a Lock by its key, the item by what the build reads of it:
+    scene._evenshell_sig) — as a digest; a value of another kind goes in by repr, which a new build changes: the set
+    then counts as changed (never kept by mistake)"""
+    from .model import Item
+    from .rowbase import Lock
+    from .scene import _evenshell_sig
+    from .vec3 import Vec3
+    out = []
+
+    def key(k):
+        return ('L', k.key) if isinstance(k, Lock) else ('s', repr(k))
+
+    def walk(v, depth):
+        if depth > 16:
+            out.append(('deep', id(v)))
+            return
+        if isinstance(v, Vec3):
+            out.append(('v', repr(v.x), repr(v.y), repr(v.z)))
+        elif isinstance(v, Lock):
+            out.append(('L', v.key))
+        elif isinstance(v, Item):
+            out.append(('item', v.id, json.dumps(_evenshell_sig(v), default=str, separators=(',', ':')) if v.type in ('shell', 'even') else None))
+        elif isinstance(v, dict):
+            out.append('{')
+            for k in sorted(v, key=key):
+                out.append(key(k))
+                walk(v[k], depth + 1)
+            out.append('}')
+        elif isinstance(v, (list, tuple)):
+            out.append('[')
+            for x in v:
+                walk(x, depth + 1)
+            out.append(']')
+        elif v is None or isinstance(v, (bool, int, float, str)):
+            out.append(repr(v))
+        else:
+            out.append(('other', type(v).__name__, repr(v)))
+    walk(st, 0)
+    return hashlib.blake2b(repr(out).encode(), digest_size=20).hexdigest()
+
+
 def global_part(P, sig, cache=None):
     """(project-wide part, guides list): the guides go into each component's part, with their hits on its curves.
     `cache`: the sample digests (ctx.HIST_SAMPLES), for the Proxy shell part"""

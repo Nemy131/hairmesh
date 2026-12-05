@@ -12,7 +12,7 @@
                   last one off while placing, Esc cancels, Enter (or the pie's Cut, HAIRMESH_MT_wall_cut_pie)
                   splits the wall in two along a new curve: one undo step, nothing before it.
 
-The data part is core/scissors.py (bit for bit with the original: tests/test_scissors_parity.py). Every operator has
+The data part is core/scissors.py (its tests: tests/test_scissors_parity.py). Every operator has
 a form that needs no viewport, for the tests and the stress test: hairmesh.cut_curves with the stroke in region
 pixels and the view's perspective matrix (or the hits themselves), hairmesh.wall_cut_apply with the cut as JSON."""
 import json
@@ -28,7 +28,7 @@ from ..core.raycast import Raycaster
 from ..core.selection import Selection
 from . import draw as drawmod, live, meshes, modal_keys, owner, pick, select, session
 from .coords import to_blender
-from .ops_draw import NAV_EVENTS
+from .drag import DragModal
 from .ops_select import PICK_CURVE_PX, View
 from .props import CUT_MODES
 
@@ -198,7 +198,7 @@ class HAIRMESH_OT_cut_curves(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class HAIRMESH_OT_scissors(bpy.types.Operator):
+class HAIRMESH_OT_scissors(DragModal, bpy.types.Operator):
     """Drag a line across the selected curves to cut them (a pie asks how); a click picks a curve, Shift adds it"""
     bl_idname = 'hairmesh.scissors'
     bl_label = 'HairMesh Scissors'
@@ -218,36 +218,7 @@ class HAIRMESH_OT_scissors(bpy.types.Operator):
             return {'PASS_THROUGH'}
         pending = None
         self.view = v; self.add = event.shift
-        self.x0, self.y0 = event.mouse_region_x, event.mouse_region_y
-        drawmod.overlay = ('line', self.x0, self.y0, self.x0, self.y0)
-        context.window_manager.modal_handler_add(self)
-        live.header(context.area, 'HairMesh Scissors (Curve)', CURVE_KEYS)
-        return {'RUNNING_MODAL'}
-
-    def _end(self, context):
-        drawmod.overlay = None
-        live.header(context.area, None)
-        if context.area is not None:
-            context.area.tag_redraw()
-
-    def cancel(self, context):
-        self._end(context)                                          # (Blender ends the modal itself: a window closed, a file loaded)
-
-    def modal(self, context, event):
-        x, y = event.mouse_region_x, event.mouse_region_y
-        if event.type == 'MOUSEMOVE':
-            drawmod.overlay = ('line', self.x0, self.y0, x, y)
-            context.area.tag_redraw()
-            return {'RUNNING_MODAL'}
-        if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-            self._end(context)
-            return self._release(context, x, y)
-        if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
-            self._end(context)
-            return {'CANCELLED'}
-        if event.type in NAV_EVENTS:
-            return {'PASS_THROUGH'}
-        return {'RUNNING_MODAL'}
+        return self.drag_begin(context, event, 'HairMesh Scissors (Curve)', CURVE_KEYS)
 
     def _release(self, context, x, y):
         global pending
@@ -276,7 +247,8 @@ class HAIRMESH_OT_scissors(bpy.types.Operator):
 
 
 def pick_curve_rmb(context, event, v):
-    """RMB in the Scissors' curve mode (5780): the curve under the cursor is picked (Shift adds). True: handled."""
+    """RMB in the Scissors' curve mode (5780): the curve under the cursor is picked, replacing the selection (Shift+RMB
+    is the pie, keymaps.py, so `event.shift` is never set here). True: handled."""
     ch = pick.pick_curve(v.curves(), v.project, event.mouse_region_x, event.mouse_region_y, v.px(PICK_CURVE_PX))
     if ch is None:
         return False
@@ -529,13 +501,9 @@ class HAIRMESH_OT_wall_cut(bpy.types.Operator):
         mx, my = event.mouse_x, event.mouse_y
         if not (r.x <= mx < r.x + r.width and r.y <= my < r.y + r.height):
             return True
-        if self.popup is not None:                                  # (the D that started the cut, still open: its buttons and sliders)
-            from .brush import popup_rect
-            pr = popup_rect(context, self.popup)
-            if pr is None:
-                self.popup = None
-            elif pr[0] <= mx < pr[0] + pr[2] and pr[1] <= my < pr[1] + pr[3]:
-                return True
+        from .brush import over_popup
+        if over_popup(self, context, mx, my):                       # (the D that started the cut, still open: its buttons and sliders)
+            return True
         for o in context.area.regions if context.area is not None else ():
             if o.type in ('TOOLS', 'UI', 'HEADER', 'TOOL_HEADER', 'ASSET_SHELF', 'ASSET_SHELF_HEADER') and o.width > 1 and o.height > 1 \
                     and o.x <= mx < o.x + o.width and o.y <= my < o.y + o.height:

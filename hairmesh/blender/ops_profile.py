@@ -12,7 +12,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import PropertyGroup
 
-from ..core import curves as CM, groups as G, modifier as MOD, tube as TB
+from ..core import curves as CM, modifier as MOD, tube as TB
 from . import deferred, live, owner, prefs, select, session
 from .coords import f32, field_same
 from .props import add_unit_twins, measure
@@ -174,18 +174,6 @@ PROFILE_ATTRS = frozenset(HairMeshProfileProps.__annotations__)
 
 # ---------------- operators ----------------
 
-def _finish(context, root, P, sel, report, msg):
-    select.store(context.scene.hairmesh, sel)
-    G.panelsRendered(P, sel.items[len(sel.items) - 1] if sel.items else None)   # onSelChange (the modifier's sheet: ensureTubeRef, ownProfs)
-    CM.rebuild_dirty(P)
-    session.save_project(root, P)
-    live.update(context, root)
-    select.redraw(context)
-    if msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
-
-
 def _targets(context):
     _r, P, sel = select.current(context)
     return [c for c in TB.modTargets(P, sel.items) if len(c.samples) >= 2] if P is not None else []
@@ -214,7 +202,7 @@ class HAIRMESH_OT_apply_modifier(bpy.types.Operator):
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
         sel.items = [t.id for t in made]; sel.anchors = []
-        return _finish(context, root, P, sel, self.report, msg)
+        return select.finish(context, root, P, sel, self.report, msg)
 
 
 class HAIRMESH_OT_save_profile_preset(bpy.types.Operator):
@@ -319,7 +307,7 @@ class HAIRMESH_OT_convert_tube(bpy.types.Operator):
         _r, _P, sel = select.current(context)
         sel.items = [e.id for e in made]; sel.anchors = []         # (6808: S.sel = the edges)
         live.touch(root, [i for i in P.items if i not in before and P.items[i].type == 'curve'])   # (S.surfDirty: the new lock)
-        return _finish(context, root, P, sel, self.report, msg)
+        return select.finish(context, root, P, sel, self.report, msg)
 
 
 class HAIRMESH_OT_tube_auto_radius(bpy.types.Operator):
@@ -337,7 +325,7 @@ class HAIRMESH_OT_tube_auto_radius(bpy.types.Operator):
         CM.rebuild_dirty(P)
         t.p = {**t.p, 'rRef': 0}; TB.ensureTubeRef(P, t); t.dirty = True
         _r, _P, sel = select.current(context)
-        return _finish(context, root, P, sel, self.report, None)
+        return select.finish(context, root, P, sel, self.report, None)
 
 
 class HAIRMESH_OT_tube_same_profile(bpy.types.Operator):
@@ -370,7 +358,7 @@ class HAIRMESH_OT_tube_same_profile(bpy.types.Operator):
             return {'CANCELLED'}
         Pp[self.k][:] = [list(q) for q in Pp[self.k - 1]]; t.dirty = True
         _r, _P, sel = select.current(context)
-        return _finish(context, root, P, sel, self.report, None)
+        return select.finish(context, root, P, sel, self.report, None)
 
 
 class HAIRMESH_OT_copy_modifier(bpy.types.Operator):
@@ -417,7 +405,7 @@ class HAIRMESH_OT_paste_modifier(bpy.types.Operator):
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
         sel.items = [t.id for t in made]; sel.anchors = []
-        return _finish(context, root, P, sel, self.report, msg)
+        return select.finish(context, root, P, sel, self.report, msg)
 
 
 class HAIRMESH_OT_set_mod_tab(bpy.types.Operator):
@@ -445,8 +433,8 @@ class HAIRMESH_OT_set_mod_tab(bpy.types.Operator):
 # ---------------- the D and the N: rows ----------------
 
 def page_widths(context):
-    """the widths of the three columns the two rows of pages share — Profile / Extra / Topology and, under Topology,
-    Cap / Fill / Density —: each as wide as the wider of its two texts, so the second row lines up under the first"""
+    """the widths of the three columns of Profile / Extra / Topology: each as wide as the wider of its text and the
+    text of the Topology page under it (Cap, Fill, Density), as before the Even and Shell pages came"""
     from .ops_topology import TOPO_TABS
     from .tool import item_need
 
@@ -456,9 +444,20 @@ def page_widths(context):
 
 
 def pages_row(context, items):
-    """a row of pages: a family of modes, joined (G14), in the columns of page_widths, the rest of the row empty (G12)"""
+    """a row of pages: a family of modes, joined (G14), in the columns of page_widths, the rest of the row empty (G12);
+    at most as many pages as there are columns (pages_rows lays out more)"""
     from .tool import cols
-    return cols(*((w, [it]) for w, it in zip(page_widths(context), items)), (None, []))
+    widths = page_widths(context)
+    assert len(items) <= len(widths), 'more pages than columns: pages_rows'
+    return cols(*((w, [it]) for w, it in zip(widths, items)), (None, []))
+
+
+def pages_rows(context, items):
+    """the rows of pages of a family with more pages than columns (the Topology's Cap / Fill / Density / Even / Shell):
+    as many rows as it takes, each in the columns of page_widths — the owner's rule: the pages line up under Profile /
+    Extra / Topology (lot 1.3b: a single row of five does not fit aligned, and a zip into one row dropped the last two)"""
+    n = len(page_widths(context))
+    return [[pages_row(context, items[i:i + n])] for i in range(0, len(items), n)]
 
 
 def mod_tab_row(context):

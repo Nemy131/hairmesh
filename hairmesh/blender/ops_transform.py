@@ -22,25 +22,27 @@ anchor alone (with no frozen handle) would turn it about itself: it keeps the ke
   - Enter or LMB confirm (one undo step; G of a single anchor ends in the weld pie when it lands near another, as the
     direct drag and the gizmo), Esc or RMB cancel (everything back, nothing written).
 
-The pivot of R and S is the gizmo's: the last selected anchor, or the center of the box of the items' anchors. The model changes through the gizmo's core
+The pivot of R and S is the gizmo's: the median point of the selected anchors (the original's, the last selected), or the center of the box of the items' anchors; G keeps its plane through the last selected anchor. The model changes through the gizmo's core
 (edit.gizmoMatrix / gizmoStep: positions from the start, frozen handles by the increment), so G along X typed 10 is the
 gizmo's arrow X moved 10 bit for bit, R about Z 30° its ring Z turned 30°, S along Y 1.5 its box Y at 1.5. The live
 walls follow with the debounce of the drag (live.schedule). A non-modal form (axis, local, plane, value, delta, scale,
 cancel) serves the tests and the stress test."""
 import math
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty
 from mathutils import Vector
 
-from ..core import curves as CM, edit, effects, weld as W
+from ..core import curves as CM, edit, thicken as TH
 from ..core.mat4 import applyQuaternion
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, errorlog, live, modal_keys, owner, select, session
 from .coords import f32, to_blender
 from .ops_draw import NAV_EVENTS
-from .ops_gizmo import MeshFollow, _Undo, blocked_reason, check_weld, commit_release, set_drag, targets
+from .ops_gizmo import ATTACH_TO, ONE_ANCHOR, SCALE_ONE_ANCHOR, MeshFollow, _Undo, attach_replay, blocked_reason, check_weld, commit_release, drag_weld_pool, find_weld, set_drag, still_why, targets   # noqa: F401 (the texts: the tests read them here)
 
 MODAL_KEYS = ((('LMB', 'Enter'), 'Confirm'), (('RMB', 'Esc'), 'Cancel'), (('X', 'Y', 'Z'), 'Axis (Twice: Local)'), (('Shift', 'X', 'Y', 'Z'), 'Plane'),
         (('Digits',), 'Type a Value'), (('Ctrl',), 'Snap'), (('Shift',), 'Precision'))
@@ -56,7 +58,6 @@ DIGITS = {'ZERO': '0', 'ONE': '1', 'TWO': '2', 'THREE': '3', 'FOUR': '4', 'FIVE'
           'NUMPAD_7': '7', 'NUMPAD_8': '8', 'NUMPAD_9': '9', 'PERIOD': '.', 'NUMPAD_PERIOD': '.'}
 NEED = ('Select anchors (click one, Shift+click adds, or drag a box), curves, walls or a group first: G / R / S then move, '
         "turn or scale them; with nothing of the HairMesh selected G / R / S stay Blender's")
-ONE_ANCHOR = 'Rotate needs 2 or more anchors: one anchor turns about itself'   # (lot 1.0.2, issue #1: effects.rotateActs)
 
 
 def in_view(context):
@@ -106,6 +107,15 @@ def proxy(st, mode, axis, value, plane=False):
     return pos, quat, sc
 
 
+def g_pivot(tg, mode):
+    """the targets of a move (G, E of anchors) with the pivot as before the median point of R and S (the close of lot
+    1.4c): on the last anchor selected — the plane the drag runs on, the line of an axis, the pixel size and the grid
+    step at its depth"""
+    if tg is not None and mode == 'translate' and tg.anchors and not tg.items:
+        tg.pivot = tg.anchors[len(tg.anchors) - 1].pos.clone()
+    return tg
+
+
 def pixel_size(context, root, pivot_world):
     """the model's units per region pixel at the pivot (None when the pivot is behind the view)"""
     from bpy_extras import view3d_utils
@@ -131,9 +141,13 @@ def snap(v, step):
 
 class _Transform:
     """the modal of G / R / S (one class per key, so Preferences > Keymap names them apart)"""
+
+    if TYPE_CHECKING:                                               # (the operator's own, from bpy.types.Operator)
+        report: Callable[..., Any]
     bl_options = {'REGISTER', 'UNDO'}
     mode = 'translate'
     title = None                                                    # (the header's name of the modal; None: LABEL[mode])
+    free_what = 'Free'                                              # (the header's word with no constraint)
 
     axis: EnumProperty(name='Axis', items=AXES, default='NONE', options={'SKIP_SAVE'})
     local: BoolProperty(name='Local', description='The local axes (the frame of the last anchor\'s curve and its groups), as the gizmo\'s Local', default=False, options={'SKIP_SAVE'})
@@ -143,6 +157,7 @@ class _Transform:
     axis_vector: FloatVectorProperty(name='Axis Vector', description='Rotate without an axis: the unit axis in the model\'s space', size=3, default=(0.0, 1.0, 0.0), options={'SKIP_SAVE'})
     scale: FloatVectorProperty(name='Scale', description='Scale without an axis: the factors along the model\'s x, y, z', size=3, default=(1.0, 1.0, 1.0), options={'SKIP_SAVE'})
     cancel_: BoolProperty(name='Cancel', description='Non-modal: apply, then cancel (the modal\'s Esc: everything back, no step)', default=False, options={'HIDDEN', 'SKIP_SAVE'})
+    attach_to: IntProperty(name='Attach To', description=ATTACH_TO, default=-1, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
@@ -153,11 +168,11 @@ class _Transform:
         if not select.has_any(context.scene.hairmesh):
             return NEED
         why = blocked_reason(context)
-        if why is None and cls.mode == 'rotate':
-            try:                                                    # (lot 1.0.2, issue #1: the tooltip says it too)
+        if why is None and cls.mode in ('rotate', 'scale'):
+            try:                                                    # (lot 1.0.2, issue #1; lot 1.4b, item 4: the tooltip says it too)
                 _r, P, sel = select.current(context)
-                if P is not None and not effects.rotateActs(P, select.gizmo_targets(P, sel)):
-                    why = ONE_ANCHOR
+                if P is not None:
+                    why = still_why(P, select.gizmo_targets(P, sel), cls.mode)
             except Exception:
                 pass
         return why or cls.__doc__
@@ -169,11 +184,12 @@ class _Transform:
         if v is None:
             return self.execute(context)
         sel = select.load(context.scene.hairmesh).prune(v.P)
-        tg = targets(v.P, sel, self.report)                         # (none: the reason in the status bar; the key stays ours)
+        tg = g_pivot(targets(v.P, sel, self.report), self.mode)    # (none: the reason in the status bar; the key stays ours)
         if tg is None:
             return {'CANCELLED'}
-        if self.mode == 'rotate' and not effects.rotateActs(v.P, tg):
-            self.report({'INFO'}, ONE_ANCHOR)                        # (no modal that turns nothing: the reason in the status bar, the key stays ours)
+        still = still_why(v.P, tg, self.mode) if self.mode in ('rotate', 'scale') else None
+        if still:
+            self.report({'INFO'}, still)                             # (no modal that turns or scales nothing: the reason in the status bar, the key stays ours)
             return {'CANCELLED'}
         self.view = v; self.P = v.P; self.sel = sel; self.writing = False
         self.tg = tg; self.anchors = tg.anchors
@@ -337,11 +353,14 @@ class _Transform:
             edit.followSurface(P, st.list, self.surface_d0, near)
         else:
             self.surface_d0 = None
+        if self.mode == 'translate' and not alt:
+            from .ops_gizmo import slide_held
+            slide_held(self.view, P, st.list)                       # (an attached end slides along its curve, or comes off)
         self.follow.show(self.M)
         edit.gizmoMoved(P, st)
         cand = None
         if self.mode == 'translate' and len(st.list) == 1:
-            cand = W.findWeldCandidate(P, st.list[0], self.view.anchors(self.sel), self.view.project)
+            cand = find_weld(self.view, P, st.list[0], drag_weld_pool(self.view, P, self.sel, st.list))
         drawmod.weld_cand = cand.id if cand is not None else None
         live.schedule(self.view.root.name)
         if self.mode == 'translate':
@@ -352,7 +371,7 @@ class _Transform:
 
     def _header(self, context):
         cons = self.cons
-        what = 'Free' if not cons else f'{"Plane Not " if cons[2] else ""}{cons[0]}{" Local" if cons[1] else ""}'
+        what = self.free_what if not cons else f'{"Plane Not " if cons[2] else ""}{cons[0]}{" Local" if cons[1] else ""}'
         if self.typed:
             val = f'[{self.typed}{UNITS[self.mode]}]'
         else:
@@ -436,9 +455,19 @@ class _Transform:
         if self.mode == 'rotate':
             edit.rotateOwnAxes(self.P, self.st, self.result[1])     # (the gizmo's release, 4653: the items' own axes turn with them)
         self.writing = True                                         # (from here an error leaves the text as the truth: `cancel`)
+        attached = None
+        if self.mode == 'translate' and len(self.st.list) == 1 and len(self.sel.anchors) == 1:
+            from .ops_gizmo import release_one
+            a = self.st.list[0]
+            attached = release_one(self.view, self.P, self.sel, self.st.list, self.report)   # (released over a curve: attached before the commit, one undo step)
+            start = next((s for x, s in self.undo.pos if x is a), None)
+            if attached is not None and start is not None:
+                self.attach_to = attached                           # (Adjust Last Operation: the move as it ended, on the curve, and attached again)
+                self.axis = 'NONE'; self.plane = False
+                self.delta = a.pos.clone().sub(start).toArray()
         commit_release(context, v.root, self.P, self.follow.baked)  # one undo step
         context.area.tag_redraw()
-        if self.mode == 'translate' and len(self.st.list) == 1 and len(self.sel.anchors) == 1:
+        if self.mode == 'translate' and len(self.st.list) == 1 and len(self.sel.anchors) == 1 and attached is None:
             check_weld(self.view, self.P, self.sel, self.st.list[0])
         return {'FINISHED'}
 
@@ -533,7 +562,7 @@ class _Transform:
     def execute(self, context):
         self.writing = False
         root, P, sel = select.current(context)
-        tg = targets(P, sel, self.report)
+        tg = g_pivot(targets(P, sel, self.report), self.mode)
         if tg is None:
             return {'CANCELLED'}
         anchors = tg.anchors
@@ -561,6 +590,10 @@ class _Transform:
         baked = edit.bakeMeshes(P, st, M) if st.meshes else []    # (the release, 4646)
         if self.mode == 'rotate':
             edit.rotateOwnAxes(P, st, r[1])
+        if self.mode == 'translate':
+            ids = attach_replay(P, anchors, self.attach_to)         # (Adjust Last Operation of a release that attached)
+            if ids:
+                live.touch(root, ids)
         self.writing = True
         commit_release(context, root, P, baked)
         select.redraw(context)
@@ -575,14 +608,14 @@ class HAIRMESH_OT_grab_anchors(_Transform, bpy.types.Operator):
 
 
 class HAIRMESH_OT_rotate_anchors(_Transform, bpy.types.Operator):
-    """Turn the HairMesh selection about the last anchor, or the center of the selected items (R): the angle about it on the screen; X / Y / Z lock an axis (again: local); type degrees; Ctrl: 5° steps; Shift: fine; Enter / LMB confirm, Esc / RMB cancel"""
+    """Turn the HairMesh selection about the median point of the selected anchors, or the center of the selected items (R): the angle about it on the screen; X / Y / Z lock an axis (again: local); type degrees; Ctrl: 5° steps; Shift: fine; Enter / LMB confirm, Esc / RMB cancel"""
     bl_idname = 'hairmesh.rotate_anchors'
     bl_label = 'HairMesh Rotate Selection'
     mode = 'rotate'
 
 
 class HAIRMESH_OT_scale_anchors(_Transform, bpy.types.Operator):
-    """Scale the HairMesh selection about the last anchor, or the center of the selected items (S): the distance to it on the screen; X / Y / Z one axis (again: local), Shift+X / Y / Z the two others; type a factor; Ctrl: 0.1 steps; Shift: fine; Enter / LMB confirm, Esc / RMB cancel"""
+    """Scale the HairMesh selection about the median point of the selected anchors, or the center of the selected items (S): the distance to it on the screen; X / Y / Z one axis (again: local), Shift+X / Y / Z the two others; type a factor; Ctrl: 0.1 steps; Shift: fine; Enter / LMB confirm, Esc / RMB cancel"""
     bl_idname = 'hairmesh.scale_anchors'
     bl_label = 'HairMesh Scale Selection'
     mode = 'scale'
@@ -635,6 +668,9 @@ class HAIRMESH_OT_extrude_anchor(_Transform, bpy.types.Operator):
             if not (hm.subtool == 'SELECT' and tool.is_active(context)):
                 cls.poll_message_set(EXTRUDE_KEY_OFF)
                 return False
+        if wall_target(context) is not None:
+            cls.poll_message_set(TH.NEED_ANCHOR)                    # (E on a wall: hairmesh.extrude_wall's; lot 1.4c, phase 2b)
+            return False
         return True
 
     @classmethod
@@ -650,7 +686,8 @@ class HAIRMESH_OT_extrude_anchor(_Transform, bpy.types.Operator):
         """the new anchors on the ends `picks`, the selection now (in memory: nothing written)"""
         self.sel0 = Selection(list(sel.items), list(sel.anchors)); self.root_ptr = root.as_pointer()
         self.ends_sections = edit.extrudeEndsSections(P, picks)    # (before the anchors are made: the lock as it is now)
-        self.made = [edit.extrudeEnd(P, c, a) for c, a, _start in picks]
+        self.marks = {}                                             # (the Apply Symmetry marks the new anchors take off: a cancel puts them back)
+        self.made = [edit.extrudeEnd(P, c, a, self.marks) for c, a, _start in picks]
         self.born = [(n, n.pos.clone()) for n in self.made]         # (where each was made: the end it came from)
         select.store(context.scene.hairmesh, Selection([], [n.id for n in self.made]))
         from . import tool
@@ -661,7 +698,7 @@ class HAIRMESH_OT_extrude_anchor(_Transform, bpy.types.Operator):
         if not made:
             return
         self.made = None
-        edit.extrudeUndo(P, made)
+        edit.extrudeUndo(P, made, getattr(self, 'marks', None))
         if select_back:
             select.store(context.scene.hairmesh, self.sel0)
 
@@ -745,7 +782,152 @@ class HAIRMESH_OT_extrude_anchor(_Transform, bpy.types.Operator):
         return r
 
 
-_CLASSES = (HAIRMESH_OT_grab_anchors, HAIRMESH_OT_rotate_anchors, HAIRMESH_OT_scale_anchors, HAIRMESH_OT_extrude_anchor)
+def wall_target(context):
+    """the wall E thickens with the selection now (thicken.target: a wall, or the two curves of one, no anchor), or None"""
+    try:
+        _r, P, sel = select.current(context)
+    except Exception:
+        return None
+    return TH.target(P, sel.items, sel.anchors) if P is not None else None
+
+
+class HAIRMESH_OT_extrude_wall(_Transform, bpy.types.Operator):
+    """Thicken the lock of the selected wall (E): its two curves are copied, the copies follow the mouse along the wall's normal and the walls that close the volume are made; anchors the two curves share (a pointed tip) stay shared. X / Y / Z lock an axis, Alt follows the head; Enter / LMB confirm, Esc / RMB cancel (nothing made)"""
+    bl_idname = 'hairmesh.extrude_wall'
+    bl_label = 'HairMesh Extrude Wall'
+    mode = 'translate'
+    title = 'Extrude Wall'
+    free_what = 'Normal'
+
+    # (ours, lot 1.4c, phase 2b, the owner's request: a flat lock's thickness in one gesture.) The wall's lock grows two
+    # curves and three walls (core/thicken.py), the new anchors become the selection, and the G modal moves them: along
+    # the wall's normal with no constraint, X / Y / Z an axis as G, Alt the head. One undo step on confirm; Esc / RMB, a
+    # confirm that moved nothing, an error or Blender ending the modal take them all away again (thicken.undo) and give
+    # back the selection of before, nothing written. E with anchors selected stays the extrude of anchors
+    # (hairmesh.extrude_anchor: its poll leaves a wall to this one, and this one's needs one).
+
+    @classmethod
+    def poll(cls, context):
+        if not owner.visible(context) or context.mode != 'OBJECT':
+            return False
+        if session.find_root(context) is None:
+            cls.poll_message_set('No HairMesh project in this scene')
+            return False
+        if in_view(context):
+            from . import tool
+            hm = context.scene.hairmesh
+            if not (hm.subtool == 'SELECT' and tool.is_active(context)):
+                cls.poll_message_set(EXTRUDE_KEY_OFF)
+                return False
+        if wall_target(context) is None:
+            cls.poll_message_set(TH.NEED)
+            return False
+        return True
+
+    def _grow(self, context, root, P, sel, w):
+        """the copies and the walls, the new anchors the selection now (in memory: nothing written)"""
+        self.sel0 = Selection(list(sel.items), list(sel.anchors)); self.root_ptr = root.as_pointer()
+        CM.rebuild_dirty(P)
+        self.normal = TH.normal(P, w)
+        self.made = TH.thicken(P, w)
+        self.born = [(n, n.pos.clone()) for n in self.made['anchors']]
+        select.store(context.scene.hairmesh, Selection([], [n.id for n in self.made['anchors']]))
+
+    def _drop(self, context, P, select_back=True):
+        made = getattr(self, 'made', None)
+        if not made:
+            return
+        self.made = None
+        TH.undo(P, made)
+        if select_back:
+            select.store(context.scene.hairmesh, self.sel0)
+
+    def _unmoved(self, context):
+        return self._cancel(context)                                # (copies on the curves they came from: a lock of no thickness)
+
+    def _reread(self, context, root):
+        _Transform._reread(self, context, root)
+        made = getattr(self, 'made', None)
+        self.made = None
+        P = session.get_project(root)
+        if made and any(i not in P.items for i in made['curves']):  # (the text was not written: the selection of before)
+            select.store(context.scene.hairmesh, self.sel0)
+
+    def _after_error(self, context):
+        live.update(context, self.view.root, commit=False)
+
+    def _gives_up(self):
+        return self.cancel_ or getattr(self, 'nothing', False)
+
+    def _compute(self, event):
+        n = getattr(self, 'normal', None)
+        if self.cons or n is None:
+            return _Transform._compute(self, event)                  # (X / Y / Z: as G)
+        st = self.st; typed = self._value()
+        if typed is not None:
+            d = typed
+        else:
+            unit = (self.ps or 1e-6) * 100                          # (100 px across the view)
+            s0 = self.view.project(st.pos); s1 = self.view.project(st.pos.clone().addScaledVector(n, unit))
+            if s0 is None or s1 is None:
+                return None
+            d = TH.dragAlong((self.m0.x, self.m0.y), (self.virt.x, self.virt.y), s0, s1, unit, self.ps or 1e-6, n.dot(self.cam) > 0)   # (the move along the normal's line on the screen; face on, up and down)
+            if event.ctrl:
+                d = snap(d, self.step)
+        return st.pos.clone().addScaledVector(n, d), st.quat.clone(), V3(1, 1, 1)
+
+    def invoke(self, context, event):
+        from .ops_select import View
+        if View.of(context) is None and (region := view_region(context)) is not None:
+            with context.temp_override(region=region):
+                return self._begin(context, event)
+        return self._begin(context, event)
+
+    def _begin(self, context, event):
+        from .ops_select import View
+        v = View.of(context)
+        if v is None:
+            return self.execute(context)
+        sel = select.load(context.scene.hairmesh).prune(v.P)
+        w = TH.target(v.P, sel.items, sel.anchors)
+        why = TH.NEED if w is None else TH.why(v.P, w)
+        if why is not None:
+            self.report({'INFO'}, why)                              # (no modal; the key stays ours)
+            return {'CANCELLED'}
+        self._grow(context, v.root, v.P, sel, w)
+        try:
+            r = _Transform.invoke(self, context, event)
+        except Exception:
+            self._drop(context, v.P); live.update(context, v.root, commit=False)
+            raise
+        if 'RUNNING_MODAL' not in r:
+            self._drop(context, v.P); live.update(context, v.root, commit=False)
+        return r
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        w = TH.target(P, sel.items, sel.anchors)
+        why = TH.NEED if w is None else TH.why(P, w)
+        if why is not None:
+            self.report({'INFO'}, why)
+            return {'CANCELLED'}
+        self.nothing = (self.axis == 'NONE' and not any(self.delta)) or (self.axis != 'NONE' and self.value == 0.0)
+        self._grow(context, root, P, sel, w)
+        try:
+            r = _Transform.execute(self, context)
+        except Exception:
+            if getattr(self, 'writing', False):
+                self._reread(context, root)
+            else:
+                self._drop(context, P)
+            live.update(context, root, commit=False)
+            raise
+        if 'FINISHED' not in r and getattr(self, 'made', None):
+            self._drop(context, P); live.update(context, root, commit=False)
+        return r
+
+
+_CLASSES = (HAIRMESH_OT_grab_anchors, HAIRMESH_OT_rotate_anchors, HAIRMESH_OT_scale_anchors, HAIRMESH_OT_extrude_anchor, HAIRMESH_OT_extrude_wall)
 
 
 def register():

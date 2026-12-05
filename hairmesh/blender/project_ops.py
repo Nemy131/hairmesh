@@ -33,10 +33,118 @@ def head_obj_text(root, ob, depsgraph):
     return obj_text(v, faces)
 
 
+def parent_to_root(root, ob):
+    """ours: the head mesh becomes a child of the root where it stays on screen (the parent inverse of Blender's
+    Ctrl+P, Object): moving, turning or scaling the root then takes it along, as it does the head an import makes.
+    Left as it is, returning False, when it has a parent already (a rig, another object: the tool header warns when
+    the two heads part, head_off), when it comes from a library, or when the root hangs below it (a loop)."""
+    if ob.parent is not None or ob.library is not None or ob.override_library is not None:
+        return False
+    up = root
+    while up is not None:
+        if up == ob:
+            return False
+        up = up.parent
+    try:
+        inv = root.matrix_world.inverted()
+    except ValueError:                                              # (a root scaled to nothing)
+        return False
+    ob.parent = root
+    ob.matrix_parent_inverse = inv
+    return True
+
+
+HEAD_APART = 0.002                                                  # x the head's size: the click's own tolerance (pick.HEAD_TOL)
+HEAD_APART_TEXT = "The head on screen is off the project's: Set Head, or move it back"
+HEAD_APART_WHY = ("The head on screen is away from the project's head, where strokes land and clicks stop. Set Head when the "
+                  'hair sits on the head as shown; otherwise move the head (or the root) back until this notice goes')
+_apart = {}                                                         # root name -> (what it read, the answer, the model's array it compared)
+_model_head = {}                                                    # 'head' -> (Head, its src text, its ext, (n, 3) array)
+
+
+def drawn_head_points(root, ob, depsgraph):
+    """the vertices of `ob` as Blender draws it (evaluated: its modifiers on) in the model's space with the original's
+    axes, what head_obj_text writes: an (n, 3) float array"""
+    import numpy as np
+    me = ob.evaluated_get(depsgraph).data
+    n = len(me.vertices)
+    co = np.empty(n * 3, dtype=np.float32)
+    me.vertices.foreach_get('co', co)
+    M = np.array(root.matrix_world.inverted() @ ob.matrix_world, dtype=np.float64)
+    p = co.reshape(n, 3).astype(np.float64) @ M[:3, :3].T + M[:3, 3]
+    return np.stack((p[:, 0], p[:, 2], -p[:, 1]), axis=1)           # (from_blender: (x, y, z) -> (x, z, -y))
+
+
+def model_head_points(P):
+    """the project's head vertices (the model's space) as an (n, 3) array, kept by what the head's text says (undo
+    and redo parse the project again: another Head, the same text — compared once, then kept by identity); None for
+    a head format not read (headobj.head_geometry)"""
+    import numpy as np
+    from ..core import headobj
+    h = P.head
+    text = h.src.get('text') if h.src else None
+    ext = h.src.get('ext') if h.src else None
+    c = _model_head.get('head')
+    if c is not None and c[0] is h and c[1] is text and c[2] == ext:
+        return c[3]
+    if c is not None and c[2] == ext and c[1] == text:
+        _model_head['head'] = (h, text, ext, c[3])                  # (the same head: no OBJ read again)
+        return c[3]
+    geo = headobj.head_geometry(h)
+    arr = np.array(geo[0], dtype=np.float64).reshape(-1, 3) if geo else None
+    _model_head['head'] = (h, text, ext, arr)
+    return arr
+
+
+def head_apart(context, root, P):
+    """ours: how far the head on screen is from the project's head (where the strokes land and the click stops), as a
+    fraction of the head's size (S.scale): 0 when they match; None with nothing to compare (no head, a hidden one, a
+    head format not read). Vertex by vertex when the counts agree (Set Head writes them in Blender's order, the import
+    in the file's), by the two boxes otherwise. Kept by what it reads (the two matrices, the drawn head's vertex
+    count and a sample of its vertices, the project's head): the tool header asks at every redraw. Reads the view
+    layer's depsgraph as it is, never updating it (safe in a draw)."""
+    from . import pick
+    ob = session.head_object(root)
+    if ob is None or P is None or P.head is None or not P.head.visible or not pick.head_visible(root) or not P.S.scale:
+        return None
+    try:
+        depsgraph = context.view_layer.depsgraph
+        me = ob.evaluated_get(depsgraph).data
+        n = len(me.vertices)
+        sample = tuple(tuple(me.vertices[i].co) for i in range(0, n, max(1, n // 64)))
+        key = (tuple(map(tuple, root.matrix_world)), tuple(map(tuple, ob.matrix_world)), n, sample, P.S.scale)
+        mine = model_head_points(P)
+        c = _apart.get(root.name)
+        if c is not None and c[0] == key and c[2] is mine:
+            return c[1]
+        if mine is None or not len(mine) or not n:
+            out = None
+        else:
+            drawn = drawn_head_points(root, ob, depsgraph)
+            if len(drawn) == len(mine):
+                d = float(((drawn - mine) ** 2).sum(axis=1).max() ** 0.5)
+            else:
+                d = float(max(abs(drawn.min(axis=0) - mine.min(axis=0)).max(), abs(drawn.max(axis=0) - mine.max(axis=0)).max()))
+            out = d / P.S.scale
+        _apart[root.name] = (key, out, mine)
+        return out
+    except Exception:                                               # (a draw never raises)
+        from . import errorlog
+        errorlog.record("the head on screen against the project's")
+        return None
+
+
+def head_off(context, root, P):
+    """the head on screen is off the project's head by more than HEAD_APART (the tool header's notice)"""
+    d = head_apart(context, root, P)
+    return d is not None and d > HEAD_APART
+
+
 def set_head_object(context, root, proj, ob):
     """Makes `ob` the project's head: its geometry goes into the model (setHead, 3217) and the head datablock, the
-    object is tagged, the previous head object untagged. The object itself is left where it is; on screen it follows
-    the head's eye, which setHead turns on (lot 1.1e: with the eye off, the head object was left out of the viewport),
+    object is tagged, the previous head object untagged. The object stays where it is on screen and becomes a child
+    of the root when it has no parent (parent_to_root); a previous head keeps its parent. On screen it follows the
+    head's eye, which setHead turns on (lot 1.1e: with the eye off, the head object was left out of the viewport),
     and a previous head the eye had taken off the screen comes back (it is no longer the head: no eye hides it)."""
     from .ops_outliner import head_eye
     eye_off = proj.head is not None and not proj.head.visible
@@ -52,6 +160,7 @@ def set_head_object(context, root, proj, ob):
     ob['hairmesh_type'] = 'head'
     ob['hairmesh_id'] = head.id
     root['hairmesh_head'] = ob.name
+    parent_to_root(root, ob)
     root['hairmesh_model_scale'] = proj.S.scale
     root.empty_display_size = proj.S.scale * 0.25
     head_eye(root, proj)
@@ -113,6 +222,16 @@ class HAIRMESH_OT_set_head(bpy.types.Operator):
     bl_idname = 'hairmesh.set_head'
     bl_label = 'Set HairMesh Head'
     bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, context, properties):
+        root = session.find_root(context)
+        try:
+            off = root is not None and head_off(context, root, session.get_project(root))
+        except Exception:
+            off = False
+        doc = cls.__doc__ or ''
+        return f'{doc}. {HEAD_APART_WHY}' if off else doc
 
     @classmethod
     def poll(cls, context):

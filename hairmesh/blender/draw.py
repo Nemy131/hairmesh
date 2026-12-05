@@ -257,6 +257,13 @@ def mirror_of(P, it, memo=None):
     return m
 
 
+def mirrored_outlines(P, wall_ids, grids):
+    """the mirrored grids the overlay outlines beside the selected walls (`grids`: theirs, None for one not built): a
+    wall under a Symmetry, but not one lying in the plane (ours, lot 1.4c: Apply Symmetry does not copy it either)"""
+    return [mirrored_grid(d, *m) for i, d in zip(wall_ids, grids) if d is not None and (m := mirror_of(P, P.items[i])) is not None
+            and not CV.wallOnPlane(P, P.items[i], m[0])]
+
+
 def mirrored_grid(d, axis, plane):
     """a wall's grid mirrored (the original's space): the points by mirrorPt (14039), the faces reversed (mirrorData 14067)"""
     from ..core.model import MeshData
@@ -299,7 +306,9 @@ def geometry(P, matrix, sel=None, snap=None, weld=None, walls=None, shown=None, 
     lines: flat list of (x, y, z) pairs (one pair per sample segment), line_colors: one (r, g, b) per line vertex;
     anchors: pos (x, y, z), col (r, g, b), size (CSS px), shape (1 = diamond, 0 = circle), one entry each per anchor;
     walls: wall_geometry of `walls` (the grids of the selected walls), when given.
-    Follows rebuildAnchors (1363): hidden curves and their anchors are skipped, ring (disc) curves too, every
+    Follows rebuildAnchors (1535 in 1.0.3): hidden curves and their anchors are skipped, ring (disc) curves too (the
+    original shows a selected disc's ring anchors in mint, CA.ring: the falta F35 of docs/fora-do-port.md; they stay
+    pickable, core.edit.anchorList), every
     anchor once; shared anchors cyan, attached ones purple; the first anchor of an open curve is a diamond.
     `sel` (a core Selection) colors the selected anchors (orange, 11 px), the last one (red, 13 px) and the
     selected curves (orange); `snap` is the id of the curve an anchor slides along (cyan), as syncVisuals does; `weld`
@@ -310,8 +319,13 @@ def geometry(P, matrix, sel=None, snap=None, weld=None, walls=None, shown=None, 
     the defaults when None); sel_lines: the selected curves again (drawn over the others, thicker); anchors' kind:
     0 plain, 1 selected (3.8e: drawn as a plain one, in its color), 2 the last selected (a ring of the mark color around it).
     `over` (lot 4.8b): {curve id: world distance} of tube_pulls; 'over' holds those curves again, each whole, with every
-    anchor it has, the distance and its bounds (_draw_over)."""
+    anchor it has, the distance and its bounds (_draw_over).
+    The Display (lot 1.3b, 455-458 of 1.0.3): with settings.view showCurves off no curve line is drawn, the selected
+    and the mirrored ones neither (syncVisuals 16483), the anchors stay; with showAnchors off no anchor (rebuildAnchors
+    1539), the lines stay. Their opacities are the draw's (display_alphas)."""
     colors = colors or SEL_DEFAULT
+    show_c = P.settings.view.get('showCurves') is not False
+    show_a = P.settings.view.get('showAnchors') is not False
     rebuild_dirty(P)
     curves = P.curves()
     count = {}
@@ -350,7 +364,7 @@ def geometry(P, matrix, sel=None, snap=None, weld=None, walls=None, shown=None, 
             continue
         picked = c.id in sel_items and snap != c.id
         col = CURVE_SNAP if snap == c.id else colors['curve'] if picked else curve_color(P, c)
-        line = not (c.junc and c.id not in sel_items)               # (a service curve's line only while selected, 16484; its anchors stay, lot 1.2a)
+        line = show_c and not (c.junc and c.id not in sel_items)    # (a service curve's line only while selected, 16484; its anchors stay, lot 1.2a)
         pts = [tuple(matrix @ Vector(to_blender(s.p))) for s in c.samples] if line else []
         for i in range(len(pts) - 1):
             lines.append(pts[i]); lines.append(pts[i + 1])
@@ -359,6 +373,8 @@ def geometry(P, matrix, sel=None, snap=None, weld=None, walls=None, shown=None, 
                 sel_lines.append(pts[i]); sel_lines.append(pts[i + 1])
                 sel_line_colors.append(col); sel_line_colors.append(col)
         m = mirror_of(P, c, syms) if len(pts) >= 2 else None
+        if m is not None and CV.curveOnPlane(P, c, m[0]):
+            m = None                                                # (ours, lot 1.4c: a curve lying in the plane has no copy on top of it, as Apply Symmetry makes none)
         if m is not None:                                           # (lot 1.2e: syncMirrors 14044 — the copy shares the curve's material: the same colour, selected too; no anchors)
             q = [tuple(matrix @ Vector(t)) for t in live.mirrored([s.p for s in c.samples], *m)]
             for i in range(len(q) - 1):
@@ -369,14 +385,14 @@ def geometry(P, matrix, sel=None, snap=None, weld=None, walls=None, shown=None, 
                     m_sel.append(q[i]); m_sel.append(q[i + 1])
                     m_sel_colors.append(col); m_sel_colors.append(col)
                     m_sel_ids.append(c.id); m_sel_ids.append(c.id)
-        for a in c.anchors:
+        for a in c.anchors if show_a else ():
             if a.id in seen:
                 continue
             seen.add(a.id)
             q, tint, s, shape, kind = anchor_of(a)
             a_pos.append(q); a_col.append(tint); a_size.append(s); a_shape.append(shape); a_kind.append(kind)
         if over and c.id in over and pts:
-            A = [anchor_of(a) for a in c.anchors]
+            A = [anchor_of(a) for a in c.anchors] if show_a else []
             mid = tuple(sum(q[k] for q in pts) / len(pts) for k in range(3))
             pulled.append({'lines': [q for i in range(len(pts) - 1) for q in (pts[i], pts[i + 1])], 'color': col, 'picked': picked, 'dist': over[c.id], 'mid': mid,
                            'size': max((Vector(q) - Vector(mid)).length for q in pts),
@@ -404,6 +420,7 @@ zone_flash = None                                                   # 4.2 (D4.7)
 snap_curve = None                                                   # S.snapCurve: the id of the curve an anchor slides along (Shift drag), or None
 connectors_on = False                                               # 4.4: every crown's connectors shown while a curve end is dragged (ops_gizmo.attach_preview)
 attach_dot = None                                                   # 4.4: where the dragged end would attach (a world point), or None
+attach_curve = None                                                 # the id of the curve the dragged end would attach to (shown like the connectors, 4.4), or None
 weld_cand = None                                                    # S.weldCand: the id of the anchor a dragged anchor would weld into (findWeldCandidate during the drag), or None
 WELD_PX = 16.0                                                      # the candidate's dot (1409)
 overlay = None                                                      # the Select tool's 2D overlay in region pixels: ('box', x0, y0, x1, y1) | ('circle', x, y, r) | ('paint', x, y, r) | ('line', x0, y0, x1, y1) (the Scissors' stroke) | ('gline', ...) (the Guides' line) | ('aline', ...) (the RMB line, 1.1f) | None
@@ -507,12 +524,14 @@ def _batches(root, P, matrix, sel, snap, weld, active_group=None, drawing_id=Non
     wall_ids = [i for i in sel.items if (it := P.items.get(i)) is not None and it.type == 'surface' and edit.isVisible(P, it)]
     walls = [live.grid_of(root, P, i) for i in wall_ids] if wall_ids else None
     if walls:                                                       # (lot 1.2e: the copy of a selected wall shares its material, the tint too — syncMirrors 14044)
-        walls += [mirrored_grid(d, *m) for i, d in zip(wall_ids, list(walls)) if d is not None and (m := mirror_of(P, P.items[i])) is not None]
+        walls += mirrored_outlines(P, wall_ids, list(walls))
     # the curves the groups' modes show (3.6): a selected group is part of the selection (U1), the curve being drawn counts
     cs, act, loose = G.shownCurves(P, sel.items, sel.anchors, P.items.get(drawing_id) if drawing_id is not None else None, active_group, snap)
     if connectors_on:                                               # (4.4: every crown's connectors while an end is dragged)
         have = {c.id for c in cs} | G.hiddenCrownCurves(P)
         cs = cs + [c for c in P.curves() if c.conn and c.id not in have and len(c.anchors) >= 2 and edit.isVisible(P, c)]
+    if attach_curve is not None and all(c.id != attach_curve for c in cs) and (h := P.items.get(attach_curve)) is not None:
+        cs = cs + [h]                                               # (the curve under a dragged end, hidden by its group's mode: shown as the connectors)
     shown = frozenset(c.id for c in cs)
     over = {i: d for i, d in tube_pulls(P, live.tubes_under_curves(root, P), matrix).items() if i in shown}
     # the guides shown (part 3 of 21/10/2026); a disc's cut lines follow its last rebuild (hitPts is a new dict each
@@ -544,6 +563,7 @@ def _batches(root, P, matrix, sel, snap, weld, active_group=None, drawing_id=Non
         b['over'] = []
         for o in g['over']:
             e = {'dist': o['dist'], 'mid': o['mid'], 'size': o['size'], 'mark': b['mark']}
+            e['_data'] = {'sel_lines' if o['picked'] else 'lines': (o['lines'], [o['color']] * len(o['lines']))}   # (a faded copy: the Display's curve opacity)
             e['sel_lines' if o['picked'] else 'lines'] = batch_for_shader(_line_shader(), 'LINES', {'pos': o['lines'], 'color': [(*o['color'], 1.0)] * len(o['lines'])})
             _anchor_batches(e, o['anchors'])
             b['over'].append(e)
@@ -1353,13 +1373,14 @@ def _draw():
         try:
             if pushed:
                 gpu.matrix.load_projection_matrix(offset_projection(gpu.matrix.get_projection_matrix(), ctx.region_data, CURVE_OFFSET))
-            _draw_curves(b, g, region, lw, alpha)
-            _draw_anchors(b, region, lw, alpha)
+            ca, aa = display_alphas(P, alpha)
+            _draw_curves(b, g, region, lw, ca)
+            _draw_anchors(b, region, lw, aa)
         finally:
             if pushed:
                 gpu.matrix.pop_projection()
         if pushed and alpha >= 1.0 and 'over' in b:
-            _draw_over(b['over'], ctx.region_data, region, lw)
+            _draw_over(b['over'], ctx.region_data, region, lw, *display_alphas(P, 1.0))
     gpu.state.depth_test_set('NONE')
     if passes[0][0] != 'NONE':
         # 3.8c: the selection never hides — the selected curves and anchors again without depth test, at SEL_THROUGH (a
@@ -1370,12 +1391,12 @@ def _draw():
             sh.uniform_float('viewportSize', (region.width, region.height))
             sh.uniform_float('lineWidth', SEL_LINE_PX * lw)
             sh.uniform_bool('lineSmooth', True)
-            _draw_lines_faded(b, g, sh, SEL_THROUGH, 'sel_lines')
+            _draw_lines_faded(b, g, sh, display_alphas(P, SEL_THROUGH)[0], 'sel_lines')
         if 'anchors' in b and b.get('any_sel'):
             sh = _anchor_shader()
             sh.bind()
             _ubo = _anchor_mats(sh)
-            sh.uniform_float('opacity', SEL_THROUGH)
+            sh.uniform_float('opacity', display_alphas(P, SEL_THROUGH)[1])
             sh.uniform_float('vh', float(region.height))
             sh.uniform_float('pr', lw)
             sh.uniform_float('mark', b['mark'])
@@ -1438,7 +1459,7 @@ def _draw_edges(lines, root, rv3d, region, lw):
         gpu.matrix.pop()
 
 
-def _draw_over(pulled, rv3d, region, lw):
+def _draw_over(pulled, rv3d, region, lw, ca=1.0, aa=1.0):
     """the curves with a Profile modifier on screen and their anchors, again, under the projection that brings each out of
     its own surface (tube_pulls): depth-tested as the others, so the head further away than that still covers them. A click
     needs nothing: an anchor's pick has no occlusion and comes first (ops_select)"""
@@ -1450,8 +1471,8 @@ def _draw_over(pulled, rv3d, region, lw):
         for e in pulled:
             near = -(view @ Vector(e['mid'])).z - e['size']         # (the curve's nearest end sets the pull: never less than `dist`)
             gpu.matrix.load_projection_matrix(pull_projection(base, e['dist'], max(near, 1e-6)))
-            _draw_curves(e, None, region, lw, 1.0)
-            _draw_anchors(e, region, lw, 1.0)
+            _draw_curves(e, None, region, lw, ca)
+            _draw_anchors(e, region, lw, aa)
     finally:
         gpu.matrix.pop_projection()
 
@@ -1587,9 +1608,22 @@ def _draw_lines_faded(b, g, sh, alpha, which='lines'):
     from gpu_extras.batch import batch_for_shader
     key = ('faded', which, alpha)
     if key not in b:
-        pos, cols = line_data(g, which)
+        old = [k for k in b if isinstance(k, tuple) and k[:2] == ('faded', which)]
+        for k in old[:-FADED_KEEP]:                                 # (a drag of the Display's opacity: one alpha per step; the last few stay)
+            del b[k]
+        pos, cols = line_data(g, which) if g is not None else b['_data'][which]
         b[key] = batch_for_shader(sh, 'LINES', {'pos': pos, 'color': [(*col, alpha) for col in cols]})
     b[key].draw(sh)
+
+
+FADED_KEEP = 3                                                      # faded copies kept per batch (the X-Ray pass, the selection through, the Display's opacity)
+
+
+def display_alphas(P, alpha):
+    """(curves, anchors): the opacity of a pass (1, or the X-Ray's) times the Display's curve and anchor opacity of
+    settings.view (setLineDepth 16587 of 1.0.3: m.opacity = op * k, anchorMat opacity = S.anchorOpacity * k)"""
+    v = P.settings.view
+    return (float(v.get('curveOpacity', 1.0)) * alpha, float(v.get('anchorOpacity', 1.0)) * alpha)
 
 
 def line_data(g, which):
@@ -1617,7 +1651,7 @@ def overlay_points(shape):
     return None
 
 
-BANNER_COLORS = {'preview': (1.0, 0.55, 0.18, 1.0), 'baked': (0.92, 0.86, 0.76, 1.0), 'live': (0.55, 0.80, 1.0, 1.0)}
+BANNER_COLORS = {'preview': (1.0, 0.55, 0.18, 1.0), 'baked': (0.92, 0.86, 0.76, 1.0), 'live': (0.55, 0.80, 1.0, 1.0), 'iso': (1.0, 1.0, 1.0, 1.0)}
 BANNER_BACK = (0.08, 0.08, 0.08, 0.85)                              # (dark enough to read the orange text over the orange preview)
 
 
@@ -1628,8 +1662,13 @@ def _draw_banner(ctx):
     if root is None:
         return
     try:
+        from ..core.isolate import isoText
         from . import meshes
-        b = meshes.banner(session.get_project(root))
+        P = session.get_project(root)
+        b = meshes.banner(P)
+        iso = isoText(P)[3:]                                        # (lot 1.3b, F3: the pane label of the original, updatePaneDeco 16705)
+        if iso:
+            b = (f'{b[0]} · {iso}', b[1]) if b is not None else (iso, 'iso')
     except Exception:
         errorlog.record('draw: the banner')
         return

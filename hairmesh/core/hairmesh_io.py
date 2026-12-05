@@ -119,8 +119,12 @@ def project_from_dict(P, name='project', strip=STRIP_KEYS, load=True):
         S.brushMode = st['brushMode']
     applyView(S, st.get('view'))                                    # 1.0.3 (14405): the viewport display of this project
     # settings of a later version: kept as read, written back after the known ones
-    S.extra = {k: _copy(v) for k, v in st.items() if k not in _SETTINGS_KNOWN}
+    S.extra = {k: _copy(v) for k, v in st.items() if k not in _SETTINGS_KNOWN and k not in _GONE_KEYS}
     S.convChecked = [i for i in (st.get('convChecked') or []) if i in proj.items]
+    for a in proj.anchors.values():                                 # (ours, lot 1.4c: a text is written after a sync — an undo, a redo, an open — so its attached ends sit where their curves put them now)
+        h = proj.items.get(a.att.c) if a.att is not None else None
+        if h is not None and h.type == 'curve':
+            a.attSig = M.attSigOf(h)
     if load:
         # guides made before the Guides group existed move into it (loadProject 10172-10173; lot 4.2: missing until
         # then, found in 4.1)
@@ -156,6 +160,10 @@ def anchor_from_dict(r):
 
 
 _SETTINGS_KNOWN = frozenset(M.CONV_KEYS) | {'convChecked', 'guideDefaults', 'xray', 'guideOpacity', 'brushMode', 'density', 'view'}
+# the keys of a development build that never went public (the loops' mode and count of lot 1.4b, taken out in lot 1.4c):
+# a file saved by it opens with each group's Loop Step and is saved again without them, in the project's settings and in
+# a group's conv alike (where a later version's keys are kept)
+_GONE_KEYS = frozenset(('stepMode', 'stepCount'))
 
 
 _HEX6 = re.compile(r'#[0-9a-f]{6}\Z', re.I)                     # /^#[0-9a-f]{6}$/i
@@ -289,12 +297,20 @@ def _fixed3(v):
     return int(x) if x == int(x) else x
 
 
+def _conv_read(conv):
+    """a group's conv as the file has it (restore copies it whole, 1381), without the keys of _GONE_KEYS; None when
+    nothing is left"""
+    if not conv:
+        return None
+    return {k: v for k, v in conv.items() if k not in _GONE_KEYS} or None
+
+
 def _item_from_dict(o, proj):
     t = o['type']
     c = _common(o)
     if t == 'group':
         return M.Group(**c, children=list(o.get('children', [])), color=o.get('color'), expanded=o.get('expanded', True), sym=dict(o['sym']) if o.get('sym') else None,
-                       guides=o.get('guides') or 'auto', conv=dict(o['conv']) if o.get('conv') else None, guidesGroup=bool(o.get('guidesGroup')), meshesGroup=bool(o.get('meshesGroup')),
+                       guides=o.get('guides') or 'auto', conv=_conv_read(o.get('conv')), guidesGroup=bool(o.get('guidesGroup')), meshesGroup=bool(o.get('meshesGroup')),
                        importGroup=bool(o.get('importGroup')), labels=dict(o['labels']) if o.get('labels') else None, guidesOff=bool(o.get('guidesOff')))
     if t == 'curve':
         anchors = []
@@ -310,7 +326,8 @@ def _item_from_dict(o, proj):
                        asm=o.get('asm'), asrc=[_v3(a) for a in o['asrc']] if o.get('asrc') else None, junc=bool(o.get('junc')), conn=o.get('conn'),
                        para=bool(o.get('para')),
                        rib=_copy(o['rib']) if truthy(o.get('rib')) else None,  # 1.0.2 (restore, 1359: JS truth, {} kept)
-                       path=[list(x) for x in o['path']] if truthy(o.get('path')) else None)   # ([] kept, 1360)
+                       path=[list(x) for x in o['path']] if truthy(o.get('path')) else None,   # ([] kept, 1360)
+                       mirOf=(o['mo'][0], o['mo'][1]) if o.get('mo') else None)   # (ours, lot 1.4c: the curve this one is the Apply Symmetry mirror of)
     if t == 'surface':
         return M.Surface(**c, a=o['a'], b=o['b'], p=dict(o.get('p') or {}))
     if t == 'guide':
@@ -466,6 +483,8 @@ def snapshot(proj, mesh_data=True):
                 o['asm'] = it.asm; o['asrc'] = [p.toArray() for p in it.asrc]
             if it.junc:
                 o['junc'] = True
+            if it.mirOf:
+                o['mo'] = [it.mirOf[0], it.mirOf[1]]                # (ours, lot 1.4c)
             if it.para:
                 o['para'] = True                                    # 1.0.1 (1204)
             if truthy(it.rib):

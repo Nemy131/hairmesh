@@ -28,21 +28,13 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty
 from ..core import curves as CM, edit, effects as E, weld as W
 from ..core.js import index_of
 from ..core.selection import Selection
-from . import live, owner, select, session
+from . import owner, select, session
 from .ops_draw import head_visible, target_group
 
 pending = None                                                      # the weld a released drag asks about: {'a', 'b', 'choice', 'title'} (S.weldCand + the open pie)
 
 
-def _finish(context, root, P, sel=None, report=None, msg=None):
-    if sel is not None:
-        select.store(context.scene.hairmesh, sel)
-    session.save_project(root, P)                                   # the original's commit(): one undo step
-    live.update(context, root)                                      # the preview inside the operator's own undo step
-    select.redraw(context)
-    if report is not None and msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
+_finish = select.commit                                             # (the original's commit(): one undo step, the preview inside it)
 
 
 def _poll(context):
@@ -366,7 +358,9 @@ def anchor_more_items(context):
         if lk is not None:
             out.insert(sum(1 for it in out if it[1] in ('hairmesh.curve_between', 'hairmesh.curve_through')), lk)
     from .ops_fill import detect_item
-    fill = detect_item(context) if out else None                    # (1.1f: Detect Fill Outline Here, where the pie opened over a 3D View)
+    from .ops_zip import HAIRMESH_MT_zip
+    zipped = any(it[0] == 'menu' and it[1] == HAIRMESH_MT_zip.bl_idname for it in out)
+    fill = detect_item(context) if out and not zipped else None     # (1.1f: Detect Fill Outline Here, where the pie opened over a 3D View; the Zip takes its place, zipPieItem(a) || fillPieItem 11717)
     return out + [('sep',), fill] if fill is not None else out
 
 
@@ -397,9 +391,12 @@ def _anchor_more(P, anchors, short):
         out.append(('menu', HAIRMESH_MT_unweld.bl_idname, 'Unweld' if short else 'Unweld from', 'UNLINKED'))
     if W.junctionChoices(P, a):
         out.append(('menu', HAIRMESH_MT_junction.bl_idname, 'Junction' if short else 'Rotate Junction', 'FORCE_VORTEX'))
-    from .ops_crown import detach_offered
-    if detach_offered(P, a):                                        # (4.3: the anchor pie's "⛓ Detach from the connector", 7907)
-        out.append(('op', 'hairmesh.crown_detach', 'Detach' if short else 'Detach from the Connector', 'UNLINKED', {'anchor': a.id}))
+    from .ops_crown import detach_label, detach_offered
+    if detach_offered(P, a):                                        # (4.3: the anchor pie's "⛓ Detach from the connector", 7907; a plain curve's end: from the curve)
+        out.append(('op', 'hairmesh.crown_detach', detach_label(P, a, short), 'UNLINKED', {'anchor': a.id}))
+    from .ops_zip import zip_item
+    if (zi := zip_item(P, a, short)) is not None:                   # (lot 1.3b, F6: zipPieItem, 11717 of 1.0.3: the anchor pie's "⫘ Zip the curves")
+        out.append(zi)
     return out
 
 

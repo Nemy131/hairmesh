@@ -8,6 +8,7 @@ PROXY — the simple tube round the detail — and only carried over to the deta
 doesn't skew them. A simple tube is built as before. Called by buildRowTables (rows.py); the conversion parameter
 `proxy` (on unless it is False) turns it off."""
 import math
+from math import hypot
 
 from .geom import atF, atF3, polyLen
 from .js import INF, NAN, clamp, js_max, js_or, js_pow, js_round, truthy
@@ -27,29 +28,8 @@ DETAIL_DENS = 0.15                                                  # (2785) the
 #    stays only when nothing is > 0: `mx if mx > 0 else 0`. Only for a row without NaN (max() over a NaN depends on
 #    where it is): a row with one takes the literal scan;
 #  - the crossing of each curve with the cross-section plane searched outward from i (see _crossing);
-#  - _hyp2 for js_hypot of two values; the per-edge length of the hull hoisted out of the per-point loop (the same
+#  - the per-edge length of the hull hoisted out of the per-point loop (the same
 #    expression on the same inputs); scalar forms of the Vector3 chains (the same operations, in the same order).
-
-
-def _hyp2(x, y):
-    """js_hypot(x, y) — V8's Math.hypot — for two values, the same operations: the NaN / Infinity cuts (an
-    infinity wins over a NaN, wherever each is), the largest magnitude, then the Kahan sum of the two normalised squares, which for two terms is exactly
-    n1 * n1 + n2 * n2 (the first step adds n1 * n1 to 0.0 and leaves a compensation of 0.0, n * n being finite and
-    >= +0), sqrt(sum) * max."""
-    ax = abs(x); ay = abs(y)
-    if ax == INF or ay == INF:                                      # (V8: an infinity wins over a NaN, wherever each is)
-        return INF
-    if ax != ax or ay != ay:
-        return NAN
-    mx = 0.0
-    if ax > mx:
-        mx = ax
-    if ay > mx:
-        mx = ay
-    if mx == 0:
-        return 0.0
-    n1 = ax / mx; n2 = ay / mx
-    return math.sqrt(n1 * n1 + n2 * n2) * mx
 
 
 def _crossing(Px, Py, Pz, i, j0, j1, ox, oy, oz, nx, ny, nz):
@@ -163,7 +143,7 @@ def lockDetail(L):
     for i in range(N):
         m = 0
         for p in XT[i]:
-            m += _hyp2(p[0], p[1])
+            m += hypot(p[0], p[1])
         m /= C; Rm.append(js_max(m, 1e-9)); fade.append(clamp(m / (0.4 * rad), 0, 1))
     Rr = [js_max(r, 0.3 * rad) for r in Rm]
     # (a) high-pass of the cross-section's SHAPE (scaled by the ring radius): the ring against its smoothed course, less
@@ -195,7 +175,7 @@ def lockDetail(L):
         for c in range(C):
             sa = Si[c]; sb = Bi[c]
             a0 = sa[0] - ax; a1 = sa[1] - ay
-            dev[c][i] = _hyp2(sb[0] - bx - (m00 * a0 + m01 * a1), sb[1] - by - (m10 * a0 + m11 * a1)) * fi
+            dev[c][i] = hypot(sb[0] - bx - (m00 * a0 + m01 * a1), sb[1] - by - (m10 * a0 + m11 * a1)) * fi
     # (b) depth inside the hull of the cross-section, minus the curve's usual depth (20th percentile along the lock)
     conc: list[list[float]] = [[0] * N for _ in range(C)]
     for i in range(N):
@@ -218,8 +198,8 @@ def lockDetail(L):
             continue                                                # (every point on the hull: nothing inside)
         nH = len(H); edges = []
         for e in range(nH):
-            a = H[e]; b = H[(e + 1) % nH]; ex = b[0] - a[0]; ey = b[1] - a[1]; h = _hyp2(ex, ey)
-            edges.append((a[0], a[1], ex, ey, h if h != 0 and h == h else 1e-12))   # js_or(js_hypot(...), 1e-12)
+            a = H[e]; b = H[(e + 1) % nH]; ex = b[0] - a[0]; ey = b[1] - a[1]; h = hypot(ex, ey)
+            edges.append((a[0], a[1], ex, ey, h if h != 0 and h == h else 1e-12))   # js_or(hypot(...), 1e-12)
         rr = Rr[i]
         for p in pts:
             if p[2] in on:

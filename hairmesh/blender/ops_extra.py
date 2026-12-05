@@ -15,8 +15,8 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import PropertyGroup
 
-from ..core import curves as CM, edit, effects as E, groups as G, tube as TB
-from . import brush as BRU, deferred, fit, live, owner, select, session, wording
+from ..core import curves as CM, edit, effects as E, tube as TB
+from . import brush as BRU, deferred, fit, owner, select, session, wording
 from .coords import f32, field_same
 from .props import add_unit_twins
 
@@ -130,18 +130,6 @@ XMOD_ATTRS = frozenset(HairMeshXmodProps.__annotations__)
 
 # ---------------- operators ----------------
 
-def _finish(context, root, P, sel, report, msg):
-    select.store(context.scene.hairmesh, sel)
-    G.panelsRendered(P, sel.items[len(sel.items) - 1] if sel.items else None)   # onSelChange (the last one's sheet: xmodProps)
-    CM.rebuild_dirty(P)
-    session.save_project(root, P)
-    live.update(context, root)
-    select.redraw(context)
-    if msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
-
-
 class HAIRMESH_OT_add_extra(bpy.types.Operator):
     """Add an Extra modifier on the selected Profile modifiers (or their curves)"""
     bl_idname = 'hairmesh.add_extra'
@@ -175,7 +163,7 @@ class HAIRMESH_OT_add_extra(bpy.types.Operator):
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
         sel.items = [x.id for x in made]; sel.anchors = []
-        res = _finish(context, root, P, sel, self.report, msg)
+        res = select.finish(context, root, P, sel, self.report, msg)
         if kind in TB.PAINTED:                                      # (6567: S.maskBrush on with this kind)
             BRU.props(context).brush_weight_kind = self.kind
             start_brush(context, self.kind)
@@ -236,7 +224,7 @@ class HAIRMESH_OT_delete_extra(bpy.types.Operator):
         name = x.name
         sel.items = selection_after(P, sel, x)
         edit.deleteItem(P, x.id)                                    # (a mask's "Affects only" keeps the id, as the original's: onlyList drops what is gone, 6445)
-        res = _finish(context, root, P, sel, self.report, f'HairMesh: {name} deleted')
+        res = select.finish(context, root, P, sel, self.report, f'HairMesh: {name} deleted')
         BRU.follow_active(context)
         return res
 
@@ -272,7 +260,7 @@ class HAIRMESH_OT_extra_mask_op(bpy.types.Operator):
             self.report({'INFO'}, 'Only a Mask has Fill and Invert')
             return {'CANCELLED'}
         _r, _P, sel = select.current(context)
-        return _finish(context, root, P, sel, self.report, None)
+        return select.finish(context, root, P, sel, self.report, None)
 
 
 def _candidates(P, x):
@@ -317,7 +305,7 @@ class HAIRMESH_OT_mask_only(bpy.types.Operator):
         if t is not None:
             t.dirty = True
         _r, _P, sel = select.current(context)
-        return _finish(context, root, P, sel, self.report, None)
+        return select.finish(context, root, P, sel, self.report, None)
 
 
 class HAIRMESH_MT_mask_only(bpy.types.Menu):

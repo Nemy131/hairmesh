@@ -12,12 +12,12 @@ KEY_ICONS = {'LMB': 'MOUSE_LMB', 'MMB': 'MOUSE_MMB', 'RMB': 'MOUSE_RMB', 'Wheel'
 
 WIDE = {'Esc': 1.8, 'Ctrl': 1.8, 'Alt': 1.4}                         # (the room the wide key icons overflow their label by: template_event_from_keymap_item adds it too)
 
-_keys = [None]                                                      # the keys of the modal running
+_keys: list = [None]                                                # the keys of the modal running
 
 
 def keys_text(keys):
     """the keys as one line of text, as they read in the status bar"""
-    return ' · '.join(f'{" / ".join(names)}: {what}' for names, what in keys)
+    return ' · '.join(f'{" / ".join(names)}: {what}' if names else what for names, what in keys)
 
 
 def draw_keys(layout, keys):
@@ -60,8 +60,22 @@ def show(context, keys):
         _set(context, _draw)
 
 
+_hint = [None]                                                      # the entry hint() added to the keys shown, or None
+
+
+def hint(context, entry):
+    """one entry with no key (`((), text)`: what the modal running can do here) after its keys, or none (None); the
+    same keys again change nothing (show; a curve end dragged near a crown)"""
+    if _keys[0] is None:
+        return
+    base = tuple(k for k in _keys[0] if k is not _hint[0] and k is not entry)   # (the modal may have shown its own keys again since)
+    _hint[0] = entry
+    show(context, base + ((entry,) if entry is not None else ()))
+
+
 def clear(context):
     """Blender's status bar back"""
+    _hint[0] = None
     if _keys[0] is not None:
         _keys[0] = None
         _set(context, None)

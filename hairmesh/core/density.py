@@ -5,6 +5,7 @@
 curves of a lock, the loop spacing is divided by 1 + (dens - 1) x weight. The weights are kept in Float32Arrays by
 the original, so every stored value is rounded to float32 here too."""
 import math
+from math import hypot
 
 from .geom import pointOnCurve
 from .headobj import float32
@@ -183,53 +184,89 @@ def paintTipMask(P, locks, sel_ids, m, op, amt, strength, R, hard, screen, seen,
     Returns whether a weight changed. (k.maskV, the preview's key, is not ported: brush.draw_tips keys on the masks.)
     pts_of(c): the MASK_N points pointOnCurve(c, i / (MASK_N - 1)) of a curve, when the caller keeps them (the same
     points: the Blender side keeps them while the curve keeps its samples)."""
-    from .brush import brushWeight
-    from .edit import isVisible
-    from .js import js_hypot
     tips = [it for it in P.items.values() if it.type == 'tip']      # tipItems() (6976): items' order
     sel = [P.items[i] for i in sel_ids if i in P.items and P.items[i].type == 'tip']
-    ks = sel if sel else tips
+    return paintLockMask(P, locks, m, op, amt, sel if sel else tips, tipOf, strength, R, hard, screen, seen, pts_of)
+
+
+def paintEvenMask(P, locks, sel_ids, m, op, amt, strength, R, hard, screen, seen, pts_of=None):
+    """port of paintEvenMask (hair-modeler.clean.html:9811 of 1.0.3): the Even loops brush, the same as the Density's on
+    the Even loops items (the selected ones, else all of them) — evenOf, S.evenBrush.strength; the arguments as
+    paintTipMask's"""
+    evens = [it for it in P.items.values() if it.type == 'even']    # evenItems() (1689): items' order
+    sel = [P.items[i] for i in sel_ids if i in P.items and P.items[i].type == 'even']
+    return paintLockMask(P, locks, m, op, amt, sel if sel else evens, evenOf, strength, R, hard, screen, seen, pts_of)
+
+
+def dabMask(k, cid, D, op, amt, target):
+    """One dab of a mask brush on the mask of curve `cid` of the modifier k (the end paintLockMask and paintShellMask
+    share): D[i] = the brush's weight at mask point i, None where the dab does not reach it. 'smooth' takes each
+    weight halfway to the mean of the 7 around it (as they were before the dab); 'erase' takes weight × amt off; any
+    other op goes towards `target` by weight × amt, kept in 0 ... 1. A weight None (an old file) reads 0. A mask made
+    by this dab is kept only if a weight changed, and the item's masks stay in ascending curve id (the order of the
+    file). Returns whether a weight changed."""
+    W = k.mask.get(cid) if k.mask else None
+    new = W is None
+    if new:
+        W = [0] * MASK_N                                            # new Array(MASK_N).fill(0)
+    short = not new and len(W) < MASK_N
+    if short:                                                       # (ours: a mask of the file shorter than MASK_N, read as 0 past its end)
+        W = list(W) + [0] * (MASK_N - len(W))
+    src = list(W); ch = False
+    for i in range(MASK_N):
+        bw = D[i]
+        if bw is None:
+            continue
+        old = W[i]; o = 0 if old is None else old
+        if op == 'smooth':
+            sm = 0; n = 0
+            for j in range(i - 3, i + 4):
+                if 0 <= j < MASK_N:
+                    sm = sm + (0 if src[j] is None else src[j]); n += 1
+            W[i] = o + (sm / n - o) * bw * 0.5
+        elif op == 'erase':
+            W[i] = js_max(0, o - bw * amt)
+        else:
+            W[i] = clamp(o + target * bw * amt, 0, 1)
+        if W[i] != old:
+            ch = True
+    if ch:
+        if k.mask is None:
+            k.mask = {}
+        if new or short:
+            k.mask[cid] = W
+            k.mask = {x: k.mask[x] for x in sorted(k.mask)}        # (a JS object keeps integer keys in ascending order)
+    return ch
+
+
+def paintLockMask(P, locks, m, op, amt, ks, ofL, strength, R, hard, screen, seen, pts_of=None):
+    """port of paintLockMask (hair-modeler.clean.html:9905 of 1.0.3): a mask painted along the curves of the locks under
+    the modifiers ks; ofL(P, L): the lock's modifier of that kind — or a list ([].concat(ofL(L) || [])). The rest as
+    paintTipMask's."""
+    from .brush import brushWeight
+    from .edit import isVisible
     target = 0 if op == 'erase' else strength
     changed = False
     for L in locks:
-        k = tipOf(P, L)
-        if not k or k not in ks:
+        got = ofL(P, L)
+        kl = [k for k in (got if isinstance(got, list) else [got] if got else []) if k in ks]
+        if not kl:
             continue
-        for c in L.cs:
-            if c.arc is None or len(c.samples) < 2 or not isVisible(P, c):
-                continue
-            W = k.mask.get(c.id) if k.mask else None
-            new = W is None
-            if new:
-                W = [0] * MASK_N                                    # new Array(MASK_N).fill(0)
-            src = list(W); ch = False
-            pts = pts_of(c) if pts_of is not None else None
-            for i in range(MASK_N):
-                p = pts[i] if pts is not None else pointOnCurve(c, i / (MASK_N - 1))
-                s = screen(p)
-                if s is None or s[2] > 1:
+        for k in kl:
+            for c in L.cs:
+                if c.arc is None or len(c.samples) < 2 or not isVisible(P, c):
                     continue
-                d = js_hypot(s[0] - m[0], s[1] - m[1])
-                if d >= R or not seen(L, c, i, p):
-                    continue
-                bw = brushWeight(d, R, hard); old = W[i]; o = 0 if old is None else old
-                if op == 'smooth':
-                    sm = 0; n = 0
-                    for j in range(i - 3, i + 4):
-                        if 0 <= j < MASK_N:
-                            sm = sm + (0 if src[j] is None else src[j]); n += 1
-                    W[i] = o + (sm / n - o) * bw * 0.5
-                elif op == 'erase':
-                    W[i] = js_max(0, o - bw * amt)
-                else:
-                    W[i] = clamp(o + target * bw * amt, 0, 1)
-                if W[i] != old:
-                    ch = True
-            if ch:
-                if k.mask is None:
-                    k.mask = {}
-                if new:
-                    k.mask[c.id] = W
-                    k.mask = {cid: k.mask[cid] for cid in sorted(k.mask)}   # (a JS object keeps integer keys in ascending order)
-                changed = True
+                pts = pts_of(c) if pts_of is not None else None
+                D: list = [None] * MASK_N
+                for i in range(MASK_N):
+                    p = pts[i] if pts is not None else pointOnCurve(c, i / (MASK_N - 1))
+                    s = screen(p)
+                    if s is None or s[2] > 1:
+                        continue
+                    d = hypot(s[0] - m[0], s[1] - m[1])
+                    if d >= R or not seen(L, c, i, p):
+                        continue
+                    D[i] = brushWeight(d, R, hard)
+                if dabMask(k, c.id, D, op, amt, target):
+                    changed = True
     return changed

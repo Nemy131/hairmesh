@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riel
+# Ported from Stylized HairMesh Creator 1.0.3 by catarackta (https://catarackta.netlify.app/), used with the author's permission.
 """Ours (lot ux7, part 1 — docs/fase-3-plano-ciclo-nativo.md, "Estado"): what a control of the menus acts on in the
 current state, so that a control that would change nothing right now is drawn dimmed with the reason and where to do
 what was probably wanted (the rule of the project: no control may look as if it works when it has no effect).
@@ -195,6 +196,47 @@ def _meshes(P):
         if surfs or crs:
             out.append((P.items[gid], surfs))
     return out
+
+
+def _closedRing(walls):
+    """lockGrid's own test (8486), the topology alone: two walls or more in a ring, each curve on two of them, and one
+    ring — lockGrid's walk from the first wall's first curve goes through every wall (two rings joined by tail mates
+    have every curve on two walls, and no grid)"""
+    deg = {}
+    for s in walls:
+        for cid in (s.a, s.b):
+            deg[cid] = deg.get(cid, 0) + 1
+    if len(walls) < 2 or len(deg) != len(walls) or any(d != 2 for d in deg.values()):
+        return False
+    used = set(); cur = walls[0].a
+    for _n in range(len(walls)):
+        w = next((s for s in walls if id(s) not in used and (s.a == cur or s.b == cur)), None)
+        if w is None:
+            return False
+        used.add(id(w)); cur = w.b if w.a == cur else w.a
+    return True
+
+
+def gradualActs(P, gids):
+    """ours: whether Tips (Point / Gradual) changes a mesh of a lock that reads the conversion values of one of the
+    groups `gids` (None in it: the project defaults): taperTip (8516) tapers only a closed lock (lockGrid: a ring of
+    walls) of 4 columns or more (the walls' segments) — its loops and its pointed tip are geometry, so in doubt it
+    acts; a lock reads the values of the group above its first wall's first curve (buildGroupMesh 13769:
+    convOf(walls[0].a))"""
+    from .convert import lockGroups
+    from .js import js_max, nullish, to_int32
+    from .surfaces import wallsOf
+    gids = set(gids)
+    for walls in lockGroups(P, wallsOf(P.surfaces())):
+        if not _closedRing(walls) or sum(js_max(1, to_int32(nullish(w.p.get('segs'), 0))) for w in walls) < 4:
+            continue
+        g = nearestGroup(P, P.items.get(walls[0].a) or walls[0])
+        if (g.id if g is not None else None) in gids:
+            return True
+    return False
+
+
+GRADUAL_WHY = 'Tips: Gradual tapers only a closed lock (Volume Lock) of 4 columns or more (its curves and their Width Segments) with a pointed tip; here Point and Gradual give the same mesh.'
 
 
 def mergeReaders(P, gids):
@@ -493,10 +535,22 @@ def esState(P, k):
         return 'hidden'
     if k.type == 'shell' and not truthy(getattr(k, 'baked', None)):
         return 'not_converted'
-    W = list((k.mask or {}).values())
-    if any(v >= 0.5 for w in W for v in w):
+    W = [v for w in (k.mask or {}).values() for v in w if v is not None]   # (a file's null weight: null >= 0.5 is false)
+    if any(v >= 0.5 for v in W):
         return 'ok'
-    return 'weak' if any(v > 0.02 for w in W for v in w) else 'not_painted'
+    return 'weak' if any(v > 0.02 for v in W) else 'not_painted'
+
+
+def shellPaintState(k):
+    """port of the status line of shellControls (10785 of 1.0.3): 'baked' (converted), 'painted' (a weight of 50 % or more
+    somewhere: Convert to shell makes it), 'weak' (painted above 2 %, nowhere 50 %), 'none'; a file's null weight counts as
+    nothing"""
+    if truthy(getattr(k, 'baked', None)):
+        return 'baked'
+    W = [v for w in (k.mask or {}).values() for v in w if v is not None]
+    if any(v >= 0.5 for v in W):
+        return 'painted'
+    return 'weak' if any(v > 0.02 for v in W) else 'none'
 
 
 def tipActs(k):
@@ -597,8 +651,8 @@ def discResetActs(P, g):
 # ---- R on the anchors (lot 1.0.2, issue #1) ----
 
 def rotateActs(P, tg):
-    """whether R (a turn of gizmoTargets' targets) changes anything: the selected anchors turn about the last one
-    (gizmoTargets 4567), so one anchor alone stays where it is (gizmoStep 4668-4673: start x M); only its frozen
+    """whether R (a turn of gizmoTargets' targets) changes anything: the selected anchors turn about their median
+    point (gizmoTargets; the original's last one, 4567), so one anchor alone stays where it is (gizmoStep 4668-4673: start x M); only its frozen
     handles (c.ovr, 4673) turn with it. Items (curves, walls, groups) and two or more anchors: it acts"""
     if tg is None:
         return False
@@ -606,6 +660,25 @@ def rotateActs(P, tg):
         return True
     aid = tg.anchors[0].id
     return any(o.in_ is not None or o.out is not None for c in P.curves() for k, o in c.ovr.items() if k == aid)
+
+
+# ---- S on the anchors (lot 1.4b, item 4) ----
+
+def scaleActs(P, tg, pivot=None):
+    """whether S (a scale of gizmoTargets' targets about `pivot`, their own pivot when None: the anchors' median point)
+    changes anything. By the effect, not by the count: every anchor = where it started x M (gizmoStep 4668-4673), so an
+    anchor on the pivot stays where it is and only its frozen handles (c.ovr, 4673) stretch; an anchor away from the
+    pivot moves. Items (curves, walls, groups) and meshes: it acts. One anchor about itself (or anchors all on the
+    pivot) with no frozen handle: nothing"""
+    if tg is None:
+        return False
+    if tg.items or tg.meshes or tg.imeshes:
+        return True
+    p = tg.pivot if pivot is None else pivot
+    if any(a.pos.distanceTo(p) > 0 for a in tg.anchors):
+        return True
+    ids = {a.id for a in tg.anchors}
+    return any(o.in_ is not None or o.out is not None for c in P.curves() for k, o in c.ovr.items() if k in ids)
 
 
 # ---- ours (lot 1.1a): curves made with tools of the original this version does not have yet ----

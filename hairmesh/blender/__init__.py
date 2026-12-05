@@ -4,7 +4,7 @@
 the bridge to Blender objects."""
 import bpy
 
-from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_profile, ops_topology, ops_transform, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, owner, prefs, project_ops, props, session, slow, state, tool, ui, updates
+from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_isolate, ops_profile, ops_topology, ops_transform, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, ops_zip, owner, prefs, project_ops, props, session, slow, state, tool, ui, updates
 
 _CLASSES = (import_project.HAIRMESH_OT_import_project, project_ops.HAIRMESH_OT_new_project, project_ops.HAIRMESH_OT_set_head,
             project_ops.HAIRMESH_OT_export_project, project_ops.HAIRMESH_OT_save_project, migrate_op.HAIRMESH_OT_migrate_project, *convert_op.CLASSES)
@@ -27,6 +27,7 @@ def register():
     ops_draw.register()
     ops_select.register()
     ops_weld.register()
+    ops_zip.register()
     ops_walls.register()
     ops_xjunc.register()                                            # 1.1f: the X junctions (the anchor pie, the group sheet)
     ops_scissors.register()
@@ -46,7 +47,8 @@ def register():
     ops_gizmo.register()                                            # 3.8b: the anchor gizmo (before the tool: its bl_widget) and Shift+D
     ops_groups.register()
     ops_mergepick.register()                                        # 1.1b: Pick of Merge Distance
-    ops_outliner.register()                                         # the HairMesh Outliner (O), U1
+    ops_outliner.register()
+    ops_isolate.register()                                          # Isolate and Solo (lot 1.3b, F3)                                         # the HairMesh Outliner (O), U1
     live.register()
     deferred.register()                                             # the conversion sliders' rebuild and undo step when the slider is let go
     tool.register()                                                 # the WorkSpaceTool: its keymap goes to keyconfigs.addon
@@ -64,6 +66,7 @@ def unregister():
     tool.unregister()
     deferred.unregister()
     live.unregister()
+    ops_isolate.unregister()
     ops_outliner.unregister()
     ops_mergepick.unregister()
     ops_groups.unregister()
@@ -84,6 +87,7 @@ def unregister():
     ops_scissors.unregister()
     ops_xjunc.unregister()
     ops_walls.unregister()
+    ops_zip.unregister()
     ops_weld.unregister()
     ops_select.unregister()
     ops_draw.unregister()

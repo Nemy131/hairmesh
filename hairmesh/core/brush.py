@@ -63,6 +63,14 @@ def tipOp(shift, ctrl):
     return 'smooth' if shift else 'erase' if ctrl else 'paint'
 
 
+def shellOp(shift, ctrl):
+    """the Proxy shell brush's press (8531-8538 of 1.0.3): Shift — a lasso painting the walls inside it, Shift+Ctrl — a
+    lasso erasing (instead of smoothing); Ctrl erases; else it paints"""
+    if shift:
+        return 'lasso_erase' if ctrl else 'lasso'
+    return 'erase' if ctrl else 'paint'
+
+
 def weightPress(kind, ctrl, alt):
     """whether a press paints at all (5763): Alt is the original's navigation, except Ctrl + Alt on thickness / twist
     (the erase)"""

@@ -18,7 +18,7 @@ took, so a parity mismatch can be traced to the decision it sits next to.
 import math
 from struct import pack as _pack
 
-from .fdlibm import asin as _asin, tan as _tan
+from math import asin as _asin, tan as _tan
 from .js import at, clamp, index_of, js_max, js_or, js_pow, js_round, truthy
 from .model import Sample
 from .trace import DecisionTrace, get_trace, set_trace, set_ctx, dec as _dec, br as _br   # noqa: F401  (re-exported for the tests)
@@ -110,7 +110,7 @@ def circleThrough(a, b, c):
 # Bezier handle length that reproduces a circular arc of radius r between two points `d` apart
 def arcHandle(d, r):
     # port of arcHandle (hair-modeler.clean.html:838)
-    th = 2 * _asin(clamp(d / (2 * r), 0, 1))                        # Math.asin / Math.tan = fdlibm's (V8), bit-identical
+    th = 2 * _asin(clamp(d / (2 * r), 0, 1))
     return 4 / 3 * _tan(th / 4) * r
 
 

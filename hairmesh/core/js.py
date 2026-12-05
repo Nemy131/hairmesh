@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riel
 # Ported from Stylized HairMesh Creator 1.0.3 by catarackta (https://catarackta.netlify.app/), used with the author's permission.
-"""Helpers that reproduce JavaScript semantics the original relies on (see docs/js-para-python.md).
-
-Every function here exists because the plain Python equivalent silently gives a different result.
-"""
+"""The JavaScript semantics the core keeps (docs/js-para-python.md): every function here gives what the plain Python
+equivalent would not (Math.round on a negative half, Math.max over a NaN, a division by zero, || and ??, toFixed).
+Swapping one for the Python form changes results: it is a change of algorithm. The mathematical functions themselves
+are Python's math."""
 import math
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
@@ -41,17 +41,11 @@ def _odd_integer(y):
 
 
 def js_pow(x, y):
-    """Math.pow(x, y) / x ** y as V8 computes them (tests/test_fdlibm.py). V8 calls the C runtime's pow, as Python's
-    ** does, except where that pow is not exact: x ** 2 is x * x and Math.pow(x, 0.5) is sqrt(x) (the Windows pow is
-    1 ulp off on ~0.05 % of the arguments for both, V8 never). On top, ECMAScript's results where Python raises or C
-    differs: NaN for a NaN y or |x| = 1 with an infinite y, NaN for a negative x with a fractional y, +-Infinity for
-    0 ** negative and on overflow. A literal JS `x ** 2` in a hot loop is written as x * x instead (same bits)."""
+    """Math.pow(x, y) / x ** y: math.pow, with ECMAScript's results where Python raises or C differs: NaN for a NaN y
+    or |x| = 1 with an infinite y, NaN for a negative x with a fractional y, +-Infinity for 0 ** negative and on
+    overflow."""
     if y != y:
         return NAN
-    if y == 2:
-        return x * x
-    if y == 0.5 and (x > 0 or (x == 0 and math.copysign(1.0, x) > 0)):
-        return math.sqrt(x)                                         # (pow(-0, 0.5) = +0 and pow(-inf, 0.5) = +inf: below)
     if math.isinf(y) and abs(x) == 1:
         return NAN
     try:
@@ -178,32 +172,15 @@ def to_precision_number(x, p):
     return float(q)
 
 
-def js_hypot(*xs):
-    """Math.hypot as V8 implements it (builtins/math.tq): values normalised by the largest, Kahan-summed squares,
-    sqrt(sum) * max. Not the C library's hypot, which rounds differently."""
-    if not xs:
-        return 0.0
-    mx = 0.0; nan = False
-    for x in xs:
-        ax = abs(x)
-        if ax != ax:
-            nan = True                                              # (V8: an infinity among the values wins over a NaN, wherever each is)
-        elif ax > mx:
-            mx = ax
-    if mx == INF:
-        return INF
-    if nan:
-        return NAN
-    if mx == 0:
-        return 0.0
-    total = 0.0; compensation = 0.0
-    for x in xs:
-        n = abs(x) / mx
-        summand = n * n - compensation
-        preliminary = total + summand
-        compensation = (preliminary - total) - summand
-        total = preliminary
-    return math.sqrt(total) * mx
+def js_sin(x):
+    """Math.sin: NaN for an infinity or a NaN, where Python's math.sin raises ValueError. For a value a file may hold
+    (a modifier's parameter); a value the core computed from finite ones takes math.sin."""
+    return math.sin(x) if math.isfinite(x) else NAN
+
+
+def js_cos(x):
+    """Math.cos: NaN for an infinity or a NaN (see js_sin)."""
+    return math.cos(x) if math.isfinite(x) else NAN
 
 
 def js_div(a, b):

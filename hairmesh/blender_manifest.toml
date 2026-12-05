@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "hairmesh"
-version = "1.1.1"
+version = "1.2.0"
 name = "HairMesh"
 tagline = "Port of Stylized HairMesh Creator by catarackta"
 maintainer = "Riel"
@@ -19,7 +19,7 @@ copyright = ["2026 Riel", "2026 catarackta"]
 tags = ["Modeling", "Object", "Import-Export"]
 
 [permissions]
-files = "Import .hairmesh project files"
+files = "Import, save and export .hairmesh project files"
 
 [build]
 paths_exclude_pattern = [

@@ -241,7 +241,7 @@ def cancelConversion(P):
     # ours (lot 1.0.3, seed 808382 of the stress): what Convert hid comes back unless a mesh on screen now converted it —
     # Baked while the preview was up showed a confirmed mesh only partly covered by the pending ones (the parent's, when
     # a sub-group alone was converted) over walls Convert had hidden; Cancel keeps that mesh shown and its walls hidden
-    on_screen = [m for m in meshes(P) if edit.isVisible(P, m) and convertedHere(P, m)]
+    on_screen = [m for m in meshes(P) if edit.eyesOpen(P, m) and convertedHere(P, m)]   # (the eyes, never the isolation: this writes eyes)
     owners = {m.parent for m in meshes(P)}
     covered = {h.id for m in on_screen for h in meshSources(P, m, owners)}
     for iid in c['hidden']:
@@ -256,7 +256,7 @@ def cancelConversion(P):
     back = []
     for iid in c.get('shown') or ():
         it = P.items.get(iid)
-        if it is not None and not any(P.items.get(s) is not None and edit.isVisible(P, P.items[s]) for s in [*(it.srcSurfs or ()), *(it.srcCrowns or ())]):
+        if it is not None and not any(P.items.get(s) is not None and edit.eyesOpen(P, P.items[s]) for s in [*(it.srcSurfs or ()), *(it.srcCrowns or ())]):
             back.append(it)
     for it in back:
         it.visible = True

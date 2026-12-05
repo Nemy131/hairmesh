@@ -5,6 +5,9 @@ kept as JSON in Scene.hairmesh (sel_curves, sel_anchors), so it is saved with th
 operator loads it, changes it through the Selection's rules and stores it back; the draw handler and the panels read
 it. Anchors and curves are looked up in the project of the scene's root."""
 import json
+import math
+
+import bpy
 
 from ..core.selection import Selection
 from . import session
@@ -16,11 +19,24 @@ def load(hm):
         items = json.loads(hm.sel_curves or '[]'); anchors = json.loads(hm.sel_anchors or '[]')
     except ValueError:
         items, anchors = [], []
-    return Selection([int(i) for i in items], [int(a) for a in anchors])
+    return Selection(_ids(items), _ids(anchors))
+
+
+def _ids(v):
+    """the integer ids of a stored list; anything else (null, text, a fraction, not a list) is dropped: prune(P) drops
+    the ids the model no longer has (the milestone review of 1.4a)"""
+    if not isinstance(v, list):
+        return []
+    return [int(i) for i in v if isinstance(i, (int, float)) and not isinstance(i, bool) and math.isfinite(i) and i == int(i)]
+
+
+FOLLOW = []                                                         # (lot 1.3b: ops_isolate.follow — Solo follows the selection, soloFollow 11492)
 
 
 def store(hm, sel):
     hm.sel_curves = json.dumps(list(sel.items)); hm.sel_anchors = json.dumps(list(sel.anchors))
+    for f in FOLLOW:
+        f(bpy.context, sel)
 
 
 def current(context):
@@ -94,6 +110,41 @@ def target_group(P, sel):
     """targetGroup (6748): the id of the group of the last selected item (itself for a group); None at the root."""
     from ..core import groups as G
     return G.targetGroup(P, sel.items)
+
+
+def commit(context, root, P, sel=None, report=None, msg=None, full=False, touch=None, after_save=None):
+    """The end of an operator that changed the model (the original's commit(): one undo step): the selection kept
+    when one is given, the project saved, `after_save()` run (the groups' collections), the row tables marked — all of
+    them with `full` (S.surfDirty where nobody can name the locks), else the locks of the curves `touch` names (None:
+    only what the build sees by itself) —, the preview brought up to date inside the same undo step, and `msg`
+    reported. Always FINISHED."""
+    from . import live
+    if sel is not None:
+        store(context.scene.hairmesh, sel)
+    session.save_project(root, P)
+    if after_save is not None:
+        after_save()
+    if full:
+        live.invalidate_rows(root)
+    elif touch:
+        live.touch(root, touch)
+    live.update(context, root)
+    redraw(context)
+    if report is not None and msg:
+        report({'INFO'}, msg)
+    return {'FINISHED'}
+
+
+def finish(context, root, P, sel, report, msg, touch=None, rebuild=True):
+    """The end of an operator that changed the model and the selection (the original's onSelChange, then commit): the
+    selection kept, the panel of the last selected item rendered (groups.panelsRendered: a modifier's sheet fills its
+    own values), the dirty curves sampled again (`rebuild`; the Guides leave that to the frame), then commit."""
+    from ..core import curves as CM, groups as G
+    store(context.scene.hairmesh, sel)
+    G.panelsRendered(P, sel.items[-1] if sel.items else None)
+    if rebuild:
+        CM.rebuild_dirty(P)
+    return commit(context, root, P, None, report, msg, touch=touch)
 
 
 def redraw(context):

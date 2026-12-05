@@ -99,6 +99,9 @@ command yet.
 - **Installed from the zip?** Blender updates an extension only from the repository it was installed from. Uninstall
   HairMesh once in Get Extensions and install it again from the HairMesh repository listed there. See
   [Install](getting-started.md#1-install).
+- **Uninstalled HairMesh and the repository is still there?** Blender keeps a repository until it is removed: open
+  Edit > Preferences > Get Extensions > Repositories (top right), select HairMesh, click **–** and choose
+  **Remove Repository**.
 
 ## I cannot find the example file
 

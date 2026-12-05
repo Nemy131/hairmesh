@@ -35,11 +35,25 @@ SHELL_DEF_NS = 24                                                   # the Brush 
 SHELL_DEF_NA = 12                                                   # … and round it
 
 
+def attSigOf(h):
+    """what an attached end remembers of the curve `h` holding it when it was last placed (Anchor.attSig, attach._pass):
+    whether h is closed and its anchors — another list (one put or taken, reversed, cut, extended, joined) and the
+    fraction is read again where the end is"""
+    return (h.closed, tuple(x.id for x in h.anchors))
+
+
 @dataclass(eq=False, kw_only=True)
 class Attachment:
-    """a.att = { c, t }: the anchor sits on crown connector curve `c` at arc fraction `t`."""
+    """a.att = { c, t }: the anchor sits on curve `c` at arc fraction `t` (by length) — in the original only on a crown's
+    connector; ours (lot 1.4c): on any curve (core/attach.py), never on a live mirror image of it"""
     c: int
     t: float
+
+    def key(self):
+        return (self.c, self.t)
+
+    def copy(self):
+        return Attachment(c=self.c, t=self.t)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -51,6 +65,7 @@ class Anchor:
     pass_: list[int] | None = None       # a.pass: [id, id], the two directions passing smoothly through a junction (passRule, 4885)
     att: Attachment | None = None
     attPos: Vec3 | None = None
+    attSig: Any = field(default=None, repr=False)        # ours (lot 1.4c, never in the file): the anchors of the curve it is attached to at the last sync (attach._pass)
     sec: float | None = None             # a.sec (1.0.1, file key `sc`): the cross-section an anchor of a converted modifier's edge lies in (lockSecs, 1599)
 
 
@@ -108,6 +123,7 @@ class Curve(Item):
     para: bool = False                   # 1.0.1: an edge of a converted modifier (convertTube, 10100) — the `para` branch of buildRowTables (2601)
     path: list | None = None             # 1.0.2: an edge curve (EC) of an X: the stretches [curve id, anchor id, anchor id] it runs along (1341); kept, not edited here
     rib: dict | None = None              # 1.0.2: a flat lock / volume branch (Draw → Lock, 1316; core/rib.py)
+    mirOf: tuple | None = None           # ours (lot 1.4c): (curve id, axis) — Apply Symmetry made this curve as the mirror of that one
     # computed by rebuildRib (core/rib.py, 6000; never in the file)
     ribF: Any = field(default=None, repr=False)        # c.ribF: the ribbon's frame (ribFrame), with .root
     ribRings: Any = field(default=None, repr=False)    # c.ribRings: a volume branch's rings (ribRings)
@@ -158,6 +174,7 @@ class Crown(Item):
     info: dict | None = None             # k.info of crownData: { loops, rings, part }
     dbg: dict | None = None              # k._dbg of crownData: vid, e, onCurve, loopsU, idx, paths (for tests)
     sym_last: Any = field(default=None, repr=False)   # k._symLast of crownSymSync (4.3): {anchor id: pos} at the last sync, never in the file
+    sym_said: Any = field(default=None, repr=False)   # ours (lot 1.1.2): the anchors with no pair crownSymSync said NO_MIRROR for (a set), never in the file
 
 
 @dataclass(eq=False, kw_only=True)
@@ -331,6 +348,7 @@ class Project:
     rev: int = 0                                                 # bumped by every change that alters what a viewport shows (positions, samples, every save): drawing caches key on it
     _memo: dict = field(default_factory=dict, repr=False)        # per-project caches (usedStep), keyed on gen
     merged_into: dict = field(default_factory=dict, repr=False)  # MERGED_INTO (7481): a piece merged into an identical one by splitAtAnchor, id -> id; cutCurves clears and reads it (never in the file, nor in a snapshot)
+    iso: dict | None = field(default=None, repr=False)           # S.iso (lot 1.3b, core/isolate.py): the isolation, a state of the view — never in the file nor in a snapshot
     conv: dict | None = None                                     # S.conv (10024): {entries, hidden} of a pending conversion (+ ours, not in the file: replaced, shown)
 
     # ---- the original's scene helpers (hair-modeler.clean.html:714-726) ----

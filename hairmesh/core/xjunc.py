@@ -18,8 +18,8 @@
 
 pathAnchors / syncPathCurves (8006-8022) live in core/curves.py — the frame's part of the port calls them — and are
 re-exported here. Pure Python, no bpy. Ids come from Project.uid and names from nextNumber / serviceName, as in the
-original (makeCurve spends an id and a "Curve N" number before serviceName names the edge curve "EC<n>"), so the
-parity scripts (tests/test_xjunc_parity.py) get the very same project file. The selection, the undo step (commit), the
+original (makeCurve spends an id and a "Curve N" number before serviceName names the edge curve "EC<n>"): the
+scripts of tests/test_xjunc_parity.py count on both. The selection, the undo step (commit), the
 toasts' display and regenConversion are the caller's: `regen` (a function or None) runs where the original calls
 regenConversion (once per X inside separateGroupX, as there).
 
@@ -37,6 +37,7 @@ import math
 
 from .curves import pathAnchors, rebuildCurve, syncPathCurves   # noqa: F401 (re-exported)
 from .edit import curvesWith, deleteItem, makeCurve
+from .geom import nearestSq
 from .groups import isDescendant, serviceName
 from .hairmesh_io import defaultStep
 from .js import clamp, index_of, js_max, js_or, js_sign, truthy
@@ -443,15 +444,7 @@ def xPathWalls(P, cs, regen=None):
         Pp = []
         for c in _unitCurves(u):
             Pp.extend([s.p for s in c.samples] if c.samples else [a.pos for a in c.anchors])
-
-        def f(q):
-            d = math.inf
-            for p in Pp:
-                e = p.distanceToSquared(q)
-                if e < d:
-                    d = e
-            return d
-        return f
+        return nearestSq(Pp)
 
     def side(u, other):
         return pathCurve(P, pairEnvelope(u[0], u[1], Zs[u], nearTo(other)), parent) if isinstance(u, tuple) else u

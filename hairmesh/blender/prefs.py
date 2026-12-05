@@ -112,13 +112,15 @@ class HairMeshPreferences(AddonPreferences):
                                    items=(('auto', 'Auto', 'Show the curves only while something inside the group is selected'), ('show', 'Show', 'Show the curves all the time')), default='auto')
     # U1 part 2 (16/10/2026): the original opens the groups above the active item on F and on a drop only; this keeps
     # them open while the item is selected (an addition of the port)
+    # lot 1.3b (F3): Solo, kept between sessions as the original keeps it (localStorage); ops_isolate
+    solo: BoolProperty(name='Solo', description='Show only the working group, switching as the selection moves to another group', default=False)
     outliner_open_on_select: BoolProperty(name='Outliner: Open Groups on Select', description='Keep the groups above the selected item open in the HairMesh Outliner while it is selected (the Reveal button does it once)', default=False)
     # part 2 of the lot of 16/10/2026: the blocks of the sheets (group / curve / wall / anchors) the user opened or
     # closed, remembered between openings of the HairMesh Menu and between sessions (tool.block_open)
     # 3.8c (the owner's request): the selection colors (draw.SEL_DEFAULT; 3.8e: the anchors red)
     sel_curve_color: FloatVectorProperty(name='Selected Curve', description='Set the color of a selected curve (drawn thicker, over the others)', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, default=(0xb4 / 255.0, 1.0, 0x1e / 255.0), update=_redraw_colors)
     sel_anchor_color: FloatVectorProperty(name='Selected Anchors', description='Set the color of every selected anchor (the size of the others)', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, default=(1.0, 0.0, 0.0), update=_redraw_colors)
-    last_anchor_mark: FloatVectorProperty(name='Last Anchor Ring', description='Set the color of the ring around the last selected anchor (the gizmo\'s pivot)', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, default=(1.0, 1.0, 1.0), update=_redraw_colors)
+    last_anchor_mark: FloatVectorProperty(name='Last Anchor Ring', description='Set the color of the ring around the last selected anchor', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, default=(1.0, 1.0, 1.0), update=_redraw_colors)
     sheet_blocks: StringProperty(name='Sheet Blocks', description='Remember the blocks of the Selection sheets the user opened or closed (JSON {block key: open})', default='{}', options={'HIDDEN'})
     # 4.6 (D4.1's table: the user's presets in the preferences, not in localStorage): the Profile tab's own presets
     profile_presets: StringProperty(name='Profile Presets', description="Keep the user's own profile presets, from Save Preset in the Profile tab (JSON [{name, pts}])", default='[]', options={'HIDDEN'})

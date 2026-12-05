@@ -13,6 +13,8 @@ and blender/ops_anchorline.py only turn Blender's events into calls and apply wh
   LineGesture    the RMB pressed over empty space (7583, 7776-7781, 7823-7839): until the pointer passes the drag
                  threshold nothing is decided; let go before, it was a click (the add-on opens what Blender's RMB opens);
                  past it, a line, and its release puts the anchors in (scissors.anchorLine).
+  drag_step      the left button held from a press (the Guides' line, the Scissors' cut, the Edges' box; ours, the
+                 modal of blender/drag.py): what an event does to the drag.
 """
 from math import hypot
 
@@ -24,6 +26,20 @@ SLOW = 0.1                                                          # Shift in t
 NAV = frozenset({'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'WHEELINMOUSE', 'WHEELOUTMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM',
                  'MOUSEROTATE', 'MOUSESMARTZOOM', 'NDOF_MOTION'})
 MOVES = frozenset({'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'})
+
+
+def drag_step(kind, value, nav=NAV):
+    """What an event does to a drag held with the left button: 'move' (the overlay follows the pointer), 'release'
+    (the button let go: the tool acts on the two ends), 'cancel' (Esc or the right button pressed), 'pass' (an event
+    of `nav`, the navigation: Blender's) or 'hold' (anything else is swallowed: the drag owns the keys). `kind` and
+    `value`: the event's type and value, as Blender names them."""
+    if kind == 'MOUSEMOVE':
+        return 'move'
+    if kind == 'LEFTMOUSE' and value == 'RELEASE':
+        return 'release'
+    if kind in ('ESC', 'RIGHTMOUSE') and value == 'PRESS':
+        return 'cancel'
+    return 'pass' if kind in nav else 'hold'
 
 
 def spread_step(r, bigger):

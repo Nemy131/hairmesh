@@ -47,6 +47,9 @@ The icons in the tool header switch sub-tools too. **Esc** goes back to Select f
 For picking and moving anchors, curves, walls, guides, crowns and converted meshes.
 
 - **Click** selects; **Shift+click** adds; a **box** selects anchors; a click in empty space clears the selection.
+- **A** (**HairMesh Select All**) goes round what is shown: every anchor, then every curve, then every wall, then the
+  anchors again (a kind with only some selected is completed first; a kind with nothing shown is skipped); the status
+  bar says what the next **A** does. Never the scene's objects while the tool is active. **Alt+A** clears the selection.
 - **Double-click** a curve to select its anchors (again: the curve).
 - **Drag an anchor** to move it. Hold **Shift** to slide it along the curve, **Alt** to follow the head surface.
 - **Right-click a curve** to insert an anchor there.
@@ -63,11 +66,25 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   confirms; **Esc** or right-click takes it away. Several selected ends grow together. An end shared with another curve
   does not extrude: the status bar says why. To weld the new anchor to another curve, drop it on an anchor of that
   curve: the weld pie opens, as with a drag.
+- **E** on a wall (or on its two curves) gives a flat lock its thickness: the two curves are copied, the copies follow
+  the mouse along the wall's normal, and the walls that close the lock are made. Anchors the two curves share, like a
+  pointed tip, stay shared, so the lock thins to the tip. **X**, **Y**, **Z** lock an axis and **Alt** follows the head,
+  as with **G**; **Esc** leaves nothing behind. It works on a lock of two curves and one wall.
 - **Extrude Curve** is the same action in **Weld / Split / Curves** (see below).
 - **H** hides the selection, **Shift+H** hides everything else, **Alt+H** shows it all again. The actions are
   **Hide Selected**, **Hide Unselected** and **Reveal Hidden**. They use the eye of the HairMesh Outliner, and they are
   in **Object > HairMesh** too.
-- **F** (**Frame Selection**) frames the selection.
+- **Ctrl+H** shows only the selection (a wall keeps its two curves, an anchor the curves holding it), **Ctrl+Shift+H**
+  only the group of the selection, **Ctrl+Alt+H** the selection and the head. The eyes stay as they are, and nothing
+  goes into the undo history: it is a state of the view, and the same key shows everything again. New curves drawn
+  with nothing selected go into the isolated group. The buttons **Isolate**, **Group** and **With Head** are in the
+  Viewport tab; while the view is isolated they become **Show Everything**, and the top of the viewport says what is shown.
+- **Solo** (Viewport tab) shows only the group you work in, and switches to another group when you select something in
+  it. Any of the three isolate keys switches it off.
+- **F** creates walls between the selected curves without the pie: two curves get a wall, more curves open walls in
+  the order you selected them; curves crossing in an X open the pie, which offers both ways. **Alt+F** makes a Volume
+  Lock from three or more curves.
+- **Numpad .** (**Frame Selection**) frames the selection; with nothing of HairMesh selected it is Blender's View Selected.
 
 **Drag on Head** (Viewport tab) makes dragged anchors follow the head surface all the time.
 
@@ -88,6 +105,11 @@ The Draw page (HairMesh Menu, Selection tab) sets:
 - **New Curves Go To**: the group that gets the next curve, with **Change Group**;
 - **New Anchors**: **Smooth** or **Sharp**;
 - **Mode**: **Anchors**, **Freehand** or **Lock**.
+
+In Anchors and Freehand, the first and the last point of a curve join what they fall on: over an anchor the end welds
+into it, and over the body of a curve it is attached to that curve, as when you drag an end there. Before you click,
+the anchor lights up, or the curve shows with a dot where the end will sit. Hold **Ctrl** to place the point without
+joining it.
 
 ### Anchors mode
 
@@ -255,20 +277,36 @@ The brush stays on until you press **Esc**, click its button again, or change th
 
 ### Topology page
 
-Pick **Cap**, **Fill** or **Density**, set the values for the new item and click **Add Cap**, **Add Fill Holes** or
-**Add Density** (the button names the group it adds to). The sheet of each item:
+Pick **Cap**, **Fill**, **Density**, **Even** or **Shell**, set the values for the new item and click **Add Cap**, **Add Fill
+Holes**, **Add Density**, **Add Even Loops** or **Add Proxy Shell** (the button names the group it adds to). The sheet of each item:
 
 - **Cap**: **Fill** (**Quads**, **Collapse to a Point** or **Fewest Triangles**), **Start (Root)**, **End (If Open)**,
   **Size**, **Segments** and **Roundness**;
 - **Fill Holes**: **Also Between Open Curves**, **Bulge**, and **Convert to Walls**, which turns the previewed walls
   into real ones;
-- **Density**: the **Density** value, the **Density Brush** and **Clear Mask**.
+- **Density**: the **Density** value, the **Density Brush** and **Clear Mask**;
+- **Even Loops**: the **Strength**, the **Even Loops Brush** and **Clear Mask**;
+- **Proxy Shell**: **Equal Spacing**, **Edge Falloff**, the **Shell Brush**, **Convert to Shell** and **Clear Mask**;
+  once converted, **Back to Painting**. A group can hold several shells, one per stretch: select one in the HairMesh
+  Outliner (O) to see its settings on the Shell page.
 
-### Density brush
+### Density brush and Even Loops brush
 
 On the Topology page, a Density item has its own **Density Brush**: LMB adds density, **Ctrl** erases, **Shift**
 smooths. The loops are rebuilt when you release. **Clear Mask** removes the painted mask; the Density does nothing
 until it is painted again.
+
+An Even Loops item has the **Even Loops Brush**, with the same keys: where it is painted, the loops of the group's
+locks are spaced evenly along every curve and run parallel to each other. The painted mask shows on the curves, dark
+teal (weak) to light green (full).
+
+### Shell brush
+
+A Proxy Shell item has the **Shell Brush**: LMB paints the walls of the stretch the shell covers, **Ctrl** erases,
+**Shift** + drag draws a lasso and paints every wall inside it when you release, **Shift + Ctrl** + drag erases inside
+the lasso. **Paint Through (Hidden Walls Too)** paints the walls hidden from the view as well. The painted stretch
+shows in magenta. **Convert to Shell** (it needs a mask of 50% or more) makes the shell: the lock takes its loops from
+a simple tube pulled over that stretch, shown as a cyan stocking. **Back to Painting** turns it back into its mask.
 
 ## The HairMesh Menu (D)
 
@@ -283,7 +321,8 @@ Blender while a pop-up is open). The tabs on the left:
 - **Modifiers:** Profile, Extra and Topology.
 - **Conversion:** the ticked groups, the sliders, **Convert**, **Confirm**, **Cancel**, **Live**, **Baked**.
 - **Viewport:** **Live Preview** (with **Rebuild Live Preview** beside it: it rebuilds the walls' preview now),
-  **Drag on Head**, **X-Ray** and **Guide Opacity**.
+  **Drag on Head**, **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
+  clicked, the selected ones neither), **Isolate**, **Group**, **With Head** and **Solo**, and **Guide Opacity**.
 - **Project:** the project's file, **Set Head**, **Save** / **Save As...**, **Import...**, **New...**, **Migrate Hair
   from .hairmesh...**.
 
@@ -341,7 +380,10 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
 #### Group sheet
 
 - The name, the color swatch, **Clear Color** (it only shows while the group has a color of its own) and the eye.
-  A color covered by a group above says "Color from <group>" beside a dimmed swatch.
+  A color covered by a group above says "Color from <group>" beside a dimmed swatch. The color shows on the group's
+  curves and on its live walls (gray mixed half and half with it). On the converted meshes it is the object color:
+  set **Viewport Shading > Color** to **Object** to see it. Their materials stay yours, and so does an object color
+  you give them.
 - **New Sub-group**, **Rename...**, **Delete**.
 - The group the item lives in, and **Move to Group**: it lists the root level and every group, and clicking one runs
   Move Selection to Group. At its top are **Parent to Last Selected Group (P)** and **Unparent to Root (Shift+P)**,
@@ -437,7 +479,14 @@ why.
 - **Rotate Junction**: for a junction with three or more directions. Pick the curve that passes smoothly through it;
   the others leave along its tangent. **Automatic** goes back to the automatic tangents.
 - **Detach from the Connector**: for an anchor attached to a crown connector.
-- **Detect Fill Outline Here**, at the end after a line (see below).
+- **Zip the Curves**: only when two or more curves run through the last selected anchor on one side of it. Pick
+  **Above the Anchor** or **Below the Anchor** (with how many curves; a side with fewer than two is dimmed), then
+  **The Averaged Position** or one of the curves. On that side every curve then runs through the same anchors out to
+  one shared end: the averaged line, with as many anchors as the curve with the most, or the chosen curve's own run.
+  A curve that branched off a zipped run moves its branch onto the nearest anchor of the trunk. In the block, the
+  button reads **Zip**.
+- **Detect Fill Outline Here**, at the end after a line (see below). When **Zip the Curves** applies, it takes this
+  place.
 
 ### Walls / Lock
 
@@ -482,8 +531,9 @@ Press **O** for the project tree: head, groups, curves, walls and everything els
 conversion ticks. It is where you select a group. See [Workflow](workflow.md#groups-and-the-outliner).
 
 - **The bar:** the name field of the selected item (type to rename it), **Expand / Collapse All**, **Reveal in
-  HairMesh Outliner** (opens the groups down to the selected item), **New Group**, **Cut** and **Paste** (to move items into another group) and
-  **Delete**. In the pop-up it also has **Undo** and **Redo**. A filter field and a summary line are under the rows.
+  HairMesh Outliner** (opens the groups down to the selected item), **Move Up** and **Move Down** (one row among the items
+  of the group: a curve among the curves, a wall among the walls), **New Group**, **Cut** and **Paste** (to move items into another group) and
+  **Delete**. **Move Up** and **Move Down** are also in the **Move to Group** menu of the group and curve pies. In the pop-up it also has **Undo** and **Redo**. A filter field and a summary line are under the rows.
 - **The columns of a group row:** the loop step, the **Group Curves Mode** button (it goes Auto, Show, Hide and back to
   Auto), the color swatch, the Container tag, the power button **Guide On / Off** (only while a guide, or a group
   holding guides, is in the list), the conversion tick, the arrow that moves the selection into the group (it becomes

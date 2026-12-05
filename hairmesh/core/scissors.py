@@ -29,13 +29,14 @@ on both sides. Selection, undo (commit), toasts and regenConversion are the call
 Line numbers: every one in this module is of 1.0.2 (reference/hair-modeler.clean.html); tools/refcheck.py checks the
 ones beside a name of the original."""
 import math
+from math import hypot
 from functools import cmp_to_key
 from typing import Any
 
 from . import model as M
 from .curves import bez, curveHandles, curveSegs, fitHandles, markAnchorsDirty, rebuildCurve, sampleCurve
 from .edit import addItem, curvesWith, deleteItem, hairCurves, makeCurve, nearestOnCurve3, newAnchor, planeHit
-from .js import clamp, index_of, js_hypot, js_max, js_min, js_or, js_round, nullish, to_int32
+from .js import clamp, index_of, js_max, js_min, js_or, js_round, nullish, to_int32
 from .sections import curveSecAt, lockSecs   # noqa: F401 (moved there in 4.1; re-exported)
 from .surfaces import surfaceData
 from .vec3 import V3
@@ -196,7 +197,7 @@ def splitPlan(P, ch, m, view, splitR, scale, px=1.0) -> dict[str, Any]:
     near = 10 * px                                                  # (px: ours, the interface scale; 1.0 = the original)
     for k in range(n):
         s = view.screen(A[k].pos)
-        if s is not None and s[2] <= 1 and js_hypot(s[0] - m[0], s[1] - m[1]) < near:
+        if s is not None and s[2] <= 1 and hypot(s[0] - m[0], s[1] - m[1]) < near:
             J = k; break
     if J == n - 1 or sClick > tot * 0.98:
         return {'err': SPLIT_ERR_TIP}
@@ -334,7 +335,7 @@ def scissorHits(P, x0, y0, x1, y1, lst, screen):
             t = ((a[0] - x0) * sy - (a[1] - y0) * sx) / den; v = ((a[0] - x0) * ry - (a[1] - y0) * rx) / den
             if t < 0 or t > 1 or v < 0 or v > 1:
                 continue
-            d = js_hypot(x0 + rx * t - mx, y0 + ry * t - my)
+            d = hypot(x0 + rx * t - mx, y0 + ry * t - my)
             if d < bd:
                 bd = d; seg = c.samples[i].seg
                 best = {'c': c, 'seg': seg, 'u': clamp((i - seg * 24 + v) / 24, 0, 1)}
@@ -355,7 +356,7 @@ def anchorLine(P, x0, y0, x1, y1, selected, visible, screen, px=1.0):
     `selected`: selectedCurves() (S.sel's curves, rings too); `visible(c)`: c.obj.visible; `px` is ours, not the
     original's: the interface scale the 5 px of a click is multiplied by (1.0 = the original's 5 px). Returns None for a click (nothing happens), else {'made': the new anchors (they become S.asel;
     S.sel stays), 'toast', 'changed' (an undo step: commit — also when every crossing was skipped)}."""
-    if js_hypot(x1 - x0, y1 - y0) <= 5 * px:                        # (px: ours, the interface scale; 1.0 = the original)
+    if hypot(x1 - x0, y1 - y0) <= 5 * px:                        # (px: ours, the interface scale; 1.0 = the original)
         return None
     sc = list(selected)
     lst = sc if sc else [c for c in hairCurves(P) if visible(c)]
@@ -494,9 +495,13 @@ def cutCurves(P, hits, mode):
         c.dirty = True
     P.gen += 1; P.rev += 1
     ids = [i for i in cutIds if i in P.items]
+    from .attach import retarget, unmark
+    unmark(P, cutIds)                                               # (ours, lot 1.4c: the ends attached to a cut curve go to the piece they are on)
+    off = retarget(P, cutIds & before, ids)
+    tail = f'. {off[0]}' if off else ''
     if mode == 'split':
-        return n, f'Cut: {"the curve is" if n == 1 else f"{n} curves are"} split in two', ids
-    return n, f'Cut: the {"upper" if mode == "up" else "lower"} part{"s" if n > 1 else ""} deleted', ids
+        return n, f'Cut: {"the curve is" if n == 1 else f"{n} curves are"} split in two{tail}', ids
+    return n, f'Cut: the {"upper" if mode == "up" else "lower"} part{"s" if n > 1 else ""} deleted{tail}', ids
 
 
 def cutTitle(hits):
@@ -664,7 +669,7 @@ def wallPath(G, ctl):
         return 0.5 * (2 * p1[i] + (p2[i] - p0[i]) * s + (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * s * s + (3 * p1[i] - p0[i] - 3 * p2[i] + p3[i]) * s * s * s)
     for i in range(len(X) - 1):
         p0 = X[max(i - 1, 0)]; p1 = X[i]; p2 = X[i + 1]; p3 = X[min(i + 2, len(X) - 1)]
-        n = clamp(_ceil(js_hypot(p2[0] - p1[0], p2[1] - p1[1]) / (0.35 * js_min(G.dr, G.dt))), 4, 400)
+        n = clamp(_ceil(hypot(p2[0] - p1[0], p2[1] - p1[1]) / (0.35 * js_min(G.dr, G.dt))), 4, 400)
         idx.append(len(dense))
         s = 0
         while s < n:
@@ -717,7 +722,7 @@ def edgePick(P, cut, m, maxPx, screen, wall_hit, anchor_px=10):
                 continue
             vx = b[0] - a[0]; vy = b[1] - a[1]; l2 = vx * vx + vy * vy
             t = clamp(((m[0] - a[0]) * vx + (m[1] - a[1]) * vy) / l2, 0, 1) if l2 > 0 else 0
-            d = js_hypot(a[0] + vx * t - m[0], a[1] + vy * t - m[1])
+            d = hypot(a[0] + vx * t - m[0], a[1] + vy * t - m[1])
             if d >= maxPx or (best is not None and d >= best['d']):
                 continue
             if wall_hit is not None and c.samples[i].p.clone().lerp(c.samples[i + 1].p, t).distanceTo(wall_hit) > near:
@@ -735,7 +740,7 @@ def edgePick(P, cut, m, maxPx, screen, wall_hit, anchor_px=10):
         s = screen(x.pos)
         if s is None or s[2] > 1:
             continue
-        d = js_hypot(s[0] - m[0], s[1] - m[1])
+        d = hypot(s[0] - m[0], s[1] - m[1])
         if d < ad:
             ad = d; a = x
     if a is None and u < 0.02:
@@ -1087,7 +1092,7 @@ def cutDotAt(cut, m, screen, px=10):
         s = screen(p)
         if s is None or s[2] > 1:
             continue
-        d = js_hypot(s[0] - m[0], s[1] - m[1])
+        d = hypot(s[0] - m[0], s[1] - m[1])
         if d < bd:
             bd = d; bk = k
     return bk
@@ -1138,7 +1143,7 @@ def surfCutDown(P, cut, m, button, double, screen, wall_hit, other_wall=None, px
             s = screen(p)
             if s is None or s[2] > 1:
                 continue
-            d = js_hypot(s[0] - m[0], s[1] - m[1])
+            d = hypot(s[0] - m[0], s[1] - m[1])
             if d < bd:
                 bd = d; bi = i
         if bi < 0:

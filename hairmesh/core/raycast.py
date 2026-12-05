@@ -242,7 +242,7 @@ class TriMesh:
         import numpy as np
         if self._tri_boxes is None:
             idx = self.index; n = len(idx) // 3
-            P = np.array([(p.x, p.y, p.z) for p in self.pos], dtype=np.float64)
+            P = np.array([(p.x, p.y, p.z) for p in self.pos], dtype=np.float64).reshape(-1, 3)   # (no vertex: 0 x 3)
             tri = P[np.array(idx[:n * 3], dtype=np.int64).reshape(n, 3)]   # n x 3 corners x 3 coordinates
             self._tri_boxes = (tri.min(axis=1), tri.max(axis=1))
         lo, hi = self._tri_boxes
@@ -262,7 +262,7 @@ class TriMesh:
         import numpy as np
         if self._tri_edges is None:
             idx = self.index; n = len(idx) // 3
-            P = np.array([(p.x, p.y, p.z) for p in self.pos], dtype=np.float64)
+            P = np.array([(p.x, p.y, p.z) for p in self.pos], dtype=np.float64).reshape(-1, 3)
             tri = P[np.array(idx[:n * 3], dtype=np.int64).reshape(n, 3)]
             a = tri[:, 0]; e1 = tri[:, 1] - a; e2 = tri[:, 2] - a; nn = np.cross(e1, e2)
             self._tri_edges = (a, e1, e2, nn, np.linalg.norm(e1, axis=1), np.linalg.norm(e2, axis=1), np.linalg.norm(nn, axis=1))

@@ -185,6 +185,13 @@ class RowBuild:
         self.DBG = {'locks': [], 'mergeOpts': {}, 'mergeWhy': {}, 'rowKinds': {}, 'trace': None, 'traceOut': {}}
         self.T = None
         self.locks = []
+        self.SHELL_VIZ = {}                                         # ours: shell id -> {'rings': [(w, pts)], 'surf': [pts]} — k._rings / k._surf of shellSetsBuild (drawing only)
+        self.SHELL_SETS = (None, {})                                # ours (lot 1.4c): (the Project, shell id -> {'fp', 'takers', 'st', 'viz', 'inp'}) of the last build (rows.shell_sets_kept)
+        self.SHELL_REUSE = True                                     # ours (lot 1.4c): a Proxy shell's set taken back when nothing it reads changed (shell.reused); False: built every time
+        self.SHELL_PREV: tuple[dict, set[int]] | None = None                                      # (during a build: the sets of the build before and the ids of its locks, alive in self.locks)
+        self.SHELL_INP = {}                                         # (shell id -> what its set read, shell.reuse_inputs, of the last shellSetsBuild)
+        self.SHELL_BUILT = []                                       # (the last build: the Proxy shells whose set was built, and those taken back)
+        self.SHELL_REUSED = []
 
 
 def levelH(ctx) -> float:

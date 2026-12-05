@@ -7,7 +7,7 @@
       "id": "hairmesh",
       "name": "HairMesh",
       "tagline": "Port of Stylized HairMesh Creator by catarackta",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "type": "add-on",
       "maintainer": "Riel",
       "license": [
@@ -20,16 +20,16 @@
         "2026 catarackta"
       ],
       "permissions": {
-        "files": "Import .hairmesh project files"
+        "files": "Import, save and export .hairmesh project files"
       },
       "tags": [
         "Modeling",
         "Object",
         "Import-Export"
       ],
-      "archive_url": "./hairmesh-1.1.1.zip",
-      "archive_size": 873882,
-      "archive_hash": "sha256:9ed6ed94df389a65309f8965a309482740ea0286f454560fdcd43128810e0e89"
+      "archive_url": "./hairmesh-1.2.0.zip",
+      "archive_size": 949664,
+      "archive_hash": "sha256:ed35b1320d0f32bb95fa749cfcc90755aaae5b383adf538b6b283adf865e08db"
     }
   ]
 }

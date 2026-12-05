@@ -55,6 +55,8 @@ def addItem(P, type_, parent, props=None):
     # port of addItem (hair-modeler.clean.html:735). The name is numbered even when `props` overrides it: nextNumber
     # runs (and bumps counters) before the props are applied, like the original's Object.assign.
     iid = P.uid; P.uid += 1
+    if P.iso is not None:
+        P.iso['keep'].add(iid)                                      # (844 of 1.0.3: made while isolated -> stays visible)
     name = f'{TYPE_NAMES[type_]} {nextNumber(P, type_)}'
     it = _CLASSES.get(type_, M.Item)(id=iid, type=type_, name=name, parent=parent if parent is not None else None, visible=True)
     for k, v in (props or {}).items():
@@ -90,8 +92,42 @@ def newAnchor(P, pos):
     return a
 
 
+def isoKept(P, it):
+    # port of isoKept (hair-modeler.clean.html:850 of 1.0.3): under an isolation (P.iso, core/isolate.py) only the kept
+    # items, the head when asked for, and the whole content of an isolated group; a group itself always
+    iso = P.iso
+    if iso is None or it.type == 'group':
+        return True
+    if it.type == 'head':
+        return bool(iso.get('head'))
+    if it.id in iso['keep']:
+        return True
+    g = iso.get('group')
+    if g is None:
+        return False
+    p = it
+    while p is not None:
+        if p.id == g:
+            return True
+        p = P.parentOf(p)
+    return False
+
+
 def isVisible(P, it):
-    # port of isVisible (hair-modeler.clean.html:742) without isoKept: isolation is view state the port leaves to Blender
+    # port of isVisible (hair-modeler.clean.html:855 of 1.0.3): the isolation, then the eyes up the tree
+    if P.iso is not None and not isoKept(P, it):
+        return False
+    return eyesOpen(P, it)
+
+
+def headShown(P):
+    """isVisible(S.head) (852 of 1.0.3): the head's eye, and the isolation keeps it (Ctrl+Alt+H)"""
+    return P.head is not None and P.head.visible and (P.iso is None or bool(P.iso.get('head')))
+
+
+def eyesOpen(P, it):
+    """ours (lot 1.3b): isVisible without the isolation — the eyes up the tree alone, for the code of ours that writes
+    the eyes from what is shown (conversion.cancel: what Convert hid comes back) and must never read a view state"""
     while it is not None:
         if not it.visible:
             return False
@@ -410,6 +446,8 @@ def anchorList(P, sel_items=(), sel_anchors=(), shown=None):
     disc only while the disc, or one of its points, is selected. `shown` (3.6): the ids of the hair curves their
     group's mode shows (groups.shownCurves): a curve left out takes its anchors with it (1381; the attached anchors
     of a hidden curve that stay for the crown connectors are phase 4)."""
+    if P.settings.view.get('showAnchors') is False:                 # (1539 of 1.0.3: if (S.showAnchors) — the Display's Anchors off: none)
+        return []
     asel = set(sel_anchors); sel = set(sel_items)
     seen = set(); out = []
     for c in P.curves():
@@ -611,6 +649,7 @@ EXTRUDE_MIDDLE = 'Extrude Curve works from an end of a curve: anchor {i} of {n} 
 EXTRUDE_WELDED = 'Anchor {i} of {curve} is welded to {n} curves: extrude an end that belongs to one curve'
 EXTRUDE_SERVICE = '{curve} is made by its {owner}: it has no end to extrude'
 EXTRUDE_ATTACHED = 'The root of {curve} is attached to {crown}: extrude from the tip'
+EXTRUDE_ATTACHED_TIP = 'The tip of {curve} is attached to {crown}: extrude from the root'
 EXTRUDE_CLOSED = '{curve} is closed: it has no end to extrude'
 EXTRUDE_LOCK_ROOT = 'The root of {curve} follows the anchors it starts from: extrude from the tip'
 # (not a refusal: the INFO line once the extrude is done, extrudeEndsSections)
@@ -634,7 +673,7 @@ def extrudeTargets(P, anchor_ids):
     """(ours) whether E extrudes the anchors `anchor_ids` (ids, in the selection's order): ([(curve, anchor, at the
     start)], None) when every one is an end of one open hair curve, else (None, the reason for the first that is not).
     The order of the reasons: welded, made by a service curve's owner, closed, in the middle, an end held in place
-    (attached to a crown connector, the root of a flat lock started from anchors)."""
+    (attached to a curve, the root of a flat lock started from anchors)."""
     out = []
     for aid in anchor_ids:
         a = P.anchors.get(aid)
@@ -657,7 +696,7 @@ def extrudeTargets(P, anchor_ids):
         if a.att is not None:
             k = next((k for k in P.crowns() if a.att.c in (k.part, k.low)), None)
             conn = P.items.get(a.att.c)
-            return None, EXTRUDE_ATTACHED.format(curve=c.name, crown=k.name if k is not None else conn.name if conn is not None else 'a crown')
+            return None, (EXTRUDE_ATTACHED if i == 0 else EXTRUDE_ATTACHED_TIP).format(curve=c.name, crown=k.name if k is not None else conn.name if conn is not None else 'a curve')
         start = n > 1 and i == 0
         if start and truthy(c.rib):
             from .rib import ribEnds
@@ -691,10 +730,16 @@ def extrudeEndsSections(P, picks):
     return out
 
 
-def extrudeEnd(P, c, a):
+def extrudeEnd(P, c, a, marks=None):
     """(ours) a new anchor on the end `a` of curve `c`, before the first or after the last: its position and smoothness,
     nothing else of it (no attachment, junction pass, cross-section or frozen handle); on a flat lock with its table of
-    widths, the width and rotation `a` has there. The curve is dirty. Returns the anchor."""
+    widths, the width and rotation `a` has there. The curve is dirty. Returns the anchor. `marks`, a dict: the Apply
+    Symmetry marks this takes off are added to it (the first one of a curve stays), for extrudeUndo."""
+    from .attach import unmark
+    took = unmark(P, [c.id])                                        # (ours, lot 1.4c: the curve runs farther — see attach.unmark)
+    if marks is not None:
+        for k, m in took.items():
+            marks.setdefault(k, m)
     start = len(c.anchors) > 1 and c.anchors[0] is a
     o = None
     if truthy(c.rib):
@@ -719,9 +764,10 @@ def extrudeEnd(P, c, a):
     return n
 
 
-def extrudeUndo(P, made):
+def extrudeUndo(P, made, marks=None):
     """(ours) the anchors extrudeEnd made taken away again, the last first: each curve has the anchors it had, in their
-    order, and a flat lock's table loses their entries. The ids are not handed out again (Project.uid never goes back)."""
+    order, and a flat lock's table loses their entries; `marks` (extrudeEnd's) puts back the Apply Symmetry marks those
+    took off. The ids are not handed out again (Project.uid never goes back)."""
     for n in reversed(made):
         for c in curvesWith(P, n):
             i = index_of(c.anchors, n)
@@ -735,6 +781,10 @@ def extrudeUndo(P, made):
             if c.anchors:
                 markAnchorsDirty(P, [c.anchors[min(i, len(c.anchors) - 1)]])
         P.anchors.pop(n.id, None)
+    for k, m in (marks or {}).items():
+        x = P.items.get(k)
+        if x is not None and x.type == 'curve':
+            x.mirOf = m
     P.gen += 1; P.rev += 1
 
 
@@ -762,6 +812,9 @@ def removeAnchorFromCurve(P, c, a, keep):
     if i < 0:
         return
     n = len(c.anchors)
+    if i in (0, n - 1):
+        from .attach import unmark
+        unmark(P, [c.id])                                           # (ours, lot 1.4c: an end taken off — see attach.unmark)
     if keep and n > 2:
         segs = curveSegs(P, c); Hs = [curveHandles(P, c, k) for k in range(n)]
 
@@ -839,9 +892,10 @@ def deleteAnchors(P, lst, keep, drawing=None):
 
 # ---- recalculate (4803-4810) ----
 
-def recalcHandles(P, lst):
-    # port of recalcHandles (hair-modeler.clean.html:7264), the data part: frozen handles (left by "delete, keep
-    # shape") and smoothness tweaks dropped, back to clean automatic arcs ("Handles recalculated" is the caller's)
+def autoHandles(P, lst):
+    """the anchors of `lst` back to clean automatic arcs: the frozen handles any curve keeps for them (c.ovr, left by
+    "delete, keep shape") dropped, their smoothness 1, their curves dirty. No revision: recalcHandles is the edit,
+    weld.recalcSilent the part of a weld"""
     ids = {a.id for a in lst}
     for c in P.curves():
         for iid in list(c.ovr.keys()):
@@ -849,7 +903,12 @@ def recalcHandles(P, lst):
                 del c.ovr[iid]
     for a in lst:
         a.smooth = 1
-    markAnchorsDirty(P, lst); P.rev += 1
+    markAnchorsDirty(P, lst)
+
+
+def recalcHandles(P, lst):
+    # port of recalcHandles (hair-modeler.clean.html:7264), the data part ("Handles recalculated" is the caller's)
+    autoHandles(P, lst); P.rev += 1
 
 
 def recalcCurves(P, cs):
@@ -892,6 +951,8 @@ def reverseCurves(P, cs):
         for a in c.anchors:
             if a.att and a.att.c in ids:
                 a.att.t = 1 - a.att.t
+    from .attach import unmark
+    unmark(P, ids)                                                  # (ours, lot 1.4c: its Apply Symmetry mirror runs the other way now)
     markAnchorsDirty(P, [a for c in cs for a in c.anchors])
     P.gen += 1; P.rev += 1
     return cs
@@ -899,7 +960,7 @@ def reverseCurves(P, cs):
 
 # ======================= The anchor gizmo (4404-4708; 3.8b, D11 (a)) =======================
 # The original's gizmo is three TransformControls on one proxy; what they do to the model is here: where the drag
-# starts (gizmoTargets 4567: the selected anchors, the pivot at the LAST one; localFrame 6559), the one matrix of the
+# starts (gizmoTargets 4567: the selected anchors, the pivot at the LAST one in the original, at their median point here since the close of lot 1.4c; localFrame 6559), the one matrix of the
 # whole drag (gizmoMatrix 6605) and what every move does (the objectChange handler 4660: positions from the start,
 # frozen handles by the increment, the Shift slide). The proxy's state (position, quaternion, scale) is the caller's:
 # the Blender gizmo (blender/ops_gizmo.py) or the parity scripts set it, as TransformControls does in the original.
@@ -970,15 +1031,22 @@ class GizmoTargets:
     items: list
 
 
+def medianPoint(anchors):
+    """the mean of the anchors' positions (Blender's Median Point): the pivot of R and S on selected anchors"""
+    n = len(anchors)
+    return V3(sum(a.pos.x for a in anchors) / n, sum(a.pos.y for a in anchors) / n, sum(a.pos.z for a in anchors) / n)
+
+
 def gizmoTargets(P, sel_items, anchors=()):
     """port of gizmoTargets (hair-modeler.clean.html:6576; the reference-image branches are not the hair's): the
-    selected anchors with the pivot on the last one; else everything inside the selected items — a group its children
+    selected anchors with the pivot on their median point (ours, the close of lot 1.4c, the owner's request: R and S
+    about the centre of the selection, as Blender's Median Point; the original's is the last one selected, 6580); else everything inside the selected items — a group its children
     (any depth), a curve its anchors, a wall the anchors of its two curves, a disc guide its rings, a tube its curve, a
     modifier its tube (or its imported mesh), a crown its parting, its lower connector and the curves between them; a
     shared anchor once — with the pivot at the centre of their box (with the meshes' boxes). None: nothing to move."""
     if anchors:
         anchors = list(anchors)
-        return GizmoTargets(anchors, [], [], anchors[len(anchors) - 1].pos.clone(), [])
+        return GizmoTargets(anchors, [], [], medianPoint(anchors), [])
     from .crown import crownCurves
     from .guides import discRings
     got = {}; meshes = {}; ims = {}                                 # (insertion-ordered sets by identity, as the original's Set)
@@ -1123,7 +1191,7 @@ def _baked(data, Mx):
 
 def startGizmo(P, anchors, mode, space='world'):
     """The drag of the anchor gizmo starts (updateGizmo 4706 + dragging-changed 4636): `anchors` = S.asel in pick
-    order (the proxy on the last one) or the GizmoTargets of a selection of items (3.8d: the proxy on the centre of
+    order (the proxy on their median point; the original's on the last one) or the GizmoTargets of a selection of items (3.8d: the proxy on the centre of
     their box, the local axes the last item's); the axes the world's or the local frame's."""
     if mode not in GIZMO_MODES:
         raise ValueError(f'gizmo mode {mode!r}')

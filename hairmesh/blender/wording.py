@@ -15,6 +15,8 @@ CORE_TEXTS = {
     'Twist added — paint it: ↻ clockwise, Ctrl — ↺ counterclockwise, Ctrl+Alt — erase, Shift — smooth',
     # walls.segmentsToCurves
     'Select a NURBS surface with width segments (Width segments ≥ 1)': 'Select a wall with Width Segments ≥ 1',
+    'Select a modifier (or its curve) or an imported mesh first':       # (no meshes are imported here: the modifier alone)
+    'Select a modifier (or its curve) first: Mask and Thickness paint on a modifier — apply a profile in the Profile tab',
     # walls.surfaceMenuChoices
     'Create NURBS surface (wall)': 'Create Wall',
     'Wall between the two trunks (facing branches)': 'Wall Between the Two Trunks (Facing Branches)',

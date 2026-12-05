@@ -118,13 +118,7 @@ class HAIRMESH_OT_merge_dist_pick(bpy.types.Operator):
         from . import brush
         if brush.over_ui_at(area, region, mx, my):
             return False
-        if self.popup is not None:
-            r = brush.popup_rect(context, self.popup)
-            if r is None:                                           # (the D closed)
-                self.popup = None
-            elif r[0] <= mx < r[0] + r[2] and r[1] <= my < r[1] + r[3]:
-                return False
-        return True
+        return not brush.over_popup(self, context, mx, my)
 
     def _where(self, context):
         """(area, its WINDOW region), looked up again at every event among the window's areas; None once the area is

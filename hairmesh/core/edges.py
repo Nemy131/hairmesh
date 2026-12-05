@@ -13,10 +13,9 @@ The vertex positions come from a Float32Array (geo.position, buildMeshObj 4181; 
 3652): the distances of edgePath and the anchors of Path -> curve are on values rounded to float32 (edgeWorld below)."""
 from array import array
 from dataclasses import dataclass, field
-from math import sqrt
+from math import hypot, sqrt
 
 from .fit import fitPolyline
-from .js import js_hypot
 from .vec3 import V3
 
 CLICK_MS = 400                                                      # edgeClick: two clicks on one edge within this are a double click (3820)
@@ -165,7 +164,7 @@ def segDist2(mx, my, ax, ay, bx, by):
     if l2 > 0:
         t = ((mx - ax) * vx + (my - ay) * vy) / l2
         t = 0 if t < 0 else 1 if t > 1 else t
-    return js_hypot(ax + vx * t - mx, ay + vy * t - my)
+    return hypot(ax + vx * t - mx, ay + vy * t - my)
 
 
 def near(T, Wp, cand, project, mx, my, maxD):

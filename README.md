@@ -19,12 +19,12 @@ everything to a clean quad mesh with evenly spread loops.
   fill, density).
 - Work inside Blender: the project lives in the `.blend` file, and `.hairmesh` files import directly.
 
-Requires Blender 5.1 or later. Current version: 1.1.1.
+Requires Blender 5.1 or later. Current version: 1.2.0.
 
-What's new in 1.1: flat locks and volume branches, Extrude Curve, Split Ends, X junctions, Detect Fill Outline Here,
-Detail Proxy, Merge Distance with Pick, and updates from Blender. In 1.1.1, group Symmetry shows the mirrored half
-live, and Snap to Mirror Plane puts the center anchors on the plane. See the
-[1.1.0 release](https://github.com/riel-gab/hairmesh/releases/tag/v1.1.0) and the [changelog](CHANGELOG.md).
+What's new in 1.2: attach a curve's end anywhere along another curve, Draw curves whose ends weld or attach as you
+click, F to make walls and E to give a flat lock its thickness, Box and Circle Select only take what you can see, A goes
+round anchors, curves and walls, R and S turn about the median point, and Apply Symmetry keeps attached ends attached.
+Some keys changed: see the [changelog](CHANGELOG.md).
 
 ## Install
 
@@ -32,7 +32,12 @@ live, and Snap to Mirror Plane puts the center anchors on the plane. See the
 2. In Blender, open Edit > Preferences > Get Extensions, open the drop-down menu at the top right, choose
    **Install from Disk** and pick the zip. Dragging the zip into the Blender window and confirming does the same.
 
-Blender does not update it by itself: to update, download the new zip and install it the same way.
+Blender does not update it by itself: to update, download the new zip and install it the same way, or turn on
+updates once (see [Install](docs/getting-started.md#1-install)).
+
+Updates add the HairMesh repository to Blender, and uninstalling HairMesh leaves it there. To remove it, open
+Edit > Preferences > Get Extensions > Repositories (top right), select HairMesh, click **–** and choose
+**Remove Repository**.
 
 ## First steps
 
@@ -45,6 +50,9 @@ Blender does not update it by itself: to update, download the new zip and instal
 5. Press Convert, then Confirm, to turn the locks into a mesh.
 
 The [Getting started](docs/getting-started.md) page walks through it step by step.
+
+The head is a child of the project's root: deleting the root after moving it makes the head jump back, as Blender does
+with any child of a deleted object.
 
 To learn from a finished model, see [Try the example project](docs/getting-started.md#try-the-example-project). The
 example does not ship with the add-on.
@@ -71,3 +79,12 @@ See [CREDITS.md](CREDITS.md).
 GPL-3.0-or-later ([LICENSE](LICENSE)), with the written permission of the original author. Icons: CC0-1.0.
 
 HairMesh is free. If it helps you, you can leave a tip on [Ko-fi](https://ko-fi.com/rielart).
+
+## Name, logo and documentation
+
+The GPL covers the code, not the HairMesh logo: a fork or a modified version uses another logo, and does not present
+itself as the official version of HairMesh, nor as made or endorsed by Riel. The name comes from the original
+application and will change in version 2.0. See [TRADEMARKS.md](TRADEMARKS.md).
+
+The images, GIFs, videos and texts of the documentation are © Riel, all rights reserved, and separate from the code's
+license; the exceptions are listed in [ASSETS-LICENSE.md](ASSETS-LICENSE.md).

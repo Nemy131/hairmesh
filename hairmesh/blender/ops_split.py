@@ -92,6 +92,8 @@ def matrix_view(root, persp, size):
 
 def shown_curves(P, hm):
     """the curves the click picks among (hairCurves() of 7594, as View.curves: the shown ones)"""
+    if not pick.curves_shown(P):                                    # (the Display's Curves off: pickCurve returns null, 8433)
+        return []
     sel = select.load(hm)
     return G.visibleCurves(G.shownCurves(P, sel.items, sel.anchors, None, None, drawmod.snap_curve)[0], sel.items)   # (a service curve only while selected, 16484)
 
@@ -241,15 +243,8 @@ class HAIRMESH_OT_split_ends_session(bpy.types.Operator):
         live.header(context.area or self.area, f'HairMesh Split Ends{what} (Spread: {self.g.r} px)', SPLIT_KEYS)
 
     def over_popup(self, context, event):
-        from .brush import popup_rect
-        if self.popup is None:
-            return False
-        r = popup_rect(context, self.popup)
-        if r is None:
-            self.popup = None
-            return False
-        x, y, w, h = r
-        return x <= event.mouse_x < x + w and y <= event.mouse_y < y + h
+        from .brush import over_popup
+        return over_popup(self, context, event.mouse_x, event.mouse_y)
 
     def modal(self, context, event):
         try:
@@ -427,14 +422,8 @@ def _start_armed():
     if armed is None or STATE.get('op') is not None:
         return None
     try:
-        for w in bpy.context.window_manager.windows:
-            if w.as_pointer() != armed[0]:
-                continue
-            for a in w.screen.areas:
-                if a.as_pointer() == armed[1] and a.type == 'VIEW_3D':
-                    r = next(x for x in a.regions if x.type == 'WINDOW')
-                    with bpy.context.temp_override(window=w, area=a, region=r):
-                        bpy.ops.hairmesh.split_ends_session('INVOKE_DEFAULT')
+        from .brush import in_viewport
+        in_viewport(armed[0], armed[1], lambda: bpy.ops.hairmesh.split_ends_session('INVOKE_DEFAULT'))
     except Exception:                                               # (a timer must never raise, and no redraw tries again)
         STATE['off'] = True
         errorlog.record(f'timer: split ends armed; {OFF_HINT}')

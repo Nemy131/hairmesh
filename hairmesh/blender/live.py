@@ -895,6 +895,65 @@ def hex_linear(h):
     return (_lin(((h >> 16) & 255) / 255.0), _lin(((h >> 8) & 255) / 255.0), _lin((h & 255) / 255.0))
 
 
+# ---------------- lot 1.3b (F2): the group's colour on its walls (baseColor, 860-864 of 1.0.3) ----------------
+WALL_MAT_KEY = 'hairmesh_wall_color'                                # the material of a live object, the add-on's: the css colour it shows (found by this mark, never by its name)
+GREY = 0x808080
+
+
+def group_tint(P, gid):
+    """tintOf of what lives in group `gid` (751: the colour of the topmost coloured group from it up), or None — also
+    with One colour on in the file (S.oneColor: the groups' colours ignored; the model colour itself is F14's)"""
+    if gid is None or P.settings.view.get('oneColor'):
+        return None
+    c = None
+    p = P.items.get(gid)
+    while p is not None:
+        if getattr(p, 'color', None):
+            c = p.color
+        p = P.parentOf(p)
+    return c
+
+
+def base_color(css):
+    """baseColor (862): new THREE.Color(0x808080).lerp(tint, 0.5) — both in the linear space (r160's colour
+    management); Blender's material and object colours are linear too (subtype COLOR)"""
+    g = hex_linear(GREY); t = hex_linear(int(css.lstrip('#')[:6], 16))
+    return tuple(g[i] + (t[i] - g[i]) * 0.5 for i in range(3))
+
+
+def tint_live(ob, css):
+    """the live object shows its group's colour: a material of its own, marked, its colour changed in place (the
+    swatch's setter runs at every step of a drag: nothing made or removed but at the first colour and at the
+    last); no colour, no material"""
+    me = ob.data
+    if me is None:
+        return
+    mats = me.materials
+    cur = mats[0] if len(mats) else None
+    ours = cur is not None and cur.get(WALL_MAT_KEY) is not None
+    if css is None:
+        if ours:
+            mats.clear()
+        return
+    if not ours:
+        name = f'{ob.name} Color'
+        k = 2
+        while bpy.data.materials.get(name) is not None:             # (a name held: " (2)", never ".001")
+            name = f'{ob.name} Color ({k})'; k += 1
+        cur = bpy.data.materials.new(name)
+        cur[WALL_MAT_KEY] = ''
+        mats.clear(); mats.append(cur)
+    if cur.get(WALL_MAT_KEY) != css:
+        cur.diffuse_color = (*base_color(css), 1.0)                 # (the Solid view's colour: Material, the default)
+        cur[WALL_MAT_KEY] = css
+
+
+def purge_wall_materials():
+    """the materials of the live objects no live object holds any more: the add-on leaves none without users"""
+    for m in [m for m in bpy.data.materials if m.get(WALL_MAT_KEY) is not None and m.users == 0 and m.library is None]:
+        bpy.data.materials.remove(m)
+
+
 RIB_MAT_KEY = 'hairmesh_rib_material'                               # the ribbons' material of a file saved before 1.2a (found by this mark, never by its name)
 
 
@@ -984,7 +1043,7 @@ def _crown_key(P, k):
             on.add(c.id)
     def fp(c):
         return (c.id, c.sample_key if c.sample_key is not None else tuple((s.p.x, s.p.y, s.p.z) for s in c.samples), len(c.samples),   # (a junction curve has no sampleKey: its samples by value)
-                tuple((a.att.c, a.att.t) if a.att is not None else None for a in c.anchors))   # (connT reads att.t)
+                tuple(a.att.key() if a.att is not None else None for a in c.anchors))   # (connT reads att.t)
     curves = tuple(fp(c) for c in P.curves() if c.id in on)
     walls = tuple((s.id, s.a, s.b, json.dumps(s.p, sort_keys=True, default=str)) for s in P.surfaces() if s.a in on or s.b in on)   # (crownData's walls on the lower connector: their segs and segPos)
     whole = (json.dumps(k.p, sort_keys=True, default=str), crownStep(P, k), k.visible, curves, walls)
@@ -1347,11 +1406,11 @@ def rebuild(context, root, P=None):
         # of a wall row hides that wall alone, as the original's syncVisuals leaves a hidden surface's object
         # invisible, 12005); the group's eye hides the whole object below. A wall switched either way changes
         # what the mesh must show, so it is refilled
-        ks = [k for k in by_crown.get(gid, ()) if k.visible and crowns[k.id][1] is not None and crowns[k.id][1].faces]
-        ts = [k for k in by_topo.get(gid, ()) if k.visible and topo[k.id][1] is not None and topo_shown(P, k)]
+        ks = [k for k in by_crown.get(gid, ()) if own(P, k) and crowns[k.id][1] is not None and crowns[k.id][1].faces]
+        ts = [k for k in by_topo.get(gid, ()) if own(P, k) and topo[k.id][1] is not None and topo_shown(P, k)]
         sym = CV.symOf(P, grp) if grp is not None else None         # (lot 1.2e: syncMirrors 14044 — the walls and modifiers of a group with Symmetry, its own or above, mirrored)
         mirror = (sym.get('axis') or 'x', getattr(P.S.center, sym.get('axis') or 'x')) if sym is not None else None
-        want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if sf.visible}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
+        want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if own(P, sf)}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
                 + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '') + (f'|mirror {mirror[0]} {mirror[1]!r}' if mirror else ''))
         if ob is not None and ob.data is not None and ob.data.get(SHOWN_KEY) == want and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts):   # (the second test: a mesh of a file older than TUBES_KEY, refilled once)
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
@@ -1365,9 +1424,10 @@ def rebuild(context, root, P=None):
         verts = []; faces = []; owners = []; spots = []; halves = []
         for sf in surfs:
             d = g.get(sf.id)
-            if d is None or not sf.visible:
+            if d is None or not own(P, sf):
                 continue
-            halves.append((d.pos, d.faces, sf.id, None))
+            if mirror is None or not CV.wallOnPlane(P, sf, mirror[0]):   # (ours, lot 1.4c: a wall lying in the plane is not mirrored onto itself, as Apply Symmetry does not copy it)
+                halves.append((d.pos, d.faces, sf.id, None))
             base = len(verts)
             verts.extend(to_blender(p) for p in d.pos)
             faces.extend([v + base for v in f] for f in d.faces)
@@ -1435,10 +1495,12 @@ def rebuild(context, root, P=None):
             bpy.data.meshes.remove(me)
     purge_rib_material()                                            # (a file saved before 1.2a: the ribbons' material, its slots gone)
     for gid, ob in out.items():                                     # a name another object still held above (gone, or renamed since): taken now
+        tint_live(ob, group_tint(P, gid))                           # (lot 1.3b, F2: the group's colour, no geometry touched)
         name = f'{group_name(P, gid, names)} live'
         if ob.name != name and bpy.data.objects.get(name) is None:   # (held by something not ours: left, no rename at every update)
             ob.name = name
         naming.rename_data(ob, name)                                # (3.8a: the data too, or its old name kept holding the group's)
+    purge_wall_materials()
     return out
 
 
@@ -1451,6 +1513,12 @@ def mirrored(pos, axis, plane):
     if axis == 'y':
         return [(p.x, -p.z, p2 - p.y) for p in pos]
     return [(p.x, -(p2 - p.z), p.y) for p in pos]
+
+
+def own(P, it):
+    """in the live mesh of its group: its own eye and the isolation (lot 1.3b, isoKept) — the group's eye hides the
+    whole object instead, nothing refilled"""
+    return it.visible and edit.isoKept(P, it)
 
 
 def shown_key(want):
@@ -1559,14 +1627,13 @@ def _warm():
 
 @persistent
 def _on_load(*_args):
-    from . import draw, meshes, ops_crown, ops_edges, ops_outliner, pick, profile_editor
+    from . import draw, meshes, ops_edges, ops_outliner, pick, profile_editor
     _reset_caches()
     _painting.clear(); _paint_stale.clear()
     session.forget()
     meshes._recent.clear()
     pick.clear_caches(); draw.clear_outlines()                      # (4.2 ∥ 4.5, item 1: the click's arrays and the outline's)
     profile_editor.STATE['op'] = None                               # (a modal the load ended never runs its own end; the draw handlers read this)
-    ops_crown.ATTACH.update(root=None, anchor=None, conn=None)
     ops_edges._arrays.clear()
     ops_outliner.LAST_INVOKE.clear()
     modal_keys.clear(bpy.context)                                   # (a modal the load ended: the status bar is the whole app's)

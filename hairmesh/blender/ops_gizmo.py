@@ -6,7 +6,7 @@ The original's gizmo (4404-4708) is three TransformControls on one proxy, one pe
 rings), Scale (T: boxes), with W for world / local axes and X / Y / Z to lock an axis. Here:
 
   HAIRMESH_GGT_anchors   the GizmoGroup of the HairMesh tool (bl_widget): Blender's own arrows, dials and boxes on the
-                         selected anchors, the pivot on the LAST one selected (gizmoTargets 4567), the axes of the
+                         selected anchors, the pivot on their median point (the original's on the LAST one selected, gizmoTargets 4567), the axes of the
                          world or of the curve's frame (localFrame 6559); since 3.8d also on selected items (curves,
                          walls, groups: the anchors inside them, the pivot at the center of their box, 4568-4588; the
                          Local axes the last item's, 4548; their own rotations turned on release, rotateOwnAxes 6564;
@@ -31,11 +31,10 @@ the Blender axis they show as."""
 import math
 
 import bpy
-from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, FloatVectorProperty
+from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty
 from mathutils import Matrix, Vector
 
-from ..core import curves as CM, duplicate as DUP, edit, groups as G, weld as W
-from ..core import fdlibm
+from ..core import curves as CM, duplicate as DUP, edit, effects, groups as G, weld as W
 from ..core.hairmesh_io import defaultStep
 from ..core.mat4 import applyQuaternion
 from ..core.selection import Selection
@@ -80,6 +79,44 @@ def blocked_reason(context):
     if not (sel.items or sel.anchors):
         return NEED_ANCHORS
     return wording.core(edit.gizmoBlocked(select.gizmo_targets(P, sel)))
+
+
+# R and S that would change nothing (lot 1.0.2, issue #1; lot 1.4b, item 4): G / R / S and the gizmo's handles start no
+# modal and say why; the gizmo's mode buttons are dimmed with it (effects.rotateActs / scaleActs, by the effect)
+ONE_ANCHOR = 'Rotate needs 2 or more anchors: one anchor turns about itself'
+SCALE_ONE_ANCHOR = 'Scale needs 2 or more anchors: one anchor scales about itself'
+
+
+def still_why(P, tg, mode):
+    """why a turn or a scale of these targets about their pivot would change nothing, or None; mode: the gizmo's
+    (ROTATE / SCALE) or G / R / S's (rotate / scale)"""
+    m = mode.upper()
+    if m == 'ROTATE' and not effects.rotateActs(P, tg):
+        return ONE_ANCHOR
+    if m == 'SCALE' and not effects.scaleActs(P, tg):
+        return SCALE_ONE_ANCHOR
+    return None
+
+
+def still_modes(context):
+    """the gizmo modes that would change nothing on the HairMesh selection now (a set of ROTATE / SCALE); empty when
+    the gizmo cannot act at all (blocked_reason says that)"""
+    try:
+        _r, P, sel = select.current(context)
+        tg = select.gizmo_targets(P, sel) if P is not None and sel else None
+    except Exception:                                               # (a tooltip or a redraw never raises)
+        return set()
+    if tg is None:
+        return set()
+    return {m for m in ('ROTATE', 'SCALE') if still_why(P, tg, m)}
+
+
+def mode_why(context, mode):
+    """why the gizmo's `mode` cannot act on the selection now, or None"""
+    why = blocked_reason(context)
+    if why is None and mode in still_modes(context):
+        why = ONE_ANCHOR if mode == 'ROTATE' else SCALE_ONE_ANCHOR
+    return why
 
 
 def blocked_short(why):
@@ -198,60 +235,388 @@ def pivot_world(root, p):
     return root.matrix_world @ Vector(to_blender(p))
 
 
-def attach_preview(view, P, anchors):
-    """4.4 (the owner's request): while ONE curve end is dragged (Select, G, the gizmo) every crown's connectors show,
-    whatever the selection or the groups' modes, and a dot on the connector says where the end would attach — gone
-    out of reach and while the weld pie would win"""
-    from mathutils import Vector
-    from ..core import crowntool as CT
+# the status bar while ONE curve end is dragged — where it can go (the owner's rule, 02/12: the gesture decides)
+ATTACH_HINT = ((), 'Release Over an Anchor: Weld · Over a Curve: Attach')
+
+
+def drag_targets(P, anchors, view=None):
+    """the curves the drag of ONE curve end may attach it to (attach.targets: a curve of any group, shown or hidden by its
+    group's Auto mode; not a disc's ring, a service curve, a curve through the end nor one hanging on it); none with the
+    Display's Curves off, nor the connectors of a crown whose eye is closed. With the drag's `view`, kept on it while
+    the model's items and anchors (Project.gen) and their eyes stay and the end stays held or free: a drag moves
+    anchors only"""
+    from ..core import attach as AT
+    from . import pick
+    if len(anchors) != 1 or not pick.curves_shown(P):              # (the connectors' c.obj.visible holds S.showCurves, 16483)
+        return []
+    key = (id(P), P.gen, anchors[0].id, anchors[0].att is None, tuple(i.id for i in P.items.values() if not i.visible))   # (an eye turned off hides what it holds)
+    kept = getattr(view, 'hm_targets', None)
+    if kept is not None and kept[0] == key:
+        return kept[1]
+    gone = G.hiddenCrownCurves(P)
+    out = [c for c in AT.targets(P, anchors[0]) if c.id not in gone]
+    if view is not None:
+        try:
+            view.hm_targets = (key, out)
+        except AttributeError:
+            pass
+    return out
+
+
+def drag_connectors(P, anchors, view=None):
+    """the crown connectors among drag_targets: 4.4 shows them all while ONE curve end is dragged, whatever the
+    selection or the groups' modes (the eye of a crown hides its own, the Display's Curves off hides them all)"""
+    return [c for c in drag_targets(P, anchors, view) if c.conn]
+
+
+def drag_weld_pool(view, P, sel, anchors):
+    """the anchors a drag may weld onto (S.anchorList), with the anchors of the crown connectors it shows (a loose
+    curve's group mode hides the connectors, the drag draws them and their anchors — the anchors drawn are candidates
+    too, else the root always went to Attach)"""
+    pool = view.anchors(sel)
+    have = {a.id for a in pool}
+    extra = []
+    for c in drag_connectors(P, anchors, view):
+        for a in c.anchors:
+            if a.id not in have:
+                have.add(a.id); extra.append(a)
+    return pool + extra if extra else pool
+
+
+HOVER_TRIES = 4                                                     # (the curves under the end whose point there the head hides, tried before giving up)
+# the head hides a curve's point from the release only when its hit comes before the point by more than this, of the
+# head's scale: a curve lying on the head runs a little under its surface between its anchors (a crown's connector up
+# to 10 %), a curve behind the head lies 40 % and more away (the original's 0.2 %, Shift + drag's, would hide the first)
+SIGHT_DEPTH = 0.2
+ON_CURVE = 1e-4                                                     # (of the head's scale: the end lies on the curve, where a slide left it — under the attach tolerance, 0.2 %)
+
+
+def _occluder(view):
+    """the view's `occluded(point)` (View.occluder: the head hides the point; None without a head or with Blender's
+    X-Ray), made once for the drag — the view lives as long as it"""
+    if getattr(view, 'hm_occluder_made', False):
+        return view.hm_occluder
+    f = getattr(view, 'occluder', None)
+    o = f(depth=SIGHT_DEPTH) if f is not None else None
+    try:
+        view.hm_occluder = o; view.hm_occluder_made = True
+    except AttributeError:
+        pass
+    return o
+
+
+def hovered(view, P, a, cand=None):
+    """the curve under the dragged end among the ones it may attach to (pickCurve over them, the curves' pick radius),
+    in sight: a curve whose point under the end the head hides is passed over for the next one (as Shift + drag sees
+    only what is in sight); the curve the end lies on (Shift slid it along) is as much in sight as the end; or None"""
     from ..core.geom import pointOnCurve
-    from ..core.weld import nearestT
     from . import pick
     from .ops_select import PICK_CURVE_PX
-    gone = G.hiddenCrownCurves(P)
-    cand = [c for c in CT.attachCandidates(P, anchors[0]) if edit.isVisible(P, c) and c.id not in gone] if len(anchors) == 1 else []
-    drawmod.connectors_on = bool(cand)
-    dot = None
-    if cand and drawmod.weld_cand is None:
-        a = anchors[0]; s = view.project(a.pos)
-        ch = pick.pick_curve(cand, view.project, s[0], s[1], view.px(PICK_CURVE_PX)) if s is not None else None
-        q = pointOnCurve(ch['curve'], nearestT(ch['curve'], a.pos)) if ch is not None else None
-        if q is not None:
-            dot = tuple(view.root.matrix_world @ Vector(to_blender(q)))
+    cand = drag_targets(P, [a], view) if cand is None else cand
+    s = view.project(a.pos) if cand else None
+    if s is None:
+        return None
+    for _ in range(HOVER_TRIES):
+        ch = pick.pick_curve(cand, view.project, s[0], s[1], view.px(PICK_CURVE_PX))
+        if ch is None:
+            return None
+        occ = _occluder(view)                                       # (made at the first curve under the end: the head's triangles, kept on the project)
+        if occ is None or not occ(ch['point']):
+            return ch['curve']
+        c = ch['curve']; q = pointOnCurve(c, W.nearestT(c, a.pos))
+        if q is not None and q.distanceTo(a.pos) <= ON_CURVE * P.S.scale:
+            return c                                                # (the end on it: where Shift + drag left it)
+        cand = [c for c in cand if c is not ch['curve']]
+    return None
+
+
+def drop_choice(view, P, sel, a, cand=None, pool=None):
+    """where ONE dragged end goes when released (the owner's rule, 02/12): over an anchor — the weld candidate, an
+    anchor of the curve under it too (a middle anchor never attaches) — ('weld', b); over the body of a curve it may
+    attach to, ('attach', the curve); else None. `cand` and `pool` (the Draw's ends, end_choice): the curves it may go
+    on and the anchors it may weld onto, when `a` is not yet an end of a curve"""
+    h = hovered(view, P, a, cand)
+    pool = drag_weld_pool(view, P, sel, [a]) if pool is None else pool
+    if h is not None:
+        have = {x.id for x in pool}
+        pool = pool + [x for x in h.anchors if x.id not in have and x is not a]
+    b = find_weld(view, P, a, pool)
+    if b is not None:
+        return ('weld', b)
+    return ('attach', h) if h is not None else None
+
+
+def attach_preview(view, P, anchors):
+    """while ONE curve end is dragged (Select, G, the gizmo): every crown's connectors show (4.4, whatever the selection
+    or the groups' modes), the curve under the end shows too, and a dot on it says where the end would attach — gone
+    out of reach and while the weld pie would win (the candidate anchor is the one lit then: an anchor of that curve
+    too); the status bar says where the end can go"""
+    from mathutils import Vector
+    from ..core.geom import pointOnCurve
+    from . import modal_keys
+    cand = drag_targets(P, anchors, view)
+    drawmod.connectors_on = any(c.conn for c in cand)
+    modal_keys.hint(bpy.context, ATTACH_HINT if cand else None)
+    dot = None; under = None
+    if cand:
+        a = anchors[0]; h = hovered(view, P, a, cand)
+        if h is not None:
+            under = h.id
+            if drawmod.weld_cand is None:
+                b = find_weld(view, P, a, [x for x in h.anchors if x is not a])
+                if b is not None:
+                    drawmod.weld_cand = b.id                       # (released here it welds: the anchor lit, no dot)
+            if drawmod.weld_cand is None:
+                q = pointOnCurve(h, W.nearestT(h, a.pos))
+                if q is not None:
+                    dot = tuple(view.root.matrix_world @ Vector(to_blender(q)))
+    drawmod.attach_curve = under
     drawmod.attach_dot = dot
 
 
+def drawn_curves(P, sel):
+    """(shown, drawn): the hair curves the viewport shows now, as the draw handler does (draw._batches) — by their
+    group's mode, the group of the curve being drawn counting as active (S.drawing): their anchors are drawn —, and of
+    them the curves drawn on screen (a service curve only while selected; none with the Display's Curves off)"""
+    from . import pick
+    d = drawmod.drawing
+    shown = G.shownCurves(P, sel.items, sel.anchors, P.items.get(d) if d is not None else None, None, drawmod.snap_curve)[0]
+    return shown, (G.visibleCurves(shown, sel.items) if pick.curves_shown(P) else [])
+
+
+def new_end_targets(P, view, exclude=(), drawn=None):
+    """the curves a new curve end may go on (the Draw's ends, lot 1.4c phase 2b): those an end of a curve whose ids are
+    `exclude` may attach to (attach.targets: canReceive, none of them, none hanging on them), among the curves drawn on
+    screen (`drawn`, drawn_curves' second: a curve a group's Auto mode hides takes no end — question 10 of the stop of phase
+    2b, the owner's answer B; the drag of an end, drag_targets, still reaches every curve); kept on the view while the
+    model's items and anchors, their eyes and the curves drawn stay"""
+    from ..core import attach as AT
+    ex = frozenset(exclude)
+    shown = frozenset(c.id for c in drawn) if drawn is not None else None
+    key = (id(P), P.gen, ex, shown, tuple(i.id for i in P.items.values() if not i.visible))
+    kept = getattr(view, 'hm_new_targets', None)
+    if kept is not None and kept[0] == key:
+        return kept[1]
+    pool = drawn if drawn is not None else P.curves()
+    gone = G.hiddenCrownCurves(P)
+    out = [c for c in pool if c.id not in ex and c.id not in gone and AT.canReceive(P, c) and not AT.dependsOn(P, c, ex)]
+    try:
+        view.hm_new_targets = (key, out)
+    except AttributeError:
+        pass
+    return out
+
+
+def end_choice(view, P, sel, a, exclude=()):
+    """where a curve end the Draw places at `a` goes (lot 1.4c, phase 2b: the release's choice, drop_choice, for the
+    end of the curve being drawn): ('weld', anchor), ('attach', curve) or None. `a` may be an anchor of no curve yet
+    (the cursor before a click: a probe at the point the click would place); `exclude`, the ids of the curve being
+    drawn: none of its own anchors nor itself. Only what is drawn on screen: the curves drawn_curves gives and their
+    anchors (the close of lot 1.4c: a curve the Auto mode hides neither welds nor attaches the end)"""
+    ex = set(exclude)
+    own = {x.id for i in ex if (c := P.items.get(i)) is not None for x in c.anchors}
+    shown, drawn = drawn_curves(P, sel)
+    cand = new_end_targets(P, view, ex, drawn)
+    have = set(own); pool = []
+    for x in edit.anchorList(P, sel.items, sel.anchors, shown={c.id for c in shown}):   # (the anchors drawn: rebuildAnchors, as View.anchors with the curve being drawn)
+        if x.id not in have and x is not a:
+            have.add(x.id); pool.append(x)
+    return drop_choice(view, P, sel, a, cand=cand, pool=pool)
+
+
+def end_preview(view, P, choice, a):
+    """the highlight of `choice` (end_choice) for the end at `a`: the anchor it would weld into lit (magenta), or the
+    curve it would attach to shown with the dot where (green) — as the drag's; None clears them"""
+    from mathutils import Vector
+    from ..core.geom import pointOnCurve
+    drawmod.weld_cand = choice[1].id if choice and choice[0] == 'weld' else None
+    drawmod.attach_curve = drawmod.attach_dot = None
+    if choice and choice[0] == 'attach':
+        h = choice[1]; q = pointOnCurve(h, W.nearestT(h, a.pos))
+        drawmod.attach_curve = h.id
+        if q is not None:
+            drawmod.attach_dot = tuple(view.root.matrix_world @ Vector(to_blender(q)))
+
+
+def end_preview_clear():
+    drawmod.weld_cand = None; drawmod.attach_curve = None; drawmod.attach_dot = None
+
+
 def attach_drag_end():
-    drawmod.connectors_on = False; drawmod.attach_dot = None
+    from . import modal_keys
+    drawmod.connectors_on = False; drawmod.attach_dot = None; drawmod.attach_curve = None
+    modal_keys.hint(bpy.context, None)
 
 
-def check_attach(view, P, a):
-    """checkAttach (11016): an anchor END released near a crown connector (no other anchor near): the Attach pie.
-    Shared by the drag of Select (ops_select), the gizmo and G. Returns whether the pie was asked for."""
-    from ..core import crowntool as CT
-    from . import ops_crown, pick
+def slide_held(view, P, anchors):
+    """the plain drag of ONE attached end: while the end stays within the curves' pick radius of the curve that holds
+    it (on screen), it slides along it — on the point of that curve nearest to where the drag puts it; farther, it
+    comes off with the notice and follows the drag (released over a curve, it attaches there)."""
+    from ..core import attach as AT
+    from ..core.geom import pointOnCurve
+    from . import pick
     from .ops_select import PICK_CURVE_PX
-    attach_drag_end()
-    cand = [c for c in CT.attachCandidates(P, a) if edit.isVisible(P, c)]   # (4.4, the owner's decision: every crown's connector, whatever the selection and the groups' modes; the eye still hides one, as c.obj.visible 7409)
-    s = view.project(a.pos) if cand else None
-    ch = pick.pick_curve(cand, view.project, s[0], s[1], view.px(PICK_CURVE_PX)) if s is not None else None
-    if ch is None:
+    if len(anchors) != 1 or anchors[0].att is None:
         return False
-    ops_crown.ask_attach(view.root, a, ch['curve'])
-    bpy.ops.wm.call_menu_pie('INVOKE_DEFAULT', name=ops_crown.HAIRMESH_MT_attach_pie.bl_idname)
+    a = anchors[0]; h = P.items.get(a.att.c)
+    if h is None or h.type != 'curve' or len(h.samples) < 2:
+        return False
+    s = view.project(a.pos)
+    ch = pick.pick_curve([h], view.project, s[0], s[1], view.px(PICK_CURVE_PX)) if s is not None else None
+    if ch is None:
+        a.att = None; a.attPos = None
+        live.notify(bpy.context, AT.CAME_OFF_CONNECTOR if h.conn else AT.CAME_OFF, header=True)
+        return False
+    t = W.nearestT(h, ch['point']); q = pointOnCurve(h, t)
+    if q is None:
+        return False
+    a.pos.copy(q); a.att.t = t; a.attPos = q.clone()
+    CM.markAnchorsDirty(P, [a])
     return True
 
 
+def refused_under(view, P, a, at=None):
+    """the release of ONE dragged end that neither welds nor attaches: when a curve it may not go on lies under it, in
+    sight — a service curve, one hanging on the end (a loop), the live mirror image of a curve (the owner, 02/12: the
+    preview is no target) — why (attach.refusal, attach.NOT_IMAGE), else None. An end that is also an anchor of a
+    service curve never attaches (the owner's answer to question 6 of the stop, 03/12): it says so only where a free
+    end would have attached — over the body of a curve that may hold an end, in sight, with no anchor to weld onto
+    (question 16 of the stop of phase 2b, the owner's answer B: a plain move of it near another curve says nothing).
+    Looked for at the release only. `at` (the Draw's ends): the model point under the cursor, where to look instead of
+    the end's."""
+    from ..core import attach as AT
+    from ..core.convert import mirrorPt
+    from . import pick
+    from .ops_select import PICK_CURVE_PX
+    if not AT.isEnd(P, a):
+        return _service_weld_why(view, P, a) if AT.serviceWeld(P, a) is not None and at is None else None
+    s = view.project(a.pos if at is None else at)
+    if s is None:
+        return None
+    r = view.px(PICK_CURVE_PX); occ = _occluder(view)
+    mine = {c.id for c in edit.curvesWith(P, a)}
+    f = getattr(view, 'curves', None)
+    shown = [c for c in (f() if f is not None else []) if c.id not in mine]
+    have = {c.id for c in shown}
+    shown += [c for c in P.curves() if c.id not in have and c.id not in mine and (c.ring or c.junc or c.path) and edit.isVisible(P, c)]   # (a service curve is drawn with its owner)
+    shown = [c for c in shown if len(c.samples) >= 2]
+    ch = pick.pick_curve(shown, view.project, s[0], s[1], r) if shown else None
+    if ch is not None and (occ is None or not occ(ch['point'])):
+        return AT.refusal(P, a, ch['curve'])
+    for ax in ('x', 'y', 'z'):
+        cs = [c for c in shown if AT.imageAxis(P, c) == ax]
+        if not cs:
+            continue
+        ch = pick.pick_curve(cs, lambda p, _ax=ax: view.project(mirrorPt(P, p, _ax)), s[0], s[1], r)
+        if ch is not None:
+            return AT.NOT_IMAGE.format(name=ch['curve'].name)
+    return None
+
+
+def _service_weld_why(view, P, a):
+    """refused_under for an end that is also an anchor of a service curve: why it did not attach (attach.NOT_WELDED),
+    only when a free end released here would have — over the body of a curve shown that may hold an end, in sight
+    (hovered), with no anchor near to weld onto (drop_choice's weld first) —, else None"""
+    from ..core import attach as AT
+    mine = {c.id for c in edit.curvesWith(P, a)}
+    f = getattr(view, 'curves', None)
+    cand = [c for c in (f() if f is not None else []) if c.id not in mine and AT.canReceive(P, c) and not AT.dependsOn(P, c, mine)]
+    h = hovered(view, P, a, cand) if cand else None
+    if h is None:
+        return None
+    sel = select.load(view.context.scene.hairmesh).prune(P)
+    pool = view.anchors(sel)
+    have = {x.id for x in pool}
+    pool = pool + [x for x in h.anchors if x.id not in have]
+    if find_weld(view, P, a, [x for x in pool if x is not a]) is not None:
+        return None
+    return AT.refusal(P, a, h)
+
+
+def attach_on_release(view, P, sel, anchors, report=None):
+    """the release of ONE dragged end over the body of a curve it may attach to (no anchor near: drop_choice): attached
+    there, in memory, before the release's save — one undo step. Returns the ids of the curves through the end (to be
+    touched), or None when it did not attach."""
+    from ..core import attach as AT
+    if len(anchors) != 1:
+        return None
+    a = anchors[0]
+    ch = drop_choice(view, P, sel, a)
+    if ch is None:
+        why = refused_under(view, P, a)                             # (over a curve it may not go on: the release says why)
+        if why is not None and report is not None:
+            report({'INFO'}, why)
+        return None
+    if ch[0] != 'attach':
+        return None
+    ids = [c.id for c in edit.curvesWith(P, a)]
+    msg = AT.attachTip(P, a, ch[1])
+    if report is not None:
+        report({'INFO'}, msg)
+    return ids
+
+
+def release_one(view, P, sel, anchors, report=None):
+    """the release of a drag of ONE anchor (Select, G / E, the gizmo), before its save: over the body of a curve the end
+    may go on, it attaches there (attach_on_release; the curves through it touched). Returns the id of the curve it
+    attached to, or None. A release that attached asks no weld after it (check_weld): the end moved onto the curve
+    and may sit near one of its anchors now"""
+    ids = attach_on_release(view, P, sel, anchors, report)
+    if not ids:
+        return None
+    live.touch(view.root, ids)
+    return anchors[0].att.c
+
+
+def attach_replay(P, anchors, cid):
+    """Adjust Last Operation of a G / E or gizmo release that attached: the modal keeps the curve (`attach_to`) and a
+    move that ends on it, so execute attaches the moved end to it again — when it is still a curve the end may go on
+    and the move puts the end on it, within the tolerance (a move changed in the panel that leaves it: no attachment).
+    An end held by another curve before the drag (the undo put it back there) is let go first, as the drag did: only a
+    free end attaches on a release. Returns the ids of the curves through the end (to be touched), or None."""
+    from ..core import attach as AT
+    from ..core.geom import pointOnCurve
+    if cid < 0 or len(anchors) != 1:
+        return None
+    a = anchors[0]; c = P.items.get(cid)
+    held = (a.att, a.attPos, a.attSig)
+    a.att = None; a.attPos = None; a.attSig = None
+    t = q = None
+    if c is not None and c.type == 'curve' and c in AT.targets(P, a):
+        t = W.nearestT(c, a.pos); q = pointOnCurve(c, t)
+    if q is None or q.distanceTo(a.pos) > AT.tol(P):
+        a.att, a.attPos, a.attSig = held                            # (not attached again: the end as the undo left it)
+        return None
+    ids = [x.id for x in edit.curvesWith(P, a)]
+    AT.attachTip(P, a, c, t)
+    return ids
+
+
+ATTACH_TO = 'The curve the release attached the end to (Adjust Last Operation attaches it again)'
+
+
+def find_weld(view, P, a, pool):
+    """the weld candidate of the dragged anchor `a` among `pool` (findWeldCandidate), within WELD_PX at the interface's
+    Resolution Scale (as picking an anchor or a curve, View.px)"""
+    return W.findWeldCandidate(P, a, pool, view.project, view.px(W.WELD_PX))
+
+
 def check_weld(view, P, sel, a):
-    """checkWeld (7340) after a drag of one anchor (the gizmo, 4657; G, 3.8c): the weld pie when another anchor is close"""
+    """checkWeld (7340) after a drag of one anchor (the gizmo, 4657; G, 3.8c; Select): the weld pie when another anchor
+    is close — one of the curve under it too (drop_choice); released over the body of a curve, the end was attached
+    already (attach_on_release, before the save). Returns whether the pie was asked for."""
     from . import ops_weld
-    b = W.findWeldCandidate(P, a, view.anchors(sel), view.project)
-    if b is None:
+    if a.att is None:
+        ch = drop_choice(view, P, sel, a)
+    else:                                                           # (attached: it may weld, it attaches nowhere else)
+        b = find_weld(view, P, a, drag_weld_pool(view, P, sel, [a]))
+        ch = ('weld', b) if b is not None else None
+    if ch is None or ch[0] != 'weld':
         ops_weld.pending = None
-        check_attach(view, P, a)                                    # (4878: no weld candidate -> checkAttach, 4.3)
-        return
-    ops_weld.ask_weld(a, b, P)
+        return False
+    ops_weld.ask_weld(a, ch[1], P)
     bpy.ops.wm.call_menu_pie('INVOKE_DEFAULT', name=ops_weld.HAIRMESH_MT_weld_pie.bl_idname)
+    return True
 
 
 class _Undo:
@@ -302,8 +667,9 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
     lock_model: BoolVectorProperty(name='Lock (Model Axes)', description='Non-modal: the locked axes x, y, z of the model', size=3, default=(False, False, False), options={'SKIP_SAVE'})
     ctrl: BoolProperty(name='Ctrl', description='Scale: uniform (the axis that changed most)', default=False, options={'SKIP_SAVE'})
     shift: BoolProperty(name='Shift', description='Scale: 0.1 steps · Move one anchor: slide along the nearest curve', default=False, options={'SKIP_SAVE'})
-    use_pivot: BoolProperty(name='Pivot', description='Non-modal: turn / scale about `pivot` instead of the last selected anchor', default=False, options={'SKIP_SAVE'})
+    use_pivot: BoolProperty(name='Pivot', description='Non-modal: turn / scale about `pivot` instead of the median point of the selected anchors', default=False, options={'SKIP_SAVE'})
     pivot: FloatVectorProperty(name='Pivot', description='Model space', size=3, default=(0.0, 0.0, 0.0), options={'SKIP_SAVE'})
+    attach_to: IntProperty(name='Attach To', description=ATTACH_TO, default=-1, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
@@ -322,6 +688,10 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         sel = select.load(context.scene.hairmesh).prune(v.P)
         tg = targets(v.P, sel, self.report)
         if tg is None:
+            return {'CANCELLED'}
+        still = still_why(v.P, tg, self.mode)
+        if still:
+            self.report({'INFO'}, still)                             # (no drag that changes nothing: the reason in the status bar)
             return {'CANCELLED'}
         hm = context.scene.hairmesh
         self.view = v; self.P = v.P; self.sel = sel
@@ -422,10 +792,12 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             drawmod.snap_curve = slid.id if slid is not None else None
         elif st.snap is not None:
             st.snap = None; drawmod.snap_curve = None
+        if self.mode == 'TRANSLATE' and slid is None:
+            slide_held(v, P, st.list)                               # (an attached end slides along its curve, or comes off)
         edit.gizmoMoved(P, st)
         cand = None
         if self.mode == 'TRANSLATE' and len(st.list) == 1:          # S.weldCand (4694)
-            cand = W.findWeldCandidate(P, st.list[0], v.anchors(self.sel), v.project)
+            cand = find_weld(v, P, st.list[0], drag_weld_pool(v, P, self.sel, st.list))
         drawmod.weld_cand = cand.id if cand is not None else None
         live.schedule(v.root.name)                                  # the live walls follow, at most every 0.25 s (D4)
         if self.mode == 'TRANSLATE':
@@ -439,7 +811,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         mx, my = event.mouse_region_x, -event.mouse_region_y
         dx = mx - self.m0[0]; dy = my - (-self.m0[1])
         if self.k is None:
-            s = fdlibm.exp((dx - dy) / 250)
+            s = math.exp((dx - dy) / 250)
             return V3(s, s, s)
         Pc = proj(st.pos)
         sc = V3(1, 1, 1)
@@ -475,9 +847,20 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.follow.bake(self.P, st, self.M)                        # (4646): the matrix baked into the converted meshes
         if st.mode == 'rotate':
             edit.rotateOwnAxes(self.P, st, self.quat)               # (4653): the items' own axes turn with them
+        attached = None
+        if st.mode == 'translate' and len(st.list) == 1 and len(self.sel.anchors) == 1:
+            a = st.list[0]; p0 = a.pos.clone()
+            attached = release_one(v, self.P, self.sel, st.list, self.report)   # (released over a curve: attached before the commit, one undo step)
+            start = next((s for x, s in self.undo.pos if x is a), None)
+            if attached is not None:
+                # Adjust Last Operation: the whole move of the end, from where it started to the curve, with no lock nor
+                # slide (the curve's point lies along a locked axis too), attached again
+                self.attach_to = attached
+                self.delta = (a.pos.clone().sub(start) if start is not None else V3(*self.delta).add(a.pos.clone().sub(p0))).toArray()
+                self.lock_model = (False, False, False); self.shift = False
         commit_release(context, v.root, self.P, self.follow.baked)  # commit (6669): one undo step
         context.area.tag_redraw()
-        if st.mode == 'translate' and len(st.list) == 1 and len(self.sel.anchors) == 1:
+        if st.mode == 'translate' and len(st.list) == 1 and len(self.sel.anchors) == 1 and attached is None:
             self._check_weld(context)                               # checkWeld (6670): the pie when another anchor is close
         return {'FINISHED'}
 
@@ -556,6 +939,10 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             baked = []
         if mode == 'rotate':
             edit.rotateOwnAxes(P, st, quat)                         # the release (4653): the items' own axes turn with them
+        if mode == 'translate':
+            ids = attach_replay(P, st.list, self.attach_to)         # (Adjust Last Operation of a release that attached)
+            if ids:
+                live.touch(root, ids)
         commit_release(context, root, P, baked)
         select.redraw(context)
         return {'FINISHED'}
@@ -576,11 +963,14 @@ def _mode_operator(key, label, letter):
 
         @classmethod
         def description(cls, context, properties):
-            why = blocked_reason(context)
+            why = mode_why(context, cls.mode)
             return f'{cls.bl_description}. Now: {why}' if why else cls.bl_description
 
         def execute(self, context):
             hm = context.scene.hairmesh
+            if hm.gizmo_mode != self.mode and blocked_reason(context) is None and self.mode in still_modes(context):
+                self.report({'INFO'}, mode_why(context, self.mode) or '')    # (the owner's decision of 28/11: the dimmed Scale / Rotate on one anchor says why and stays off, as S and R)
+                return {'CANCELLED'}
             hm.gizmo_mode = 'NONE' if hm.gizmo_mode == self.mode else self.mode
             if hm.gizmo_mode != 'NONE':
                 if hm.subtool != 'SELECT':

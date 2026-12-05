@@ -21,6 +21,18 @@ Given in writing to Riel, who keeps the messages.
 > Yes, I'm fine with GPL. Feel free to release the add-on with a link to me: catarackta.netlify.app/. The code of
 > versions 1.0.0 to 1.0.2 is free to use for add-ons and plugins for any software.
 
+02/11/2026, for the example project:
+
+> Riel: Understood. One last thing: can I use the sample file (the one with the head and hair) to create images and
+> publish them? (And also use that sample file within the add-on?) Provided the artist allows it, and under the same
+> terms that applied to the file in its original software. Just as a placeholder; I'll replace it once I create my own
+> examples.
+>
+> catarackta: yep
+
+The project uses only images of the example project "Wolfcut" in its pages, not the file itself: the pages point to the
+author's site to get it.
+
 06/11/2026, for version 1.0.3:
 
 > Riel: Hi! I saw you released v1.0.3 for add-ons based on V1. Do you authorize me to port 1.0.3 into the HairMesh
@@ -28,17 +40,8 @@ Given in writing to Riel, who keeps the messages.
 >
 > catarackta: yep
 
-So the code of versions 1.0.0 to 1.0.3 is used here under these terms.
-
-## Third-party code
-
-`core/fdlibm.py` ports the elementary functions of fdlibm 5.3 and of FreeBSD's msun:
-
-> Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
->
-> Developed at SunSoft, a Sun Microsystems, Inc. business.
-> Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is
-> preserved.
+So the code of versions 1.0.0 to 1.0.3 is used here under these terms, and the images of the example project in the
+documentation under the message of 02/11/2026.
 
 ## Licence
 

@@ -5,9 +5,9 @@
 crown mesh between the lower connector and the parting line from the crown curves. The tools that create and edit
 crowns (createCrown, connectors, symmetry) are phase 3."""
 import math
+from math import exp as _exp
 
 from . import model as M
-from .fdlibm import exp as _exp
 from .geom import faceCenter, faceNormal, pointOnCurve, polyLen, resample, segPos
 from .hairmesh_io import defaultStep
 from .js import js_min, at, clamp, includes, index_of, js_max, js_or, js_round, js_sign, to_int32, nullish
@@ -52,8 +52,16 @@ def crownStep(P, k):
     cv = convOf(P, k); return js_or(cv.get('step'), defaultStep(P))
 
 
-def crownData(P, k):
-    # port of crownData (hair-modeler.clean.html:6862); the original's comments explain each block
+def symOn(k):
+    """whether crown k is symmetric now (its Symmetric box: k.p.sym with on, crownSymSync 11389)"""
+    sy = k.p.get('sym')
+    return bool(sy) and bool(sy.get('on'))
+
+
+def crownData(P, k, mirror=True):
+    # port of crownData (hair-modeler.clean.html:6862); the original's comments explain each block. Ours (lot 1.1.2,
+    # item 3): a symmetric crown's mesh has the same topology on both sides; mirror=False is the original's mesh
+    # (crownDataOriginal: the parity with the original's scripts)
     part = P.items.get(k.part); low = P.items.get(k.low)
     if not part or not low or len(part.samples) < 2 or len(low.samples) < 2 or not part.arc or not low.arc:
         return None
@@ -74,11 +82,18 @@ def crownData(P, k):
             for a in (at(c.anchors, 0), at(c.anchors, len(c.anchors) - 1)):
                 if a and ((a.att and a.att.c == low.id) or includes(low.anchors, a)):
                     us.append(connT(low, a))
+    symc = mirror and symOn(k)                                      # ours (lot 1.1.2, item 3): a symmetric crown, the same topology on both sides
+    if symc:
+        us += [1 - u for u in us]                                   # (its connector runs across the plane: the mirror of u is 1 - u)
     us.sort()
     U = []
-    for u in us:
+    for u in (u for u in us if u <= 0.5) if symc else us:            # (a symmetric crown: the left half, mirrored below)
         if not U or (u - U[len(U) - 1]) * Lw > step * 0.1:
             U.append(u)
+    if symc:                                                        # (ours, lot 1.1.2: the greedy merge keeps the first of a bunch, so
+        if (0.5 - U[len(U) - 1]) * 2 * Lw <= step * 0.1:            # the right half would keep 1 - u and drop the end at 1; the left
+            U[len(U) - 1] = 0.5                                     # half's columns, mirrored, keep both ends and the symmetry exact)
+        U += [1 - u for u in reversed(U) if u < 0.5]
     # a lock wall whose two curves both start on the lower connector: the crown gets the same columns there
 
     def onLow(c):
@@ -123,13 +138,21 @@ def crownData(P, k):
                 w = (u - rad[i]['u']) / js_max(rad[i + 1]['u'] - rad[i]['u'], 1e-9); return rad[i]['s'] + (rad[i + 1]['s'] - rad[i]['s']) * w
         return rad[len(rad) - 1]['s']
     idx = [js_round(clamp(sAt(u), 0, 1) * nP) for u in loopsU]
+    nL = len(loopsU)
+    mirrored = symc and all(abs(loopsU[i] + loopsU[nL - 1 - i] - 1) * Lw < step * 0.01 and idx[i] == idx[nL - 1 - i] for i in range(nL))
+    if symc and not mirrored:
+        return crownData(P, k, mirror=False)                        # (ours, lot 1.1.2: a crown made symmetric whose columns do not mirror yet — a lock on one side only — has the original's mesh whole, never a mix)
+    centre = {i for i in range(nL) if mirrored and abs(2 * i - (nL - 1)) <= 1}   # (the loop on the plane, or the two beside it, never end early: no fork can cross the plane)
     mi = 0
     for i, v in enumerate(idx):
         if v < idx[mi]:
             mi = i
+    mj = nL - 1 - mi if mirrored else mi                            # (ours, lot 1.1.2: a symmetric profile in W has two valleys, mi and its
+    for i in range(mi + 1, mj):                                     # mirror; the loops between them end with them, the V order runs out
+        idx[i] = idx[mi]                                            # from both: one valley, the same on both sides)
     for i in range(mi - 1, -1, -1):
         idx[i] = max(idx[i], idx[i + 1])
-    for i in range(mi + 1, len(idx)):
+    for i in range(mj + 1, len(idx)):
         idx[i] = max(idx[i], idx[i - 1])
     PV = [pointOnCurve(part, j / nP) for j in range(nP + 1)]
 
@@ -153,10 +176,12 @@ def crownData(P, k):
         if r['s'] < wr['s']:
             wr = r
     onCurve = [any(near(r['u'], u) for r in rad) for u in loopsU]   # a loop on a crown curve always goes up to the parting
+    if mirrored:                                                    # (ours, lot 1.1.2: a crown curve on one side only keeps its loop whole on both)
+        onCurve = [a or b for a, b in zip(onCurve, reversed(onCurve))]
 
     def thin(a, b):
         alive = list(range(a, b + 1))
-        free = lambda i: 0 < i < n - 1 and not onCurve[i]           # the connector's end loops and the crown curves' stay
+        free = lambda i: 0 < i < n - 1 and not onCurve[i] and i not in centre   # the connector's end loops and the crown curves' stay (and a symmetric crown's centre)
         if seam and idx[a] == idx[mi]:
             _br('crownData.seam')
             c = a
@@ -204,6 +229,9 @@ def crownData(P, k):
         if i1 - i0 + 1 > WHORL_IN:
             thin(i0, i1)
         i0 = i1 + 1
+    if mirrored:
+        for i in range(n // 2):
+            e[n - 1 - i] = e[i]; side[n - 1 - i] = -side[i]
     pos = [p.clone() for p in PV]; vid = []
     for i, R in enumerate(Rs):
         row = []
@@ -211,6 +239,7 @@ def crownData(P, k):
             row.append(len(pos)); pos.append(R[r].clone())
         vid.append(row)
     fork = {}                                                       # an ending loop -> the loop it branches off
+    forks = {}                                                      # (ring, first loop of a run ending there) -> toR (lot 1.1.2: the right half mirrors the left)
     faces = []; V = lambda i, r: vid[i][r]
     for r in range(NR - 1):
         # the loops going on to ring r + 1, and between two of them those ending on ring r
@@ -219,7 +248,12 @@ def crownData(P, k):
             Lu = up[t]; Ru = up[t + 1]; J = [i for i in range(Lu + 1, Ru) if e[i] == r]
             if not J:
                 faces.append([V(Lu, r), V(Ru, r), V(Ru, r + 1), V(Lu, r + 1)]); continue
-            toR = (side[J[0]] > 0) if side[J[0]] else pos[V(J[0], r)].distanceTo(pos[V(Ru, r)]) < pos[V(Lu, r)].distanceTo(pos[V(J[0], r)])
+            twin = forks.get((r, n - 1 - J[len(J) - 1])) if mirrored else None
+            if twin is not None:
+                toR = not twin
+            else:
+                toR = (side[J[0]] > 0) if side[J[0]] else pos[V(J[0], r)].distanceTo(pos[V(Ru, r)]) < pos[V(Lu, r)].distanceTo(pos[V(J[0], r)])
+            forks[(r, J[0])] = toR
             B = [Lu, *J, Ru]
             for j in J:
                 fork[j] = Ru if toR else Lu
@@ -249,6 +283,15 @@ def crownData(P, k):
     # Forks: a loop j ending on ring r and the loop X it branches off meet gradually, like a Y (a bell over ±4 rings)
     still = lambda i: onCurve[i] or i == 0 or i == n - 1
     bell = lambda t: 0.5 * _exp(-t * t / 4.5)
+    base = {} if mirrored else None                                 # (ours, lot 1.1.2: a symmetric crown's pulls all start from the
+    pull = {}                                                       # positions before any fork and add up, so the order of the forks
+                                                                    # — left to right — cannot pull a loop off its mirror)
+
+    def toward(v, target, w):
+        if base is None:
+            pos[v].lerp(target, w); return
+        b = base.setdefault(v, pos[v].clone())
+        pull.setdefault(v, V3()).addScaledVector(target.clone().sub(b), w)
     for j, X in fork.items():
         r = e[j]; fx = not still(X)
         for t in range(-4, 5):
@@ -256,9 +299,12 @@ def crownData(P, k):
             if q < 1:
                 continue
             if fx and q <= e[X]:
-                pos[V(X, q)].lerp(Rs[j][q], w)
+                toward(V(X, q), Rs[j][q], w)
             if t < 0:
-                pos[V(j, q)].lerp(Rs[X][q], w if fx else js_min(0.9, 2 * w))
+                toward(V(j, q), Rs[X][q], w if fx else js_min(0.9, 2 * w))
+    if base is not None:
+        for v, d in pull.items():
+            pos[v].copy(base[v]).add(d)
     # outward winding: away from a point well below the crown
     box = Box3().setFromPoints(pos); cen = box.getCenter(V3()); cen.y -= box.getSize(V3()).length()
     vote = 0
@@ -268,5 +314,10 @@ def crownData(P, k):
         for f in faces:
             f.reverse()
     k.info = {'loops': len(paths), 'rings': NR, 'part': nP + 1}
-    k.dbg = {'vid': vid, 'e': e, 'onCurve': onCurve, 'loopsU': loopsU, 'idx': idx, 'paths': paths}   # for tests
+    k.dbg = {'vid': vid, 'e': e, 'onCurve': onCurve, 'loopsU': loopsU, 'idx': idx, 'paths': paths, 'mirrored': mirrored}   # for tests
     return M.MeshData(pos=pos, faces=faces)
+
+
+def crownDataOriginal(P, k):
+    """the original's crown mesh, without the symmetric topology (crownData's mirror=False): the parity tests"""
+    return crownData(P, k, mirror=False)

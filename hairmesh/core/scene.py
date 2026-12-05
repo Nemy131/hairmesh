@@ -270,7 +270,7 @@ def tables_signature(P):
     for it in P.items.values():
         t = it.type
         if t == 'curve':
-            sig = ['c', it.id, it.parent, [(a.id, list(a.pass_) if a.pass_ else None, a.sec, (a.att.c, a.att.t) if a.att else None) for a in it.anchors],
+            sig = ['c', it.id, it.parent, [(a.id, list(a.pass_) if a.pass_ else None, a.sec, a.att.key() if a.att else None) for a in it.anchors],
                    it.closed, it.ring, it.junc, it.conn, it.para, truthy(it.path)]   # (1.1a-2: c.path, read by extendAlongHost 2504 and tailMates 11658 as a truth test)
         elif t == 'surface':
             sig = ['s', it.id, it.a, it.b, it.parent, bool(it.p.get('clean'))]   # (the other p keys shape the grid, not the loops)
@@ -456,17 +456,17 @@ def evenshell_spread(old, new, P, ids):
     another beyond the shared anchors (buildRowTables' flood): a set reads every lock of its item's group (the carrier
     is the longest, the axis the mean of their spines, the Density, the walls and the group settings of each — gl,
     convOf, lockTip) and a Proxy shell's rings reach every lock running through them, of any group (ringIn 3315, the
-    gap gw the longest over all of them). So with a shell in effect then or now anything that changes rebuilds every
-    lock, and with an Even loops item a change touching its group's locks (or the ones welded to them) rebuilds the
-    whole group — the tables kept are the ones a build from scratch makes (an undo: the original rebuilds everything)."""
+    gap gw the longest over all of them). With an Even loops item a change touching its group's locks (or the ones
+    welded to them) rebuilds the whole group — the tables kept are the ones a build from scratch makes (an undo: the
+    original rebuilds everything). A Proxy shell spreads nothing here (lot 1.4c, item 3: with one in effect every
+    stroke rebuilt every lock): the build compares its set with the one of before and rebuilds the locks taking it
+    when it changed (rows.shell_sets_kept); a shell item that changed still rebuilds every lock (signature_changes)."""
     if not ids:
         return ids
-    on = [json.loads(s) for sg in (old, new) for s in sg['items'].values() if s.startswith('["even"') or s.startswith('["shell"')]
+    on = [json.loads(s) for sg in (old, new) for s in sg['items'].values() if s.startswith('["even"')]
     on = [d for d in on if _evenshell_on(d)]
     if not on:
         return ids
-    if any(d[0] == 'shell' for d in on):
-        return [c.id for c in P.curves()]
     from .groups import curvesIn
     from .rowhist import _reach
     out = list(ids); have = set(out); grown = True

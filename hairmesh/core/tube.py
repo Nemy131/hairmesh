@@ -36,20 +36,20 @@ The Extra modifiers (item type 'xmod', step 4.7: the core; 4.7b: the weight brus
   paintMask (9937)              one dab of the weight brush on the modifiers' Mask / Thickness / Twist weights (4.7b)
   rebuildTube's colours (6689-6703)   the painted weights on the display (TubeMesh.colors)
 
-Every formula keeps the original's operation order (docs/js-para-python.md): transcendentals by core/fdlibm, `**`
-never, the zeros of three.js as float +0, `%` as math.fmod (the sign of the dividend, as JS). Line numbers refer to
+The formulas keep the original's operation order (docs/js-para-python.md): the zeros of three.js as float +0, `%` as
+math.fmod (the sign of the dividend, as JS). Line numbers refer to
 reference/hair-modeler.clean.html, 1.0.1."""
 import math
+from math import hypot
 import re
 from dataclasses import dataclass, field
 
-from . import fdlibm
 from .edit import NEW_CURVE, addItem, deleteItem, makeCurve, newAnchor
 from .brush import brushWeight
 from .density import MASK_N                                         # (6431 in 1.0.1, 8581 in 1.0.2; one definition, in density.py)
 from .geom import pointOnCurve, polyLen, resample
-from .groups import convTargets, projectStep
-from .js import INF, NAN, clamp, index_of, js_hypot, js_max, js_min, js_or, js_pow, js_round, nullish, truthy
+from .groups import convShown, convTargets, projectStep
+from .js import INF, NAN, clamp, index_of, js_cos, js_max, js_min, js_or, js_pow, js_round, js_sin, nullish, truthy
 from .mat4 import Quat, applyQuaternion
 from .vec3 import V3, Vec3
 from .walls import makeSurface
@@ -78,8 +78,8 @@ BUILTIN_PROFILES = [
     ['Quad', [[-1, -0.35], [1, -0.35], [1, 0.35], [-1, 0.35]]],
     ['Trapezoid', [[-1, -0.35], [1, -0.35], [0.55, 0.35], [-0.55, 0.35]]],
     ['Triangle', [[-1, -0.35], [1, -0.35], [0, 0.5]]],
-    ['Circle', [[fdlibm.cos(k * math.pi / 4 - math.pi / 2), fdlibm.sin(k * math.pi / 4 - math.pi / 2)] for k in range(8)]],
-    ['Half circle', [[fdlibm.cos(k * math.pi / 5), fdlibm.sin(k * math.pi / 5) * 0.8 - 0.35] for k in range(6)]],
+    ['Circle', [[math.cos(k * math.pi / 4 - math.pi / 2), math.sin(k * math.pi / 4 - math.pi / 2)] for k in range(8)]],
+    ['Half circle', [[math.cos(k * math.pi / 5), math.sin(k * math.pi / 5) * 0.8 - 0.35] for k in range(6)]],
 ]
 
 
@@ -317,23 +317,23 @@ def applyExtras(P, it, ex, F):
             p = x.p
             seed = nullish(p.get('seed'), 1) * 12.9898
             # ph(k) (a pure function of k): the JS `%` keeps the dividend's sign, as math.fmod (exact) does
-            ph = [math.fmod(fdlibm.sin(seed * (k + 1) * 78.233) * 43758.5453, 2 * math.pi) for k in range(4)]
+            ph = [math.fmod(js_sin(seed * (k + 1) * 78.233) * 43758.5453, 2 * math.pi) for k in range(4)]
             amp = js_or(p.get('amp'), 0)
             for i in range(n):
                 t = i / (n - 1); w = extraWeight(P, x, t, ex) * rootIn(t) * amp
                 if not w or w != w:                                 # (!w: 0, -0, NaN)
                     continue
                 a = degToRad(tri(js_or(p.get('rot0'), 0), js_or(p.get('rot1'), 0), js_or(p.get('rot2'), 0), t)); f = F[i]
-                ca = fdlibm.cos(a); sa = fdlibm.sin(a)
+                ca = js_cos(a); sa = js_sin(a)
                 U = f.N.clone().multiplyScalar(ca).addScaledVector(f.B, sa)
                 Vv = f.B.clone().multiplyScalar(ca).addScaledVector(f.N, -sa)
                 q = 2 * math.pi * js_or(p.get('freq'), 1) * t
                 # Pure sine (p.pure 0…1): from the irregular mix of waves to one clean sine (the second direction a
                 # quarter turn behind — a clean spiral when both spreads are on)
                 k1 = clamp(js_or(p.get('pure'), 0), 0, 1)
-                sq = fdlibm.sin(q + ph[0])
-                s1 = (0.75 * sq + 0.25 * fdlibm.sin(2.13 * q + ph[1])) * (1 - k1) + sq * k1
-                s2 = (0.75 * fdlibm.sin(1.07 * q + ph[2]) + 0.25 * fdlibm.sin(2.71 * q + ph[3])) * (1 - k1) + fdlibm.cos(q + ph[0]) * k1
+                sq = js_sin(q + ph[0])
+                s1 = (0.75 * sq + 0.25 * js_sin(2.13 * q + ph[1])) * (1 - k1) + sq * k1
+                s2 = (0.75 * js_sin(1.07 * q + ph[2]) + 0.25 * js_sin(2.71 * q + ph[3])) * (1 - k1) + js_cos(q + ph[0]) * k1
                 off[i].addScaledVector(U, w * nullish(p.get('sx'), 1) * s1)
                 if not truthy(p.get('plane')):
                     off[i].addScaledVector(Vv, w * nullish(p.get('sy'), 1) * s2)
@@ -357,7 +357,7 @@ def applyExtras(P, it, ex, F):
             if shr > 0:
                 k = max(1, js_round(n * 0.02))
                 for i in range(n):
-                    a = max(0, i - k); b = min(n - 1, i + k); ang = fdlibm.acos(clamp(G[a].T.dot(G[b].T), -1, 1))
+                    a = max(0, i - k); b = min(n - 1, i + k); ang = math.acos(clamp(G[a].T.dot(G[b].T), -1, 1))
                     rho = G[a].p.distanceTo(G[b].p) / js_max(ang, 1e-6); R0 = js_max(four(x, 'r', i / (n - 1)), 1e-9)
                     fac[i] = 1 - shr * (1 - clamp((rho - 0.3 * R0) / (R0 * 2.7), 0.05, 1))   # the inner side of a bend is crowded long before rho < R
                 pre = [0]; h2 = 3 * k                               # a smooth change, no steps
@@ -373,7 +373,7 @@ def applyExtras(P, it, ex, F):
                 f = G[i]; R = four(x, 'r', t) * fac[i] * w * rootIn(t)
                 if G is not F:
                     off[i].addScaledVector(G[i].p.clone().sub(F[i].p), w)
-                off[i].addScaledVector(f.N, R * fdlibm.cos(th)).addScaledVector(f.B, R * fdlibm.sin(th))
+                off[i].addScaledVector(f.N, R * js_cos(th)).addScaledVector(f.B, R * js_sin(th))
                 twist[i] += (th if follow else 0) + spin * w
                 thick[i] *= 1 + (tk - 1) * w
         if x.kind == 'thick' and x.mask is not None:                # painted weights: −1 thinner (to a point) … +1 twice as thick
@@ -476,7 +476,7 @@ def tubeRings(P, it, c, NR):
         t = i / (n1 - 1)
         r = tubeRadius(p, t) * (thick[i] if thick is not None else 1)
         a = degToRad(tri(rot0, rot1, rot2, t)) + (twist[i] if twist is not None else 0)
-        ca = fdlibm.cos(a); sa = fdlibm.sin(a)
+        ca = js_cos(a); sa = js_sin(a)
         n = f.N.clone().multiplyScalar(ca).addScaledVector(f.B, sa)
         b = f.B.clone().multiplyScalar(ca).addScaledVector(f.N, -sa)
         out.append([f.p.clone().addScaledVector(b, x * r).addScaledVector(n, y * r) for x, y in profAt(it, t)])
@@ -631,7 +631,7 @@ def paintMask(P, sel_ids, m, op, amt, mb, R, hard, screen, shown=None, only=None
             s = screen(pointOnCurve(c, k / (MASK_N - 1)))
             if s is None or s[2] > 1:
                 continue
-            d = js_hypot(s[0] - m[0], s[1] - m[1])
+            d = hypot(s[0] - m[0], s[1] - m[1])
             if d >= R:
                 continue
             bw = brushWeight(d, R, hard); old = W[k]; o = 0 if old is None else old
@@ -873,20 +873,11 @@ def _rootSrc(P):
 def _peekConv(P, c):
     """groupConv of the curve's nearest group (1589) read, never written: its conv with the defaults of S where a key is
     missing (the step: an old density, else the project's default) — convOf without filling the group in"""
-    from .hairmesh_io import defaultStep
-    from .rowbase import CONV_KEYS, settings_conv
+    from .rowbase import settings_conv
     g = P.parentOf(c)
     while g is not None and g.type != 'group':
         g = P.parentOf(g)
-    if g is None:
-        return settings_conv(P)
-    conv = dict(g.conv or {})
-    if conv.get('step') is None:
-        conv['step'] = P.S.headH / conv['density'] if truthy(conv.get('density')) else defaultStep(P)
-    for k in CONV_KEYS:
-        if k not in conv:
-            conv[k] = getattr(P.settings, k)
-    return conv
+    return settings_conv(P) if g is None else convShown(P, g)
 
 
 def tubeConv(P, it):
@@ -1019,7 +1010,11 @@ def convertTube(P, it):
     c = P.items.get(it.src)
     if c is None or len(c.samples) < 2 or c.arc is None:           # (!c.arc: an empty array is truthy in JS)
         return None, 'The source curve is missing'
-    n = len(it.profile)
+    if len(c.anchors) < 2:                                          # (ours: one anchor never ended the loop below, none raised)
+        return None, 'The source curve needs two anchors or more'
+    n = len(it.profile or [])
+    if n < 3:                                                       # (ours: a profile of a file; with none nothing was made and the modifier and its curve went)
+        return None, 'The profile needs at least 3 points'
     rings = tubeRings(P, it, c, CONVERT_NR)
     NR = len(rings)
     tot = js_or(c.arc[len(c.arc) - 1], 1)

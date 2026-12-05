@@ -17,11 +17,12 @@ The filter: a screen sample counts when it lies MIN_PX pixels or more from the l
 the release is one more sample. Fingers shake by a pixel or two and fitPolyline keeps every turn over 50 degrees as a
 corner, so samples a pixel apart would turn the shake into corners; six pixels apart it takes a real turn."""
 import math
+from math import hypot
 from dataclasses import dataclass, field
 
 from . import edit
 from .fit import FIT_TOL, fitPolyline
-from .js import js_hypot, js_pow
+from .js import js_pow
 from .vec3 import Vec3
 
 MIN_PX = 6.0                                                        # the filter, in region pixels at UI scale 1
@@ -43,7 +44,7 @@ class Stroke:
 def farEnough(stroke, x, y, min_px=MIN_PX):
     """the filter: True when (x, y) counts, and then it is the new reference"""
     s = stroke.screen
-    if s is not None and js_hypot(x - s[0], y - s[1]) < min_px:
+    if s is not None and hypot(x - s[0], y - s[1]) < min_px:
         return False
     stroke.screen = (x, y)
     return True
@@ -146,13 +147,44 @@ def liftedAnchors(pts, normals, fit, lift):
     return out
 
 
-def strokeCurve(P, pts, parent=None, simplify=0, sharp=False, normals=None, lift=0):
+def evenStroke(pts, normals, n):
+    """(points, normals, k): the stroke redrawn with (n - 1) * k + 1 points evenly spaced along its length, so that every
+    k-th of them is one of n anchors spread evenly over it (Simplify By Count, lot 1.4b); k keeps at least the stroke's
+    own density, for the lift's smoothing of the normals. The points lie on the stroke's segments; a normal is the
+    blend of its segment's two (one of them alone when the other is missing: off the head)"""
+    k = max(1, math.ceil((len(pts) - 1) / (n - 1)))
+    m = (n - 1) * k + 1
+    along = [0.0]
+    for i in range(1, len(pts)):
+        along.append(along[i - 1] + pts[i].distanceTo(pts[i - 1]))
+    tot = along[-1]
+    out, ns = [], []
+    j = 0
+    for q in range(m):
+        d = tot * q / (m - 1)
+        while j < len(pts) - 2 and along[j + 1] < d:
+            j += 1
+        seg = along[j + 1] - along[j]
+        t = 0.0 if seg <= 0 else min(max((d - along[j]) / seg, 0.0), 1.0)
+        out.append(pts[j].clone().lerp(pts[j + 1], t))
+        if normals:
+            a, b = normals[j], normals[j + 1]
+            ns.append(None if a is None and b is None else b.clone() if a is None else a.clone() if b is None or t == 0 else a.clone().lerp(b, t).normalize())
+    return out, (ns if normals else None), k
+
+
+def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0):
     """the stroke as one open curve in `parent`, the way a drawing ends (addDrawPointAt, finishDrawing), or None with
     nothing touched: the fit over the points on the surface, then the lift; a corner of the fit is smoothness 0, and every
-    anchor with `sharp` (New Anchors)"""
+    anchor with `sharp` (New Anchors). `count` (Simplify By Count, ours): 2 or more, that many anchors spread evenly
+    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`)"""
     if not pts or not isLine(pts):
         return None
-    fit = fitPolyline(pts, False, simplifyTol(simplify))
+    if count >= 2:
+        pts, normals, k = evenStroke(pts, normals, count)
+        fit = [(pts[i * k], False) for i in range(count)]
+    else:
+        fit = fitPolyline(pts, False, simplifyTol(simplify))
     state = edit.DrawState()
     for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift), fit):
         a = edit.addDrawPointAt(P, state, q, parent)

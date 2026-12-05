@@ -15,10 +15,10 @@ What needs the viewport (the projector of a screen point, the ray and what it hi
 -> (x, y, z) | None (toScreen 8414), rays in the model's space, hit points already found. The selection is a
 core.selection.Selection (S.sel / S.asel)."""
 from .duplicate import makeDisc, makeGuide
-from .fdlibm import cos, sin
-from .geom import pointOnCurve, resample
+from math import cos, hypot, sin
+from .geom import pointOnCurve, resample, zoneWeight   # (zoneWeight: the weight the row tables give a guide, drawn here)
 from .guides import discBasis, discFrame, discRings, guideExcludes, hairCurves
-from .js import clamp, js_hypot, js_max, js_min, js_or, nullish
+from .js import clamp, js_max, js_min, js_or, nullish
 from .raycast import Box3, Plane
 from .vec3 import V3
 
@@ -94,6 +94,8 @@ def createGuide(P, sel, A, B, screen, visible):
 def pickGuide(P, guides, x, y, screen, radius=7):
     """port of pickGuide (8431): pickCurve over the guides shown (their samples: a line's points through its hits;
     a disc has none, it is picked by its surface), the nearest within `radius` px, or None"""
+    if P.settings.view.get('showCurves') is False:                  # (pickCurve 8433 of 1.0.3: if (!S.showCurves) return null)
+        return None
     best = None; bd = radius
     for g in guides:
         sp = [screen(s['p']) for s in g.samples]
@@ -103,7 +105,7 @@ def pickGuide(P, guides, x, y, screen, radius=7):
                 continue
             vx = b[0] - a[0]; vy = b[1] - a[1]; l2 = vx * vx + vy * vy
             t = clamp(((x - a[0]) * vx + (y - a[1]) * vy) / l2, 0, 1) if l2 > 0 else 0
-            d = js_hypot(a[0] + vx * t - x, a[1] + vy * t - y)
+            d = hypot(a[0] + vx * t - x, a[1] + vy * t - y)
             if d < bd:
                 bd = d; best = g
     return best
@@ -123,17 +125,6 @@ ZONE_FULL = (0xa6 / 255.0, 0xff / 255.0, 0xc4 / 255.0)               # 0xa6ffc4:
 ZONE_NONE = (0x17 / 255.0, 0x4f / 255.0, 0x2e / 255.0)               # 0x174f2e: towards the edge where Blend mixes them back
 ZONE_N = 48
 ZONE_SECONDS = 1.5                                                  # showZone (9430): the zone stays this long after a slider
-
-
-def zoneWeight(rad, blend, x):
-    # port of zoneWeight (hair-modeler.clean.html:9431): the guide's weight at distance x along the lock (as spineRows)
-    if rad <= 0 or x >= rad:
-        return 0
-    x0 = rad * (1 - clamp(blend, 0, 1))
-    if x <= x0:
-        return 1
-    t = (x - x0) / js_max(rad - x0, 1e-9)
-    return 1 - t * t * (3 - 2 * t)
 
 
 def zoneSegments(P, g):
@@ -191,7 +182,7 @@ def placeDisc(P, sel, Pt):
     if not Pt:
         return None
     S = P.S
-    C = V3(S.center.x, Pt.y, S.center.z); r = js_max(js_hypot(Pt.x - C.x, Pt.z - C.z), S.scale * 0.05)
+    C = V3(S.center.x, Pt.y, S.center.z); r = js_max(hypot(Pt.x - C.x, Pt.z - C.z), S.scale * 0.05)
     g = makeDisc(P, C, V3(0, 1, 0), r * 1.6, r * 0.5)
     sel.anchors = []; sel.items = [g.id]
     return g
@@ -312,7 +303,7 @@ def pencilAdd(pc, m, ray, cam_dir, pivot, hit_point, step_px=4, close_len=120, c
     (finishPencil follows), True when a point was added, else False. The pixel thresholds are the original's CSS px
     (the caller scales them)."""
     last = pc.scr[len(pc.scr) - 1] if pc.scr else None
-    if last and js_hypot(m[0] - last[0], m[1] - last[1]) < step_px:
+    if last and hypot(m[0] - last[0], m[1] - last[1]) < step_px:
         return False
     if not pc.anchor:
         hp = hit_point() if callable(hit_point) else hit_point
@@ -325,8 +316,8 @@ def pencilAdd(pc, m, ray, cam_dir, pivot, hit_point, step_px=4, close_len=120, c
         f = pc.scr[0]; ln = 0
         for i in range(1, len(pc.scr)):
             q = pc.scr[i]; r = pc.scr[i - 1]
-            ln = ln + js_hypot(q[0] - r[0], q[1] - r[1])
-        if ln > close_len and js_hypot(m[0] - f[0], m[1] - f[1]) < close_px:
+            ln = ln + hypot(q[0] - r[0], q[1] - r[1])
+        if ln > close_len and hypot(m[0] - f[0], m[1] - f[1]) < close_px:
             return 'close'
     return True
 

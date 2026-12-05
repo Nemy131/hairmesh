@@ -239,6 +239,10 @@ class HAIRMESH_WT_tool(bpy.types.WorkSpaceTool):
             layout.label(text=owner.NOTICE, icon='ERROR')
             layout.operator(owner.HAIRMESH_OT_show_in_workspace.bl_idname, text='Show HairMesh Here', icon='CHECKBOX_HLT')
             return
+        if keymaps.tool_keys_off(context):                         # (the keys turned off: the tool would do nothing, silently)
+            layout.label(text=owner.KEYS_NOTICE, icon='ERROR')
+            layout.operator(prefs.HAIRMESH_OT_keymap_restore.bl_idname, text='Restore Shortcuts', icon='KEYINGSET')
+            return
         hm = context.scene.hairmesh
         row = layout.row(align=True)
         row.popover(panel=POPUP_ID, text='', **icons.icon_kw(LOGO))   # the HairMesh Menu (the same pop-up as D)
@@ -248,9 +252,9 @@ class HAIRMESH_WT_tool(bpy.types.WorkSpaceTool):
         name.ui_units_x = subtool_name_units()
         name.label(text=subtool_name(hm))
         if hm.subtool == 'SELECT':                                  # 3.8b: the gizmo modes (dimmed when they cannot act: the tooltip says why)
-            from .ops_gizmo import blocked_reason
+            from .ops_gizmo import blocked_reason, still_modes
             row = layout.row(align=True)
-            for it in gizmo_items(hm, blocked_reason(context) is None):
+            for it in gizmo_items(hm, blocked_reason(context) is None, still=still_modes(context)):
                 draw_item(row, hm, it)
         if hm.subtool == 'SCISSORS':                                # 3.8a: the Scissors' modes (11383-11395; Split Ends since 1.0.2)
             from .ops_scissors import mode_items
@@ -270,6 +274,9 @@ class HAIRMESH_WT_tool(bpy.types.WorkSpaceTool):
                 P = session.get_project(root)
             except Exception:                                       # (an unreadable project text: the header still draws)
                 P = None
+            from . import project_ops
+            if P is not None and project_ops.head_off(context, root, P):   # (the head on screen and the project's parted: Head's tooltip says why)
+                layout.label(text=project_ops.HEAD_APART_TEXT, icon='ERROR')
             if P is None:
                 layout.operator('hairmesh.convert', text='Convert', icon='PLAY')
                 return
@@ -300,6 +307,8 @@ class HAIRMESH_OT_toggle_tool(bpy.types.Operator):
         if is_active(context):
             from .ops_guides import cancel_pencil
             cancel_pencil()                                         # (between its strokes no modal would see the tool go off)
+            from .ops_draw import end_clear
+            end_clear()                                             # (the Draw's highlight of where an end joins: lot 1.4c, phase 2b)
             deactivate(context)
             return {'FINISHED'}
         return {'FINISHED'} if activate(context, self.report) else {'CANCELLED'}
@@ -498,9 +507,11 @@ ACT = {
     'extrude': ('hairmesh.extrude_anchor', 'Extrude Curve', 'Extrude Curve', 'PARTICLE_TIP', {}),
     'snap_mirror': ('hairmesh.snap_mirror_plane', 'Snap to Mirror Plane', 'Snap to Plane', 'SNAP_MIDPOINT', {}),   # (ours, lot 1.2e)
     # 4.0 (D4.3): the original's F and P / Shift+P (8007, 8014-8015), contextual keys of the tool
-    'frame': ('hairmesh.frame_selection', 'Frame Selection (F)', 'Frame (F)', 'ZOOM_SELECTED', {}),
+    'frame': ('hairmesh.frame_selection', 'Frame Selection (Numpad .)', 'Frame (Numpad .)', 'ZOOM_SELECTED', {}),   # (lot 1.4c, phase 2b: F makes walls)
     'parent_last': ('hairmesh.parent_to_last', 'Parent to Last Selected Group (P)', 'Parent (P)', 'CON_CHILDOF', {}),
     'unparent': ('hairmesh.unparent', 'Unparent to Root (Shift+P)', 'Unparent (Shift+P)', 'UNLINKED', {}),
+    'move_up': ('hairmesh.outliner_move', 'Move Up in the Outliner', 'Move Up', 'TRIA_UP', {'up': True}),
+    'move_down': ('hairmesh.outliner_move', 'Move Down in the Outliner', 'Move Down', 'TRIA_DOWN', {'up': False}),
     # 3.8c: G / R / S on the selected anchors (the owner's decision of 24/10/2026), the key in the text
     'grab': ('hairmesh.grab_anchors', 'Move Selection (G)', 'Move (G)', 'EMPTY_ARROWS', {}),
     'rotate': ('hairmesh.rotate_anchors', 'Rotate Selection (R)', 'Rotate (R)', 'DRIVER_ROTATIONAL_DIFFERENCE', {}),
@@ -1200,10 +1211,11 @@ def _anchor_actions(hm, P, anchors):
 GIZMO_KEYS = (('TRANSLATE', 'gizmo_move'), ('ROTATE', 'gizmo_rotate'), ('SCALE', 'gizmo_scale'))
 
 
-def gizmo_items(hm, ok, short=True):
-    """the three gizmo modes as buttons, pressed while on (the original's E / R / T tools); dimmed without anchors
-    (the tooltip says why: hairmesh.gizmo_* description), still usable: the mode waits for the anchors"""
-    return [dim_op((*act(k, short=short)[:5], {'depress': hm.gizmo_mode == m}), ok) for m, k in GIZMO_KEYS]
+def gizmo_items(hm, ok, short=True, still=()):
+    """the three gizmo modes as buttons, pressed while on (the original's E / R / T tools); dimmed without anchors,
+    and Rotate / Scale also when they would change nothing (`still`: ops_gizmo.still_modes, one anchor about itself);
+    the tooltip says why (hairmesh.gizmo_* description), still usable: the mode waits for the selection"""
+    return [dim_op((*act(k, short=short)[:5], {'depress': hm.gizmo_mode == m}), ok and m not in still) for m, k in GIZMO_KEYS]
 
 
 GIZMO_MENU = ('menu', 'HAIRMESH_MT_gizmo', 'Gizmo', 'GIZMO')
@@ -1231,7 +1243,8 @@ def gizmo_rows(context, hm, ok):
     # the 3D View header's own gizmo buttons are icons —, each named by its tooltip and in the list menu (long_name /
     # list_text); the "Gizmo" label went: the block's title says it. 3.8d: no split label in this aligned column, it hid
     # the last button of the rows below)
-    gz = [(*it[:2], '', *it[3:]) for it in gizmo_items(hm, modes_ok)]
+    from .ops_gizmo import still_modes
+    gz = [(*it[:2], '', *it[3:]) for it in gizmo_items(hm, modes_ok, still=still_modes(context))]
     dup = ('op', 'hairmesh.duplicate', '', 'DUPLICATE', {}, {'list_text': 'Duplicate'})
     return [[*gz, ('sep',), space, dup], locks]
 
@@ -1414,6 +1427,7 @@ def group_rows(context, P, room=ROOM):
             match = (*match[:3], 'ERROR', *match[4:])
         locks, _crowns = E.convReaders(P, {g.id}); step_ok = E.stepReaders(P, {g.id}); lock_ok = locks > 0
         mwhy = E.mergeWhy(P, g); cont_ok = E.containerActs(P, g)
+        tips_ok = lock_ok and E.gradualActs(P, {g.id})                # (Gradual tapers only a closed lock)
         # (G13: each value named outside its field, one to a row; the Loop Step joined to Match, the button that fills it;
         # G15: a gap between the switch, the values and the checkboxes)
         conv = [*tick_rows, [GAP],
@@ -1421,12 +1435,13 @@ def group_rows(context, P, room=ROOM):
                 [field('Deviation', ('prop', 'group_dev', '', *dim(lock_ok)))],
                 [field('Fix Sharp Angles', ('prop', 'group_straighten', '', *dim(lock_ok)))],
                 [field('Loop Direction', ('prop', 'group_loop_orient', '', *dim(lock_ok)))],
-                [fitted(context, 'Tips', enum('group_tip_mode', '', lock_ok))],
+                [fitted(context, 'Tips', enum('group_tip_mode', '', tips_ok))],
                 [field('Relax', ('prop', 'group_relax', '', *dim(lock_ok)))],
                 [GAP],
                 [('prop', 'group_proxy', 'Detail Proxy', *dim(lock_ok))],   # (1.0.3: read by the row tables, as the sliders above)
                 [buttons(context, ('prop', 'group_merge_trunks', 'Merge Shared Trunks', *dim(mwhy is None)), ('prop', 'group_container', 'Container', *dim(cont_ok)))]]   # (lot 1.2a, decision 16: Merge Shared Trunks a checkbox, as Detail Proxy; Container one too since rule 7 of lot 1.2b)
-        rows.append(block('group_conversion', 'Conversion — This Group Only', 'MOD_REMESH', conv, True, conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state) or None))   # 1c (21/10/2026): selecting a group does not tick it; these sliders edit it alone (setGroupConv), the Conversion tab the ticked groups
+        why = ' '.join(x for x in (conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state), None if tips_ok or not lock_ok else E.GRADUAL_WHY) if x)
+        rows.append(block('group_conversion', 'Conversion — This Group Only', 'MOD_REMESH', conv, True, why or None))   # 1c (21/10/2026): selecting a group does not tick it; these sliders edit it alone (setGroupConv), the Conversion tab the ticked groups
     on, ax, plane = G.symInfo(P, g)
     axis_ok = on                                                    # (the switch always acts, as the original's checkbox: the live mirror)
     # the switch is the checkbox of the block's header; inside, its controls alone, in fixed columns: the label outside
@@ -1857,7 +1872,7 @@ def conversion_below(context, P, room=ROOM):
     else:
         dtext, idle = defaults_text(P)
         tip.append(dtext)
-    merge_ok = True
+    merge_ok = True; tips_ok = True
     if t and not idle:                                              # part 1 of the lot ux7: the ticked groups (and the groups inside them) read by no lock
         ids = {g.id for g in t}
         if not E.convReaders(P, ids)[0]:
@@ -1866,6 +1881,9 @@ def conversion_below(context, P, room=ROOM):
         elif not E.mergeReaders(P, ids):
             merge_ok = False
             tip.append('Merge Shared Trunks: no piece of these meshes has two locks that take it from the ticked groups.')
+        if not idle and not E.gradualActs(P, ids):                  # (Gradual tapers only a closed lock: no ticked group has one)
+            tips_ok = False
+            tip.append(E.GRADUAL_WHY)
     below = [[('label', ' · '.join(said), 'OUTLINER_OB_MESH'), why_item('\n'.join(tip))]]
     d = dim(not idle)                                               # (a value nothing reads: dimmed, still editable for the walls to come)
     # (G13: each value named outside its field, one to a row; a field joined to the buttons that fill it — the Loop Step to
@@ -1876,7 +1894,7 @@ def conversion_below(context, P, room=ROOM):
               [field('Deviation', ('prop', 'conv_dev', '', *d))],
               [field('Fix Sharp Angles', ('prop', 'conv_straighten', '', *d))],
               [field('Loop Direction', ('prop', 'conv_loop_orient', '', *d))],
-              [fitted(context, 'Tips', enum('conv_tip_mode', '', not idle))],
+              [fitted(context, 'Tips', enum('conv_tip_mode', '', tips_ok and not idle))],
               [field('Relax', ('prop', 'conv_relax', '', *d))],
               [GAP],
               [buttons(context, ('prop', 'conv_proxy', 'Detail Proxy', *d),   # (1.0.3: the checkbox #detailProxy, between Relax and Merge Shared Trunks as there, 574)
@@ -2022,16 +2040,42 @@ def viewport_state(context):
     return walls, head_ok, curves
 
 
+def display_rows(P):
+    """the Display of the original (455-458 of 1.0.3) in the Viewport tab: (label, switch, opacity, shown) of the
+    anchors and the curves, from the project's settings.view"""
+    v = P.settings.view if P is not None else {}
+    return [('Anchors', 'settings_show_anchors', 'settings_anchor_opacity', v.get('showAnchors') is not False),
+            ('Curves', 'settings_show_curves', 'settings_curve_opacity', v.get('showCurves') is not False)]
+
+
+def isolate_button(context, P):
+    """the original's ◎ Solo, its state on the button"""
+    from . import ops_isolate
+    if P is None:
+        return dim_op(('op', 'hairmesh.solo', 'Solo', 'SOLO_OFF', {}), False)
+    on = ops_isolate.solo_on(context)
+    return ('op', 'hairmesh.solo', 'Solo: On' if on else 'Solo', 'SOLO_ON' if on else 'SOLO_OFF', {})
+
+
+def isolate_says(P):
+    """what the viewport shows now (updatePaneDeco, 16705), in the row's i button"""
+    from ..core.isolate import isoText
+    t = isoText(P) if P is not None else ''
+    return t[3:] + ': the eyes are as they were.' if t else None
+
+
 def options_rows(context):
-    """The Viewport tab: the live preview (and its rebuild), Drag on Head, the X-Ray of the curves, the guide lines'
-    opacity. Dimmed while they have nothing to act on — no wall to preview, no head to drag on, no curve to show
+    """The Viewport tab: the live preview (and its rebuild), Drag on Head, the X-Ray of the curves, the Display of the
+    anchors and the curves (an eye and an opacity each), the guide lines' opacity. Dimmed while they have nothing to act on — no wall to preview, no head to drag on, no curve to show
     through the head, no guide —, the reason in the "i" at the end of the row (a property has no tooltip of its own)."""
     from . import pick
     root, P, _sel = select.current(context)
     walls, head_ok, curves = viewport_state(context)
     guides = bool(P is not None and P.guides())
 
-    head_says = None if head_ok else 'Drag on Head needs a head: Project > Set Head.' if P is None or P.head is None else 'The head is hidden: its eye in the HairMesh Outliner (O).'
+    head_says = (None if head_ok else 'Drag on Head needs a head: Project > Set Head.' if P is None or P.head is None
+                 else 'The view is isolated without the head: Ctrl+H shows everything.' if P.head.visible and P.iso is not None and not P.iso.get('head')
+                 else 'The head is hidden: its eye in the HairMesh Outliner (O).')
     xray_says = ('No curves yet.' if not curves else
                  "In this view Blender's X-Ray (Alt+Z) shows every curve and anchor through the head; this X-Ray applies to the other views and the file." if pick.blender_xray(context) else None)
     # (G12: the switches at the width of their texts, Rebuild apart; G13: the values named outside their sliders; G15: a
@@ -2042,6 +2086,10 @@ def options_rows(context):
                          [with_why(buttons(context, ('prop', 'drag_on_head', 'Drag on Head', *dim(head_ok))), head_says)],
                          [GAP],
                          [field('X-Ray', ('prop', 'settings_xray', '', *dim(curves)), (1.0, [why_or_slot(xray_says)]))],
+                         *[[field(label, ('prop', op, '', *dim(curves and shown)), (1.0, [('toggle', flag, '', 'HIDE_OFF' if shown else 'HIDE_ON')]),
+                                  (1.0, [why_or_slot('No curves yet.' if not curves else None if shown else f'{label} are hidden: the eye on this row shows them.')]))]
+                           for label, flag, op, shown in display_rows(P)],
+                         [with_why(buttons(context, *isolate_items(context), isolate_button(context, P)), isolate_says(P))],
                          [field('Guide Opacity', ('prop', 'settings_guide_opacity', '', *dim(guides)), (1.0, [why_or_slot(None if guides else 'No guides yet: Guides (4).')]))]])
 
 
@@ -2100,8 +2148,11 @@ def move_to_group_menu_items(context):
     if not sel.items:
         return [('label', 'Select curves, walls or groups first', 'INFO')]
     last = select.last_item(P, sel)
-    # 4.0: P / Shift+P first (greyed with the reason when the selection does not serve: their poll)
-    return [act('parent_last'), act('unparent'), *ops_groups.move_to_group_items(P, last.parent if last is not None else None)]
+    # 4.0: P / Shift+P first (greyed with the reason when the selection does not serve: their poll); lot 1.3b: Move Up /
+    # Move Down, the order among the items of the group (dimmed with the reason in the tooltip when there is no row to pass)
+    from .ops_outliner import move_refusal
+    return [act('parent_last'), act('unparent'), dim_op(act('move_up'), move_refusal(context, True) is None), dim_op(act('move_down'), move_refusal(context, False) is None),
+            *ops_groups.move_to_group_items(P, last.parent if last is not None else None)]
 
 
 def curve_rows(context, P, cs, room=ROOM):
@@ -2501,9 +2552,9 @@ def modifiers_how_to(context):
     if mt == 'PROFILE':
         where, say = 'Modifiers > Profile', APPLY_TIP
     elif mt == 'TOPOLOGY':
-        from .ops_topology import CAP_TEXT, DENSITY_TEXT, FILL_TEXT, TOPO_TABS
+        from .ops_topology import CAP_TEXT, DENSITY_TEXT, EVEN_TEXT, FILL_TEXT, SHELL_TEXT, TOPO_TABS
         tt = context.scene.hairmesh_topo.topo_tab
-        where, say = f'Modifiers > Topology > {next(t[1] for t in TOPO_TABS if t[0] == tt)}', {'CAP': CAP_TEXT, 'FILL': FILL_TEXT}.get(tt, DENSITY_TEXT)
+        where, say = f'Modifiers > Topology > {next(t[1] for t in TOPO_TABS if t[0] == tt)}', {'CAP': CAP_TEXT, 'FILL': FILL_TEXT, 'EVEN': EVEN_TEXT, 'SHELL': SHELL_TEXT}.get(tt, DENSITY_TEXT)
     else:
         from .ops_extra import EXTRA_HELP
         where, say = 'Modifiers > Extra', EXTRA_HELP
@@ -2590,6 +2641,21 @@ def menu_items(context):
     items += [('sep',), ('op', 'hairmesh.hide_selected', 'Hide Selected', 'HIDE_ON', {}), ('op', 'hairmesh.hide_unselected', 'Hide Unselected', 'HIDE_ON', {}),
               ('op', 'hairmesh.reveal_hidden', 'Reveal Hidden', 'HIDE_OFF', {}), ('sep',), MENU_OP, OUTLINER_OP]
     return items
+
+
+def isolate_items(context):
+    """the row of the Viewport tab (the D: a pop-up eats the keys): Isolate the selection (Ctrl+H), its group
+    (Ctrl+Shift+H), with the head (Ctrl+Alt+H); with an isolation on, one button that ends it (any of the three keys
+    does); dimmed when there is nothing to isolate (the operators' tooltips say what each keeps)"""
+    from . import ops_isolate
+    _root, P, sel = select.current(context)
+    on = P is not None and P.iso is not None
+    what = bool(sel.items or sel.anchors) or on or ops_isolate.solo_on(context)
+    if on:                                                          # (any of the three keys ends it: one item)
+        return [('op', 'hairmesh.isolate', 'Show Everything', 'HIDE_OFF', {})]
+    return [('op', idn, label, icon, {}) if what else dim_op(('op', idn, label, icon, {}), False)
+            for idn, label, icon in (('hairmesh.isolate', 'Isolate', 'HIDE_ON'), ('hairmesh.isolate_group', 'Group', 'OUTLINER_COLLECTION'),
+                                     ('hairmesh.isolate_head', 'With Head', 'USER'))]
 
 
 def _list_items(rows):
@@ -3125,11 +3191,11 @@ class HAIRMESH_MT_gizmo(bpy.types.Menu):
 
     def draw(self, context):
         hm = context.scene.hairmesh
-        from .ops_gizmo import blocked_reason
+        from .ops_gizmo import blocked_reason, still_modes
         why = blocked_reason(context)
         ok = why is None and is_active(context)
         draw_item(self.layout, hm, act('frame'))                     # 4.0: F (the original's frameAll), greyed by its poll when it cannot act
-        for it in gizmo_items(hm, ok, short=False):
+        for it in gizmo_items(hm, ok, short=False, still=still_modes(context)):
             draw_item(self.layout, hm, it)
         if why:
             from .ops_gizmo import blocked_short

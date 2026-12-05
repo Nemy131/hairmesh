@@ -11,6 +11,8 @@ same frame as event.mouse_region_x/y), z = clip z / w."""
 import math
 from math import hypot
 
+import numpy as np
+
 from mathutils import Matrix, Vector
 
 from ..core.js import clamp
@@ -45,21 +47,63 @@ def pick_anchor(anchors, project, x, y, radius=10):
     return best
 
 
+def curves_shown(P):
+    """the Display's Curves (S.showCurves, 1.0.3): off, pickCurve finds nothing (8433) and no curve is drawn (16483);
+    every list a click picks curves from passes through it (View.curves, shown_curves of the Split, the rings, the
+    crown connectors)"""
+    return P.settings.view.get('showCurves') is not False
+
+
+def _seg_d(a, b, x, y):
+    """(the distance from (x, y) to the screen segment a-b, the fraction along it of the nearest point): pickCurve's
+    arithmetic (5196)"""
+    vx = b[0] - a[0]; vy = b[1] - a[1]; l2 = vx * vx + vy * vy
+    t = clamp(((x - a[0]) * vx + (y - a[1]) * vy) / l2, 0, 1) if l2 > 0 else 0
+    return hypot(a[0] + vx * t - x, a[1] + vy * t - y), t
+
+
 def pick_curve(curves, project, x, y, radius: float = 7):
     # port of pickCurve (5196): the nearest sample segment of any curve within `radius` px.
     # Returns {curve, i, t, point, seg} or None. Callers pass only the visible curves (c.obj.visible).
     best = None; bd = radius
-    for c in curves:
-        sp = screen_samples(c, project)
-        for i in range(len(sp) - 1):
-            a, b = sp[i], sp[i + 1]
-            if a is None or b is None or a[2] > 1 or b[2] > 1:
+    if getattr(project, 'key', None) is not None:
+        # (lot 1.4c: a dragged end looks among every curve it may attach to, ~300 on the example, on every move) the
+        # projections are kept (screen_segments): every segment measured at once by numpy, as a filter — the segments
+        # within the radius are measured again one by one below, in the same order, so the answer is the loop's
+        near_c = []
+        for c in curves:
+            cb = corner_box(c, project)                             # (the box of its 3D box's corners holds every sample on screen: far, not projected at all)
+            if cb is not None and not (cb[0] - radius <= x <= cb[2] + radius and cb[1] - radius <= y <= cb[3] + radius):
                 continue
-            vx = b[0] - a[0]; vy = b[1] - a[1]; l2 = vx * vx + vy * vy
-            t = clamp(((x - a[0]) * vx + (y - a[1]) * vy) / l2, 0, 1) if l2 > 0 else 0
-            d = hypot(a[0] + vx * t - x, a[1] + vy * t - y)
+            box = screen_box(c, project)                            # (every segment in front lies in its box: a box beyond the radius has none within it)
+            if box is not None and box[0] - radius <= x <= box[2] + radius and box[1] - radius <= y <= box[3] + radius:
+                near_c.append(c)
+        curves = near_c
+        segs = [screen_segments(c, project) for c in curves]
+        n = [len(g) for g in segs]
+        if not sum(n):
+            return None
+        A = np.concatenate(segs); ci = np.repeat(np.arange(len(curves)), n)
+        ax, ay, vx, vy = A[:, 0], A[:, 1], A[:, 2], A[:, 3]
+        l2 = vx * vx + vy * vy
+        with np.errstate(divide='ignore', invalid='ignore'):
+            t = np.where(l2 > 0, np.clip(((x - ax) * vx + (y - ay) * vy) / np.where(l2 > 0, l2, 1.0), 0.0, 1.0), 0.0)
+        near = np.flatnonzero(np.hypot(ax + vx * t - x, ay + vy * t - y) < radius + 1e-6)
+        for j in near:
+            c = curves[int(ci[j])]; i = int(A[j, 4]); sp = screen_samples(c, project)
+            d, tt = _seg_d(sp[i], sp[i + 1], x, y)
             if d < bd:
-                bd = d; best = {'curve': c, 'i': i, 't': t}
+                bd = d; best = {'curve': c, 'i': i, 't': tt}
+    else:
+        for c in curves:
+            sp = screen_samples(c, project)
+            for i in range(len(sp) - 1):
+                a, b = sp[i], sp[i + 1]
+                if a is None or b is None or a[2] > 1 or b[2] > 1:
+                    continue
+                d, t = _seg_d(a, b, x, y)
+                if d < bd:
+                    bd = d; best = {'curve': c, 'i': i, 't': t}
     if best:
         s0 = best['curve'].samples[best['i']]; s1 = best['curve'].samples[best['i'] + 1]
         best['point'] = s0.p.clone().lerp(s1.p, best['t']); best['seg'] = s0.seg
@@ -82,6 +126,46 @@ def screen_samples(c, project):
     sp = [project(s.p) for s in c.samples]
     _screen[c.id] = (c.samples, key, sp, None)
     return sp
+
+
+_corners = {}                                                       # curve id -> (its samples list, the projector's key, the box on screen of its 3D box's corners)
+
+
+def corner_box(c, project):
+    """(x0, y0, x1, y1) on screen of the 8 corners of c's box in space — every sample of c projects inside it (the
+    corners all in front of the camera: a projection keeps a box's points within its corners' hull) — or None when a
+    corner is behind the camera or c has no samples (then nothing is known). Kept with the samples and the projector:
+    8 projections where screen_samples makes one a sample (the first move of a drag looked at every curve)"""
+    key = getattr(project, 'key', None)
+    if key is None or len(c.samples) < 2:
+        return None
+    e = _corners.get(c.id)
+    if e is not None and e[0] is c.samples and e[1] == key:
+        return e[2]
+    xs = [s.p.x for s in c.samples]; ys = [s.p.y for s in c.samples]; zs = [s.p.z for s in c.samples]
+    lo = (min(xs), min(ys), min(zs)); hi = (max(xs), max(ys), max(zs))
+    P0 = type(c.samples[0].p)
+    pts = [project(P0(x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    box = None if any(q is None for q in pts) else (min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))
+    _corners[c.id] = (c.samples, key, box)
+    return box
+
+
+_segs = {}                                                          # curve id -> (its projected samples, the array of its segments in front)
+
+
+def screen_segments(c, project):
+    """the segments of c's projected samples with both ends in front (z <= 1), as rows (x0, y0, x1 - x0, y1 - y0, the
+    segment's index), kept with the projection (screen_samples)"""
+    sp = screen_samples(c, project)
+    e = _segs.get(c.id)
+    if e is not None and e[0] is sp:
+        return e[1]
+    rows = [(a[0], a[1], b[0] - a[0], b[1] - a[1], i) for i, (a, b) in enumerate(zip(sp, sp[1:]))
+            if a is not None and b is not None and a[2] <= 1 and b[2] <= 1]
+    arr = np.array(rows, dtype=np.float64).reshape(-1, 5)
+    _segs[c.id] = (sp, arr)
+    return arr
 
 
 def screen_box(c, project):
@@ -389,6 +473,97 @@ def wall_soup(root, P):
     return soup
 
 
+def mirror_soup(root, P):
+    """Ours (lot 1.4c, item 4): what the live mirror draws (live.py, syncMirrors 14044) — in a group with Symmetry, its
+    own or above, the shown walls but those lying in the plane, and its Profile modifiers, mirrored across
+    S.center[axis] — as triangles for Sight, which must see that they hide what is behind them: (tri_arrays, wall or
+    modifier id of each triangle), or None when nothing is mirrored.
+    The click, the brushes and the Occluder leave them out, as the original's pickables (5657) leave its mirrors.
+    Kept while the model, the grids and the modifiers' previews stay as they were."""
+    import numpy as np
+    from ..core import convert as CV
+    from ..core import edit
+    from . import live, session
+    tubes = [(kid, v) for kid, v in live.shown_previews(root, P).items()
+             if (k := P.items.get(kid)) is not None and k.type == 'tube' and v[1] is not None and v[1]['faces'] and edit.isVisible(P, k)] if P.tubes() else []
+    key = (P.gen, P.rev, live.revision(root), tuple((kid, v[0]) for kid, v in tubes))
+    st = session.state(root, P)
+    c = st.get('mirror_soup')
+    if c is not None and c[0] == key:
+        return c[1]
+    (_lo, _hi, v0, e1, e2), ids = wall_soup(root, P)
+    runs = []                                                       # (axis index, plane, v0, e1, e2, id)
+
+    def plane_of(it):
+        grp = P.items.get(it.parent) if it.parent is not None else None
+        sym = CV.symOf(P, grp) if grp is not None else None
+        if sym is None:
+            return None
+        axis = sym.get('axis') or 'x'
+        return axis, getattr(P.S.center, axis)
+    if len(ids):
+        starts = np.flatnonzero(np.r_[True, ids[1:] != ids[:-1]]); ends = np.r_[starts[1:], len(ids)]
+        for a, b in zip(starts.tolist(), ends.tolist()):
+            sf = P.items.get(int(ids[a]))
+            if sf is None or not edit.isVisible(P, sf):
+                continue
+            pl = plane_of(sf)
+            if pl is None or CV.wallOnPlane(P, sf, pl[0]):          # (a wall in the plane is not mirrored, live.py)
+                continue
+            runs.append(('xyz'.index(pl[0]), pl[1], v0[a:b], e1[a:b], e2[a:b], sf.id))
+    for kid, (_key, data, _info) in tubes:
+        pl = plane_of(P.items[kid])
+        if pl is not None:
+            t = tri_arrays([(p.x, p.y, p.z) for p in data['pos']], data['faces'])
+            if len(t[2]):
+                runs.append(('xyz'.index(pl[0]), pl[1], t[2], t[3], t[4], kid))
+    out = None
+    if runs:
+        V0, E1, E2, I = [], [], [], []
+        for ax, plane, a0, a1, a2, iid in runs:
+            m0 = a0.copy(); m1 = a1.copy(); m2 = a2.copy()
+            m0[:, ax] = 2.0 * plane - m0[:, ax]; m1[:, ax] = -m1[:, ax]; m2[:, ax] = -m2[:, ax]   # (mirrorPt, 14039: 2 * S.center[axis] - p[axis])
+            V0.append(m0); E1.append(m1); E2.append(m2); I.append(np.full(len(m0), iid, dtype=np.int64))
+        V0 = np.concatenate(V0); E1 = np.concatenate(E1); E2 = np.concatenate(E2); I = np.concatenate(I)
+        corners = np.concatenate([V0, V0 + E1, V0 + E2])
+        out = ((corners.min(axis=0), corners.max(axis=0), V0, E1, E2), I)
+    st['mirror_soup'] = (key, out)
+    return out
+
+
+def tris_bvh(parts):
+    """a mathutils BVHTree of the tri_arrays `parts` one after another (BVH index i: the i-th triangle of them all,
+    its corners v0, v0 + e1, v0 + e2 in that order: the normal is e1 x e2), or None when they hold none"""
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+    parts = [t for t in parts if len(t[2])]
+    if not parts:
+        return None
+    v0 = np.concatenate([t[2] for t in parts]); e1 = np.concatenate([t[3] for t in parts]); e2 = np.concatenate([t[4] for t in parts])
+    n = len(v0)
+    verts = np.empty((3 * n, 3)); verts[0::3] = v0; verts[1::3] = v0 + e1; verts[2::3] = v0 + e2
+    return BVHTree.FromPolygons(verts.tolist(), np.arange(3 * n).reshape(n, 3).tolist(), all_triangles=True)
+
+
+_head_sight_bvh = {}                                                # id(head tri_arrays) -> (them, their BVHTree): Sight's head
+
+
+def bvh_first(bvh, o, d, front=False):
+    """the nearest hit of BVHTree `bvh` on the ray o + t d (mathutils Vectors, d a unit vector): (t, triangle index)
+    or None; with `front` only a face turned to the ray (ray_tris' front: the normal against d), the faces turned away
+    passed through"""
+    t0 = 0.0; start = o
+    for _ in range(64):
+        loc, nor, i, t = bvh.ray_cast(start, d)
+        if loc is None or nor is None or i is None or t is None:
+            return None
+        if not front or nor.dot(d) < 0.0:
+            return (t0 + t, i)
+        step = t + 1e-7 * (1.0 + t0 + t)                            # (just past the face turned away)
+        t0 += step; start = start + d * step
+    return None
+
+
 _head_tris = {}                                                     # id(TriMesh) -> (the TriMesh, tri_arrays)
 _head_bvh = {}                                                      # id(TriMesh) -> (the TriMesh, mathutils BVHTree)
 
@@ -594,9 +769,20 @@ def item_under(context, root, x, y):
         return None
 
 
-def nearest_hits(context, root, P, ray, coord=None, head=True):
+def head_front_only(context):
+    """ours (lot 1.4c, item 4): whether the head hides only by its front faces in this view — when the 3D View culls
+    back faces (Solid shading's Backface Culling). Blender draws a mesh's both sides otherwise (the original's head was
+    FrontSide, headMat 4622 / lookMats 4863 of 1.0.3): a wall seen from below through the neck's opening is hidden by
+    the head's inside, and the click must not pick it"""
+    sp = getattr(context, 'space_data', None)
+    shading = getattr(sp, 'shading', None) if sp is not None and getattr(sp, 'type', None) == 'VIEW_3D' else None
+    return bool(getattr(shading, 'show_backface_culling', False))
+
+
+def nearest_hits(context, root, P, ray, coord=None, head=True, sides=False):
     """what the model-space ray meets first among pickables() but the guides' discs (5657): the shown walls (wall
-    soup), the shown converted meshes and the head's front faces (when shown; `head` False leaves them out) —
+    soup), the shown converted meshes and the head's front faces (when shown; `head` False leaves them out; `sides`
+    True: both its sides unless the view culls back faces, head_front_only — what the click asks) —
     {'wall': (id, t) | None, 'mesh': (id, t) | None, 'head': t | None}, t the distance along `ray`"""
     import numpy as np
     from ..core import edit
@@ -613,7 +799,7 @@ def nearest_hits(context, root, P, ray, coord=None, head=True):
     out['topo'] = topo_hits(root, P, o, d)                          # (4.4: the Caps' and Fills' previews)
     if head and P.head is not None and P.head.visible and head_visible(root):
         ht = head_tris(P)
-        h = ray_tris(o, d, ht, front=True) if ht is not None else None
+        h = ray_tris(o, d, ht, front=not sides or head_front_only(context)) if ht is not None else None
         out['head'] = h[0] if h is not None else None
     return out
 
@@ -624,12 +810,17 @@ def warm_hits(context, root, P):
     nearest_hits(context, root, P, Ray())
 
 
+HEAD_TOL = 0.002                                                    # ours (lot 1.4c): the head hides a hit nearer than this x its size behind it (Occluder.eps)
+
+
 def item_on_ray(context, root, P, ray, coord=None):
     """the nearest hit among the shown walls (isVisible; wall_soup) and the shown converted meshes (mesh_hits) wins,
     and the head in front stops both, as pickObjects over pickables() (5658, pick_wall). Vectorised over cached
     arrays: a click costs a few ms. `ray` in the model's space (a mesh whose object shows a drag's matrix is hit in
-    that object's space: ray_in_object). Returns the item id, or None."""
-    h = nearest_hits(context, root, P, ray, coord)
+    that object's space: ray_in_object). Returns the item id, or None. Ours (lot 1.4c, item 4): the head stops the
+    hit only when nearer by more than HEAD_TOL of the head's size (a wall lying on the scalp is seen over it: the
+    tolerance of Occluder.seen), and by both its sides as Blender draws it (head_front_only)."""
+    h = nearest_hits(context, root, P, ray, coord, sides=True)
     best = h['wall']
     if h['mesh'] is not None and (best is None or h['mesh'][1] < best[1]):
         best = h['mesh']
@@ -637,7 +828,7 @@ def item_on_ray(context, root, P, ray, coord=None):
         best = h['crown']                                           # (4.3: a crown's surface, as pickables() holds its mesh, 8419)
     if h.get('topo') is not None and (best is None or h['topo'][1] < best[1]):
         best = h['topo']                                            # (4.4: a Cap's rings, a Fill's walls to be)
-    if best is not None and h['head'] is not None and h['head'] < best[1]:
+    if best is not None and h['head'] is not None and h['head'] < best[1] - HEAD_TOL * P.S.scale:
         return None
     return best[0] if best is not None else None
 
@@ -797,6 +988,7 @@ class Occluder:
         else:
             self.starts = None
         self.head = head_tris(P) if P.head is not None and P.head.visible and head_visible(root) else None
+        self.head_front = head_front_only(context)                 # (lot 1.4c: both sides, as Blender draws the head)
         from ..core import groups as G
         from . import select
         sel = select.load(context.scene.hairmesh).prune(P) if getattr(context, 'scene', None) is not None else None
@@ -828,6 +1020,9 @@ class Occluder:
     def aim(self, context, project):
         """the view of the stroke starting: what was seen from another view is asked again"""
         self.region = context.region; self.rv3d = context.region_data; self.project = project; self.context = context
+        front = head_front_only(context)
+        if front != self.head_front:
+            self.head_front = front; self.memo = {}; self.screen = {}
         view = getattr(project, 'key', None)                        # (the view and the root's matrix: an Empty moved answers anew too)
         if view != self.view or view is None:
             self.memo = {}; self.screen = {}; self.view = view
@@ -859,7 +1054,7 @@ class Occluder:
             if h is not None and (best is None or h[0] < best[0]):
                 best = (h[0], 'disc', g.id)
         if self.head is not None:
-            h = ray_tris(o, d, self.head, front=True)
+            h = ray_tris(o, d, self.head, front=self.head_front)
             if h is not None and (best is None or h[0] < best[0]):
                 best = (h[0], 'head', None)
         return best
@@ -878,6 +1073,20 @@ class Occluder:
             return any((s := self.P.items.get(sid)) is not None and (s.a in ids or s.b in ids) for sid in (getattr(it, 'srcSurfs', None) or ()))
         return False
 
+    def seen_shell(self, L, q):
+        """the Proxy shell brush's seen() (9864 of 1.0.3): nothing in front of q but this lock — its own walls hide it only
+        when nearer than a quarter of the lock's radius (its far side behind its own front walls)"""
+        from ..core.shellpaint import shell_seen
+        key = ('shell', L.key, q.x, q.y, q.z)
+        v = self.memo.get(key)
+        if v is None:
+            s = self.project(q)
+            ray = model_ray(self.root, self.region, self.rv3d, (s[0], s[1]))
+            h = self.first_hit(ray)
+            v = shell_seen(h[0] if h is not None else None, ray.origin.distanceTo(q), self.eps, L.rad, h is not None and self.own(L, h))
+            self.memo[key] = v
+        return v
+
     def seen(self, L, c, i, p):
         key = (L.key, c.id, i)
         v = self.memo.get(key)
@@ -890,9 +1099,130 @@ class Occluder:
         return v
 
 
+class Sight:
+    """Ours (lot 1.4c, item 4): what the box and the circle select see, as Blender's selection without X-Ray — an
+    anchor (or a point of a curve) counts only where the view shows it: the first thing pickables() puts on the way
+    from the camera to it is nothing, something behind it (within Occluder.eps), or its own lock (its walls, a cap or
+    a converted mesh of them: Occluder.own) — never the head (both sides, as drawn), another lock, a crown, a preview or
+    a disc in front — nor the live mirror's halves (mirror_soup: drawn, they hide; the image of a lock, never its
+    own). Blender's X-Ray on: everything counts (blender_xray). The original's marquee (6050) and the click on an
+    anchor (pickAnchor, 5190) never test depth; the click stays so.
+
+    The rays go through mathutils BVH trees (a box over the whole example asks ~1800 points: Occluder.first_hit's
+    numpy, ~1.7 ms a ray, took 3 s): one of the shown walls, the mirror's halves, the crowns' and the previews'
+    triangles, built once per Sight, and one of the head's, kept with its triangles; the converted meshes and the
+    discs as Occluder.first_hit tests them. The same triangles, the same nearest hit (first)."""
+
+    def __init__(self, context, root, P, project):
+        from types import SimpleNamespace
+        from ..core.convert import lockGroups
+        from ..core.surfaces import wallsOf
+        self.all = blender_xray(context)
+        self.P = P; self.project = project
+        if self.all:
+            return
+        self.occ = Occluder(context, root, P, project)
+        self.occ.aim(context, project)
+        self.locks = {}                                             # curve id -> its lock (key, cs), as Occluder.own reads it
+        for walls in lockGroups(P, wallsOf(P.surfaces())):
+            ids = sorted({x for w in walls for x in (w.a, w.b)})
+            L = SimpleNamespace(key=('sight', *ids), cs=[P.items[i] for i in ids if i in P.items])
+            for i in ids:
+                self.locks[i] = L
+        self.by_anchor = P.anchor_curves()
+        self.mirror = mirror_soup(root, P)
+        import numpy as np
+        o = self.occ
+        parts = []; kinds = []; ids = []
+        if o.starts is not None:
+            keep = np.repeat(o.shown, o.ends - o.starts)            # (the shown walls only, as first_hit's mask)
+            parts.append((None, None, o.v0[keep], o.e1[keep], o.e2[keep])); kinds += ['wall'] * int(keep.sum()); ids += o.ids[keep].tolist()
+        if self.mirror is not None:
+            parts.append(self.mirror[0]); kinds += ['mirror'] * len(self.mirror[1]); ids += [None] * len(self.mirror[1])
+        for kind, kid, t in o.surfs:
+            parts.append(t); kinds += [kind] * len(t[2]); ids += [kid] * len(t[2])
+        self.bvh = tris_bvh(parts); self.kinds = kinds; self.ids = ids
+        self.head_bvh = None
+        if o.head is not None:
+            c = _head_sight_bvh.get(id(o.head))
+            if c is None or c[0] is not o.head:
+                _head_sight_bvh.clear()
+                c = (o.head, tris_bvh([o.head])); _head_sight_bvh[id(o.head)] = c
+            self.head_bvh = c[1]
+        self.memo = {}
+
+    def first(self, ray):
+        """(t, kind, item id) of the nearest of Occluder.first_hit's things and the mirror's halves ('mirror', no id)
+        on the model-space ray, or None"""
+        o = self.occ
+        org = Vector((ray.origin.x, ray.origin.y, ray.origin.z)); d = Vector((ray.direction.x, ray.direction.y, ray.direction.z))
+        best = None
+        if self.bvh is not None:
+            h = bvh_first(self.bvh, org, d)
+            if h is not None:
+                best = (h[0], self.kinds[h[1]], self.ids[h[1]])
+        if self.head_bvh is not None:
+            h = bvh_first(self.head_bvh, org, d, front=o.head_front)
+            if h is not None and (best is None or h[0] < best[0]):
+                best = (h[0], 'head', None)
+        h = mesh_hits(o.context, o.root, self.P, None, ray) if o.meshes else None
+        if h is not None and (best is None or h[1] < best[0]):
+            best = (h[1], 'mesh', h[0])
+        if o.discs:
+            oo = (ray.origin.x, ray.origin.y, ray.origin.z); dd = (ray.direction.x, ray.direction.y, ray.direction.z)
+            for g in o.discs:
+                t = disc_tris(self.P, g)
+                h = ray_tris(oo, dd, t) if t is not None else None
+                if h is not None and (best is None or h[0] < best[0]):
+                    best = (h[0], 'disc', g.id)
+        return best
+
+    def _seen(self, p, locks):
+        key = (p.x, p.y, p.z, tuple(id(L) for L in locks))        # (a stroke of the circle asks the same points again)
+        v = self.memo.get(key)
+        if v is None:
+            s = self.project(p)
+            if s is None:
+                v = False
+            else:
+                o = self.occ
+                ray = model_ray(o.root, o.region, o.rv3d, (s[0], s[1]))
+                h = self.first(ray)                                 # (a 'mirror' hit has no id: Occluder.own says no)
+                v = h is None or h[0] >= ray.origin.distanceTo(p) - o.eps or any(o.own(L, h) for L in locks)
+            self.memo[key] = v
+        return v
+
+    def anchor(self, a):
+        """whether anchor `a` is seen (any lock of a curve through it counts as its own)"""
+        if self.all:
+            return True
+        locks = {id(L): L for c in self.by_anchor.get(a.id, ()) if (L := self.locks.get(c.id)) is not None}
+        return self._seen(a.pos, list(locks.values()))
+
+    def anchors(self, anchors):
+        return [a for a in anchors if self.anchor(a)]
+
+    def curve(self, c, x, y, r):
+        """whether curve `c` is seen within `r` px of (x, y): a sample there, or its nearest point, seen"""
+        if self.all:
+            return True
+        L = self.locks.get(c.id)
+        locks = [L] if L is not None else []
+        pts = []
+        for smp in c.samples:
+            q = self.project(smp.p)
+            if q is not None and q[2] <= 1 and hypot(q[0] - x, q[1] - y) <= r:
+                pts.append(smp.p)
+        n = nearest_on_screen(c, self.project, x, y)
+        if n is not None:
+            pts.append(n['point'])
+        return any(self._seen(p, locks) for p in pts)
+
+
 def clear_caches():
     """the click's arrays kept across files (a new file, the add-on off): dropped"""
-    _conv_tris.clear(); _head_tris.clear(); _conv_box.clear(); _disc_tris.clear(); _screen.clear(); _head_bvh.clear()
+    _conv_tris.clear(); _head_tris.clear(); _conv_box.clear(); _disc_tris.clear(); _screen.clear(); _segs.clear(); _corners.clear(); _head_bvh.clear()
+    _head_sight_bvh.clear()
 
 
 def pickable(ob, scene):

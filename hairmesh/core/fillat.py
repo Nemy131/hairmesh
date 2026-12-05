@@ -37,8 +37,8 @@ original calls regenConversion. Visibility is the outliner's eye (edit.isVisible
 Line numbers: every one in this module is of 1.0.2 (reference/hair-modeler.clean.html)."""
 import math
 
-from . import fdlibm
 from .edit import hairCurves, isVisible
+from .geom import nearestSq
 from .js import truthy
 from .walls import createSurfaces, fillCycle, makeSurface
 from .xjunc import pairEnvelope, pairZones, pathCurve, xPartner, xShared
@@ -78,16 +78,7 @@ def fillCurves(P):
 
 def nearCurves(cs):
     # port of nearCurves (hair-modeler.clean.html:9213): q -> the squared distance to the nearest sample point of cs
-    Pp = [s.p for c in cs for s in c.samples]
-
-    def near(q):
-        d = math.inf
-        for p in Pp:
-            e = p.distanceToSquared(q)
-            if e < d:                                               # (Math.min: the sums of squares are never NaN nor -0)
-                d = e
-        return d
-    return near
+    return nearestSq([s.p for c in cs for s in c.samples])
 
 
 def _screenSegs(points, screen):
@@ -103,7 +94,7 @@ def _screenSegs(points, screen):
 
 
 _RAYS: list[tuple[int, float, float, float]] = [
-    (k, fdlibm.cos(ang), fdlibm.sin(ang), ang) for k, ang in [(k, k * math.pi / 16) for k in range(32)]]   # (8149 / 8232: ang = k * Math.PI / 16)
+    (k, math.cos(ang), math.sin(ang), ang) for k, ang in [(k, k * math.pi / 16) for k in range(32)]]   # (8149 / 8232: ang = k * Math.PI / 16)
 
 
 def _cast(segs, m, px=1.0):

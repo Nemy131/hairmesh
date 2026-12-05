@@ -379,6 +379,27 @@ def wallsOfCurves(P, cs):
     return [s for s in P.surfaces() if s.a in ids or s.b in ids]
 
 
+WALL_KEY_NEED = 'F creates a wall: select two or more curves (Alt+F: a Volume Lock from three or more)'
+VOLUME_KEY_NEED = 'Alt+F creates a Volume Lock: select three or more curves'
+X_KEY = 'The curves cross in an X: pick Around the X or Through the X in the pie (Shift + right click, Walls / Lock)'
+
+
+def keyChoice(choices, n, closed):
+    """(ours, lot 1.4c, phase 2b) what F (`closed` False) or Alt+F (`closed` True) does with `n` selected curves whose
+    walls menu is `choices` (surfaceMenuChoices): the key of the choice it makes at once — F the menu's first ('exact'
+    between two trunks, else 'walls': open walls in selection order), Alt+F 'closed' (a Volume Lock) —; 'pie' when the
+    curves cross in an X (two ways out: around the X, or through it — the context pie asks); or ('why', the reason) with
+    too few curves"""
+    if n < (3 if closed else 2):
+        return ('why', VOLUME_KEY_NEED if closed else WALL_KEY_NEED)
+    keys = [k for k, _label in choices]
+    if 'xwalls' in keys:
+        return 'pie'
+    if closed:
+        return 'closed' if 'closed' in keys else ('why', VOLUME_KEY_NEED)
+    return keys[0]
+
+
 def surfaceMenuChoices(P, sc):
     """port of surfaceMenuItems (hair-modeler.clean.html:9367, 1.0.2), as pure choices: [(key, label)] for the selected
     curves `sc` (2+). Keys: 'walls' (createSurfaces open; between two trunks it is the facing branches), 'exact'

@@ -9,7 +9,7 @@ docs/js-para-python.md, "three.js"). Method names are the original ones on purpo
 """
 import math
 
-from .fdlibm import acos as _acos
+from math import acos as _acos
 from .js import clamp, js_or
 
 
@@ -121,7 +121,7 @@ class Vec3:
         if denominator == 0:
             return math.pi / 2
         theta = self.dot(v) / denominator
-        return _acos(clamp(theta, -1, 1))                           # Math.acos = fdlibm's, not the platform libm's
+        return _acos(clamp(theta, -1, 1))
 
     # ---- interpolation ----
     def lerp(self, v, alpha):

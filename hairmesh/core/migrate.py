@@ -15,13 +15,13 @@ snapshot would hold them."""
 import copy
 import json
 import math
+from math import cbrt
 import re
 from collections import ChainMap
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from . import groups as G
-from .fdlibm import cbrt
 from .hairmesh_io import anchor_from_dict, fit_to_hair, item_from_dict
 from .headobj import float32, parseOBJ
 from .js import js_div, js_num_str, to_precision_number, truthy
@@ -75,7 +75,7 @@ def _top(b):
 def headFit(proj, P):
     """port of headFit (14649): the uniform scale k and the shift that take the source project's head (stored in its
     file, P.head.src) onto this scene's head, box to box — the tops and the middles across matched, k the geometric
-    mean of the three axis ratios (Math.cbrt: fdlibm.cbrt, V8's bits). None: nothing to do — no head on one side, an
+    mean of the three axis ratios (their cube root). None: nothing to do — no head on one side, an
     empty head, the same head (k within 1e-3 of 1 and the tops within 1e-3 of the head's height)."""
     h = P.get('head') if isinstance(P, dict) else None
     if proj.head is None or not truthy(h) or not isinstance(h, dict) or not truthy(h.get('src')):

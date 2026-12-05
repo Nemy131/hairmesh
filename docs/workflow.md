@@ -187,8 +187,8 @@ block of the sheets.
 
 The **Weld / Split / Curves** submenu of the anchor pie (also a block of the anchor sheet) has more:
 **Create Curve Between the Anchors**, **Create Curve Through the Anchors**, **Optimize Selected Anchors**, **Split Curve
-at the Anchor**, **Unweld from**, and **Rotate Junction**. **Ctrl+click** a welded anchor of a selected curve to unweld
-it.
+at the Anchor**, **Unweld from**, **Rotate Junction**, and **Zip the Curves** (the curves through a shared anchor become
+one trunk above or below it). **Ctrl+click** a welded anchor of a selected curve to unweld it.
 
 **Junctions.** Select locks that run into each other and click **Unite Locks (Y / X Junction)** (Walls / Lock menu, or
 the curve and wall sheets). Their facing edges become one common trunk and new walls close the inner sides: a Y from
@@ -238,9 +238,9 @@ on the surface:
 
 **Clear** on the sheet erases all the paint. Noise and Curls are set with their sliders, not painted.
 
-### Topology: cap, fill, density
+### Topology: cap, fill, density, even loops, proxy shell
 
-These act on the locks of a whole group and its sub-groups. Pick **Cap**, **Fill** or **Density**, set the values for the
+These act on the locks of a whole group and its sub-groups. Pick **Cap**, **Fill**, **Density**, **Even** or **Shell**, set the values for the
 new item, and click **Add … to <group>**.
 
 - **Cap** closes the ends of closed locks (a Volume Lock, or two curves with a Second Surface). It shows on the walls
@@ -249,6 +249,11 @@ new item, and click **Add … to <group>**.
   preview, then click **Convert to Walls** on its sheet.
 - **Density** gives more (or fewer) loops only where you paint it. Add it, set **Density**, then paint with the
   **Density Brush**. The loops update when you release.
+- **Even Loops** tidies a crooked stretch: where you paint it with the **Even Loops Brush**, the loops are spaced
+  evenly and run parallel to each other. **Strength** sets how strongly.
+- **Proxy Shell** gives a lock straight, even loops over a stretch full of dents, grooves or forks. Paint the stretch
+  with the **Shell Brush** (or a lasso: Shift + drag), then click **Convert to Shell**. **Equal Spacing** and **Edge
+  Falloff** set how the shell's rings are spread and how softly it lets go at the ends.
 
 Each item has an eye that switches it off.
 

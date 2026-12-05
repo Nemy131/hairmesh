@@ -17,16 +17,18 @@ The rest is in rows.py (buildRowTables, enforceMaxGap, backfillTrunk).
 Not kept (drawing only, never read by the tables): k._rings, k._surf (the stocking drawn), k._geoAt (the Brush grabs
 the deformation grid there), k._locks (shellLockList)."""
 import copy
+import json
 import math
+from math import atan2 as _atan2, cos as _cos, sin as _sin
 from bisect import bisect_left
 
-from .density import lockTip, shellsOf, tipMaskW
-from .fdlibm import atan2 as _atan2, cos as _cos, sin as _sin
+from .density import lockTip, shellsOf, tipMaskW, tipOf
 from .geom import atF, nearestF, nearestWithin, polyLen
 from .headobj import float32
 from .js import clamp, js_max, js_min, js_or, js_round, nullish, truthy
 from .model import SHELL_DEFAULTS
-from .rowbase import Row, convOf, levelH, rowPlane
+from .hairmesh_io import defaultStep
+from .rowbase import Row, convOf, levelH, rowPlane, settings_conv
 from .vec3 import V3
 
 SHELL_SIDES = 16                                                    # the stocking drawn: an ellipse at each ring (3515)
@@ -102,7 +104,7 @@ def shellSets(ctx, locks):
         for v in (1, 2):
             for k in und:
                 k.def_.v = v
-            r = shellSetsBuild(ctx, locks)
+            r = shellSetsBuild(ctx, locks, reuse=False)
             for k in und:
                 st = next((x for sets in r.values() for x in sets if x['k'] is k), None)
                 sc[(k.id, v)] = shellFitScore(P, st) if st is not None else math.inf
@@ -237,19 +239,37 @@ def _median_rad(gl, rMax):
 # the longest one's spine the shell's centre (the mean of the covered locks' spines near there), smoothed; its
 # cross-section an ellipse round their curves; its RINGS made here, once: every lock running inside the stocking takes
 # exactly those planes (shellAdopt).
-def shellSetsBuild(ctx, locks):
+def shellSetsBuild(ctx, locks, reuse=True):
     # port of shellSetsBuild (hair-modeler.clean.html:3050, 1.0.3): Map lock -> [set { k, P, locks, sps, w, planes, … }]
+    # (ours, lot 1.4c: a Proxy shell's set of the build before taken back when nothing it reads changed, `reused`;
+    # `reuse` False — shellSets' trial builds — neither takes back nor records)
     P = ctx.P; DBG = ctx.DBG
     out = {}
+    before = getattr(ctx, 'SHELL_PREV', None) if reuse and getattr(ctx, 'SHELL_REUSE', False) else None
+    alive = {id(L): L for L in locks} if before else {}
+    if reuse:
+        ctx.SHELL_INP = {}
     ks = list(P.shells())
     for e in P.evens():
         ks.extend(evenParts(ctx, e))
     for k in ks:
         ev = k.type == 'even'
-        # (k._rings = null: the stocking drawn, not kept)
+        viz = getattr(ctx, 'SHELL_VIZ', None) if k.type == 'shell' else None   # (k._rings = null: the stocking drawn — ours: on the build, by the shell's id)
+        gone = viz.pop(k.id, None) if viz is not None else None
         if k.visible is False or not (truthy(getattr(k, 'baked', None)) or ev) or k.mask is None:
             continue
         off = set(_off(k) or []); cov = []; src = _src(k)
+        if before and not ev and (rec := before[0].get(k.id)) is not None and (got := reused(ctx, k, rec, locks, alive, before[1], off)) is not None:
+            st, order = got
+            if viz is not None and gone is not None:
+                viz[k.id] = gone                                    # (the stocking drawn of before)
+            ctx.SHELL_INP[k.id] = rec['inp']
+            _note(ctx, 'SHELL_REUSED', k.id)
+            for L in order:
+                out.setdefault(L, []).append(st)
+            continue
+        if not ev:
+            _note(ctx, 'SHELL_BUILT', k.id)
         for L in locks:
             if L.key in off or not any(x is src for x in shellsOf(P, L)):
                 continue
@@ -603,7 +623,7 @@ def shellSetsBuild(ctx, locks):
             while t < NG and A[t] < g:
                 t += 1
             return (t - 1 + clamp((g - A[t - 1]) / js_or(A[t] - A[t - 1], 1), 0, 1)) / NG
-        run = 0; gapped = False; kdef = _def(k)
+        run = 0; gapped = False; kdef = _def(k); rings = []
         for q in range(nR + 1):
             sA = sAt(G, q / nR); s = sA + (sAt(GE, q / nR) - sA) * eq; wq = fallW(s) * (clamp(nullish(k.p.get('str'), 1), 0, 1) if ev else 1)
             if wq < 0.02:
@@ -644,8 +664,15 @@ def shellSetsBuild(ctx, locks):
             planes.append({'run': run, 'st': stE(clamp(js_round(fOf(dOf(s))), 0, N - 1)), 'p': cP, 'n': nP, 'w': wq, 'c': F['c'], 'R': js_max(F['A'], F['B']) + grow, 'u': ring['u'],
                            'ra': F['A'] + grow, 'rb': F['B'] + grow,
                            'ap': {'p': atF(ctr, fOf(dOf(s))), 'n': apl['n'].clone().negate() if apl['n'].dot(nP) < 0 else apl['n']} if apl else None})
-            del ring['F']
-        # (the surface drawn — k._surf, finer than the rings — is not made: drawing only)
+            del ring['F']; rings.append(ring)
+        # the surface drawn (finer than the rings, 3308 of 1.0.3; drawing only — read by blender/draw_shell, never by the tables)
+        if viz is not None:
+            nS = js_max(24, nR * 3); surf = []
+            for q in range(int(nS) + 1):
+                s = q / nS; r = ringAt(s, fallW(s))
+                if r is not None:
+                    surf.append(shellRingPts(k, r))
+            viz[k.id] = {'rings': [(r['w'], r['pts']) for r in rings], 'surf': surf}   # (k._rings, k._surf)
         ctx.CP = keepCP
         if not planes:
             continue
@@ -656,30 +683,11 @@ def shellSetsBuild(ctx, locks):
         for L in welded:
             take[L] = True
 
-        # … and every lock running inside the stocking through three rings or more, of any group
-        def ringIn(pl, L):
-            sp = L.sp; n = pl['n']; vv = V3().crossVectors(n, pl['u']); A = 1.25 * pl['ra'] + L.rad; B = 1.25 * pl['rb'] + L.rad
-            po = pl['p']
-            for j in range(len(sp) - 1):
-                d0 = _dot_from(sp[j], po, n); d1 = _dot_from(sp[j + 1], po, n)
-                if d0 == d1 or d0 * d1 > 0:
-                    continue
-                if abs(d1 - d0) < 0.6 * sp[j].distanceTo(sp[j + 1]):
-                    continue                                        # (running across the ring, not along it)
-                d = sp[j].clone().lerp(sp[j + 1], d0 / (d0 - d1)).sub(pl['c']); xa = d.dot(pl['u']) / A; xb = d.dot(vv) / B
-                if xa * xa + xb * xb <= 1:                          # (V8's x ** 2 is x * x)
-                    return True
-            return False
+        # … and every lock running inside the stocking through three rings or more, of any group (runsInside)
         for L in locks:
             if L in take or L.key in off:
                 continue
-            n = 0
-            for pl in planes:
-                if ringIn(pl, L):
-                    n += 1
-                    if n >= 3:
-                        break
-            if n >= 3:
+            if runsInside(planes, L):
                 take[L] = True
         # (Even loops: only the locks of its own group (and sub-groups))
         if ev:
@@ -721,7 +729,135 @@ def shellSetsBuild(ctx, locks):
         st = {'k': k, 'P': Pl, 'locks': take, 'sps': sps, 'R': R, 'U': Us, 'ra': ra, 'rb': rb, 'w': w, 'D': D, 'mU': mU, 'cov': cov, 'planes': planes, 'bound': bound}
         for L in take:
             out.setdefault(L, []).append(st)
+        if reuse and not ev:
+            ctx.SHELL_INP[k.id] = reuse_inputs(ctx, k, locks, [x['L'] for x in cov], welded, list(take), Pl, off)
     return out
+
+
+def _note(ctx, name, kid):
+    lst = getattr(ctx, name, None)
+    if lst is not None:
+        lst.append(kid)
+
+
+def ringIn(pl, L):
+    """shellSetsBuild's ringIn (1.0.3): lock L's spine crosses the ring `pl` inside its ellipse (grown by 25% and the
+    lock's radius), running along it"""
+    sp = L.sp; n = pl['n']; vv = V3().crossVectors(n, pl['u']); A = 1.25 * pl['ra'] + L.rad; B = 1.25 * pl['rb'] + L.rad
+    po = pl['p']
+    for j in range(len(sp) - 1):
+        d0 = _dot_from(sp[j], po, n); d1 = _dot_from(sp[j + 1], po, n)
+        if d0 == d1 or d0 * d1 > 0:
+            continue
+        if abs(d1 - d0) < 0.6 * sp[j].distanceTo(sp[j + 1]):
+            continue                                                # (running across the ring, not along it)
+        d = sp[j].clone().lerp(sp[j + 1], d0 / (d0 - d1)).sub(pl['c']); xa = d.dot(pl['u']) / A; xb = d.dot(vv) / B
+        if xa * xa + xb * xb <= 1:                                  # (V8's x ** 2 is x * x)
+            return True
+    return False
+
+
+def runsInside(planes, L):
+    """lock L runs inside the stocking through three rings or more: it takes the shell's rings, of any group"""
+    n = 0
+    for pl in planes:
+        if ringIn(pl, L):
+            n += 1
+            if n >= 3:
+                return True
+    return False
+
+
+# ours (lot 1.4c, question 5 of the stop 1): a stroke far from a converted Proxy shell built its set again every time
+# (0.25 to 0.3 s on the example), the same set. What a set reads is recorded when it is made (reuse_inputs); the next
+# build of the same Project takes the set of before back when none of it changed (reused) — the very object its locks'
+# tables hold. A lock is read by identity: one not built again is the Lock object of before, with the same curves (a
+# curve changed builds its lock and what it touches again: buildRowTables' flood). RowBuild.SHELL_REUSE False: built
+# every time, as before.
+def _js(v):
+    return json.dumps(v, default=str, separators=(',', ':'))
+
+
+def _same(a, b):
+    return len(a) == len(b) and all(x is y for x, y in zip(a, b))
+
+
+def _tipSig(t):
+    """what lockTip reads of a Density item"""
+    if t is None:
+        return None
+    return [t.id, t.visible, dict(t.p) if t.p else None, {str(c): list(w) for c, w in t.mask.items()} if t.mask is not None else None]
+
+
+def _base(ctx):
+    """the project's conversion values and loop step (levelH), and the debug switches the build reads"""
+    return _js([settings_conv(ctx.P), defaultStep(ctx.P), ctx.DBG.get('evenCover'), ctx.DBG.get('evenCoverTol')])
+
+
+def _candidates(P, k, locks, off):
+    """the locks shell k could cover: under it (shellsOf), not taken out, with a curve painted in its mask"""
+    mask = k.mask or {}
+    return [L for L in locks if L.key not in off and any(x is k for x in shellsOf(P, L))
+            and any(any(v > 0 for v in (mask.get(c.id) or ())) for c in L.cs)]
+
+
+def _segs(locks):
+    out = set()
+    for L in locks:
+        for c in L.cs:
+            for q in range(len(c.anchors) - 1):
+                a = c.anchors[q].id; b = c.anchors[q + 1].id
+                out.add((a, b) if a < b else (b, a))
+    return out
+
+
+def reuse_inputs(ctx, k, locks, cov, welded, take, Pl, off):
+    """what shell k's set read, for reused: its item, the locks it could cover, covers, the ones welded to them and every
+    lock taking it (each list in its order), the carrier's conversion values, the Density items over the covered and
+    welded locks and the groups above them, the project's values"""
+    from .scene import _evenshell_sig
+    P = ctx.P; gl = list(cov) + list(welded)
+    return {'sig': _js(_evenshell_sig(k)), 'base': _base(ctx), 'conv': _js(convOf(P, Pl.cs[0])), 'cand': _candidates(P, k, locks, off),
+            'cov': list(cov), 'welded': list(welded), 'take': list(take), 'segs': _segs(cov),
+            'tips': _js([_tipSig(tipOf(P, L)) for L in gl]), 'chain': [[x.id for x in shellsOf(P, L)] for L in gl]}
+
+
+def reused(ctx, k, rec, locks, alive, prev_ids, off):
+    """(the set of before, its takers in this build's order) when nothing shell k's set read changed since the build
+    before (`rec`: its record in RowBuild.SHELL_SETS, the same Project; `alive`: id -> lock of this build; `prev_ids`:
+    the ids of the locks of the build before, still alive), else None: the set is built"""
+    from .scene import _evenshell_sig
+    inp = rec.get('inp'); st = rec.get('st')
+    if not inp or st is None or st['k'] is not k:
+        return None
+    P = ctx.P
+    if inp['sig'] != _js(_evenshell_sig(k)) or inp['base'] != _base(ctx):
+        return None                                                 # (the item: painted, its settings, converted, its deformation; the project's values)
+    take = inp['take']
+    if any(alive.get(id(L)) is not L for L in take):
+        return None                                                 # (a lock taking it built again, or gone)
+    restored = ctx.LOCKS_RESTORED
+    if restored and any(c.id in restored for L in take for c in L.cs):
+        return None                                                 # (taken back from the history: shell_sets_kept builds them again)
+    if inp['conv'] != _js(convOf(P, st['P'].cs[0])):
+        return None                                                 # (the carrier's group values; convOf fills a group's conv, as the build does)
+    gl = inp['cov'] + inp['welded']
+    if inp['tips'] != _js([_tipSig(tipOf(P, L)) for L in gl]) or inp['chain'] != [[x.id for x in shellsOf(P, L)] for L in gl]:
+        return None                                                 # (a Density item over them, the groups above them)
+    if not _same(inp['cand'], _candidates(P, k, locks, off)):
+        return None                                                 # (a lock it could cover: made, moved under it, painted)
+    for L in locks:                                                 # (a lock new to this build welded to a covered one, or running inside the stocking)
+        if id(L) in prev_ids or L.key in off:
+            continue
+        if _segs([L]) & inp['segs'] or runsInside(st['planes'], L):
+            return None
+    cov_ids = {id(L) for L in inp['cov']}; wel_ids = {id(L) for L in inp['welded']}
+    run_ids = {id(L) for L in take} - cov_ids - wel_ids
+    order = (sorted((L for L in locks if id(L) in cov_ids), key=lambda L: -L.len) + [L for L in locks if id(L) in wel_ids]
+             + [L for L in locks if id(L) in run_ids])
+    if not _same(order, take):
+        return None                                                 # (the takers in another order than the set's: built)
+    return st, order
 
 
 # loops that stay in a shell: the lock's ends, guide loops, a welded trunk's, across a gap, guide hits. A Y junction loop

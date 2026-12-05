@@ -48,12 +48,14 @@ TOOL_ITEMS = (
     ('hairmesh.edges_deselect', {'type': 'ESC', 'value': 'PRESS'}, {}),                        # Esc in Edges with edges selected (4.9, 8055): deselect them (its poll fails otherwise: the key goes on)
     ('hairmesh.subtool_select', {'type': 'ESC', 'value': 'PRESS'}, {'pass_through': True}),    # Esc: back to select (passes through when already there: Blender's Esc)
     ('hairmesh.draw_curve', {'type': 'LEFTMOUSE', 'value': 'PRESS'}, {}),                      # LMB in the Draw sub-tool: place an anchor (passes through otherwise)
+    ('hairmesh.draw_curve', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'ctrl': True}, {}),        # Ctrl + LMB in the Draw sub-tool (lot 1.4c, phase 2b): the first point placed where it falls, joined to nothing
     ('hairmesh.scissors', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),           # LMB in Scissors > Curve: drag the cut line (a click picks a curve; passes through otherwise)
     ('hairmesh.wall_cut', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),           # LMB in Scissors > NURBS Surface: pick the wall and cut it (passes through otherwise)
     ('hairmesh.split_ends', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),         # LMB in Scissors > Split Ends (1.0.2): the curve under the cursor splits from there to its tip (passes through otherwise)
     ('hairmesh.guide_tool', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),         # LMB in Guides > Line / NURBS Disc (4.2): the line, the disc's click; a click on a guide picks it (passes through otherwise)
     ('hairmesh.guide_pencil', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),       # LMB in Guides > Pencil (4.2): draw the loop, a stroke per press (passes through otherwise)
     ('hairmesh.edge_click', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),         # LMB in Edges (4.9): an edge, twice its loop, Shift adds, Ctrl takes off, Ctrl + drag a box, Ctrl + Shift the path (passes through otherwise)
+    ('hairmesh.draw_hover', {'type': 'MOUSEMOVE', 'value': 'ANY', 'any': True}, {}),           # what a click of the Draw would join the new curve's end to, lit (lot 1.4c, phase 2b; its poll fails out of the Draw, and it always passes the move on)
     ('hairmesh.edge_hover', {'type': 'MOUSEMOVE', 'value': 'ANY', 'any': True}, {}),           # the edge under the cursor in Edges (4.9; its poll fails in the other sub-tools, and it always passes the move on)
     ('hairmesh.select_curve_anchors', {'type': 'LEFTMOUSE', 'value': 'DOUBLE_CLICK', 'any': True}, {}),   # double LMB on a curve (3.8d): its anchors, again the curve; Shift adds (passes through elsewhere: the press goes to hairmesh.select)
     ('hairmesh.select', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, {}),             # LMB in Select (and on an anchor in Crown, 4.3): pick / drag anchors (Shift adds, Ctrl toggles), pick curves, Ctrl + drag paints curves, drag in the empty boxes anchors (Alt passes through: Blender's own)
@@ -67,6 +69,10 @@ TOOL_ITEMS = (
     ('hairmesh.hide_selected', {'type': 'H', 'value': 'PRESS'}, {}),                           # H, Shift+H, Alt+H (the owner's request): the eye of the Outliner on the selection, on the rest, off all — contextual
     ('hairmesh.hide_unselected', {'type': 'H', 'value': 'PRESS', 'shift': True}, {}),
     ('hairmesh.reveal_hidden', {'type': 'H', 'value': 'PRESS', 'alt': True}, {}),
+    ('hairmesh.isolate', {'type': 'H', 'value': 'PRESS', 'ctrl': True}, {}),                 # Ctrl+H, Ctrl+Shift+H (the original's keys, lot 1.3b): show only the selection, only its group — contextual: with nothing of the HairMesh selected nor isolated, Blender's Hide Collection
+    ('hairmesh.isolate_group', {'type': 'H', 'value': 'PRESS', 'ctrl': True, 'shift': True}, {}),
+    ('hairmesh.isolate_head', {'type': 'H', 'value': 'PRESS', 'ctrl': True, 'alt': True}, {}),   # Ctrl+Alt+H: the original's Shift+H (with the head), which Hide Unselected holds here (kept by the owner)
+    ('hairmesh.select_all', {'type': 'A', 'value': 'PRESS'}, {}),                            # A (two users' reports): everything of the HairMesh shown, one kind at a time round anchors, curves and walls (the close of lot 1.4c) — always ours with the tool active (Blender's would select the objects)
     ('hairmesh.deselect_all', {'type': 'A', 'value': 'PRESS', 'alt': True}, {}),             # Alt+A (lot 4.3, the owner's request): clear the HairMesh selection — contextual: with nothing of it selected, Blender's
     # 3.8b: the gizmo modes (the original's E / R / T; R and T are Blender's rotate and toolbar: no key until the owner
     # picks one — the items are here, so Preferences > Keymap lists them, ready to be given a key) and Shift+D
@@ -80,14 +86,20 @@ TOOL_ITEMS = (
     # ours with the tool in Select and a project, whatever is selected (a selection that cannot grow says why). The Move
     # gizmo, on E since 3.8b, went to W (Move in Maya, Unity and Unreal; next to E)
     ('hairmesh.extrude_anchor', {'type': 'E', 'value': 'PRESS'}, {}),                         # E: HairMesh Extrude Curve (else Blender's E)
+    ('hairmesh.extrude_wall', {'type': 'E', 'value': 'PRESS'}, {}),                           # E with a wall (or its two curves) selected and no anchor (lot 1.4c, phase 2b): thicken its lock; the two polls exclude each other
     ('hairmesh.gizmo_move', {'type': 'W', 'value': 'PRESS'}, {}),                             # W: the Move gizmo on the selection (again: off)
     ('hairmesh.gizmo_rotate', {'type': 'NONE', 'value': 'PRESS'}, {}),                        # (no key yet: R is Blender's rotate)
     ('hairmesh.gizmo_scale', {'type': 'NONE', 'value': 'PRESS'}, {}),                         # (no key yet: T is Blender's toolbar)
     ('hairmesh.duplicate', {'type': 'D', 'value': 'PRESS', 'shift': True}, {}),               # Shift+D: duplicate the selection (the original's D; Blender's Shift+D while the tool is off)
-    # 4.0 (D4.3): the original's F and P / Shift+P, contextual like G / R / S: their poll fails without something of the
+    # 4.0 (D4.3): the original's P / Shift+P, contextual like G / R / S: their poll fails without something of the
     # HairMesh selected that serves (P: the last selected a group; Shift+P: an item inside a group), and the key goes on
-    # (F: the Fluent pie of the 3D View Generic keymap; P: blocksurfaces's Bs_parent_Col_Objects; Shift+P: RetopoFlow)
-    ('hairmesh.frame_selection', {'type': 'F', 'value': 'PRESS'}, {}),                        # F: frame the HairMesh selection (frameAll, 6403)
+    # (P: blocksurfaces's Bs_parent_Col_Objects; Shift+P: RetopoFlow)
+    # lot 1.4c, phase 2b (the owner's request): F makes walls at once — the most repeated action, before only in the
+    # pie —, Alt+F a Volume Lock; the Frame Selection went from F to the numeric keypad's period, Blender's View
+    # Selected, which it takes only with something of the HairMesh selected (contextual, as before)
+    ('hairmesh.wall_key', {'type': 'F', 'value': 'PRESS'}, {}),                                # F: walls between the selected curves (too few: says why; an X: the pie; nothing of the HairMesh selected: Blender's)
+    ('hairmesh.volume_key', {'type': 'F', 'value': 'PRESS', 'alt': True}, {}),                 # Alt+F: a Volume Lock from the selected curves
+    ('hairmesh.frame_selection', {'type': 'NUMPAD_PERIOD', 'value': 'PRESS'}, {}),            # numpad . : frame the HairMesh selection (frameAll, 6403; F until lot 1.4c, phase 2b)
     ('hairmesh.parent_to_last', {'type': 'P', 'value': 'PRESS'}, {}),                         # P: into the group selected last (parentSelection, 12058)
     ('hairmesh.unparent', {'type': 'P', 'value': 'PRESS', 'shift': True}, {}),                # Shift+P: out of the groups (unparentSelection, 12066)
     ('hairmesh.pie', {'type': 'RIGHTMOUSE', 'value': 'PRESS', 'shift': True}, {}),               # Shift+RMB: the context pie ("HairMesh Pie"; 1.1f: our operator keeps the place it opened, for Detect Fill Outline Here)
@@ -172,6 +184,26 @@ def _find_all(km, idname, props):
     (re)registered, the user keyconfig's items still point at the old operator types, and reading their properties
     before that update crashes Blender (seen live with a hot reload, 12/10/2026)."""
     return [kmi for kmi in km.keymap_items if _matches(kmi, idname, props)]
+
+
+# the items without which the tool does nothing a user would notice: the click of Select and the D (the HairMesh Menu)
+SILENT_WITHOUT = (('hairmesh.select', {}), ('wm.call_panel', {'name': 'HAIRMESH_PT_popup'}))
+
+
+def tool_keys_off(context=None):
+    """The tool is silent: in the user keyconfig, every item of SILENT_WITHOUT is off or removed (Tool Shortcuts off
+    turns them all off: set_active; the Keymap editor turns off or removes one item). Whatever key they are on. Read
+    on every redraw of the tool header: only the tool keymap is walked, once. False when the keymap is not there yet."""
+    km = (context or bpy.context).window_manager.keyconfigs.user.keymaps.get(TOOL_KM)
+    if km is None:
+        return False
+    on = set()
+    for kmi in km.keymap_items:
+        if kmi.active:
+            for i, (idname, props) in enumerate(SILENT_WITHOUT):
+                if _matches(kmi, idname, props):
+                    on.add(i)
+    return not on
 
 
 def _event_matches(kmi, event):

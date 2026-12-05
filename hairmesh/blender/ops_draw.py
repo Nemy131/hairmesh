@@ -23,7 +23,7 @@ from mathutils import Vector
 
 from ..core import edit, freehand, lockdraw as LD, rib as RB
 from ..core.vec3 import V3
-from . import draw as drawmod, live, modal_keys, owner, pick, pointer, select, session, slow
+from . import draw as drawmod, errorlog, live, modal_keys, owner, pick, pointer, select, session, slow
 from .coords import f32, to_blender
 
 NAV_EVENTS = {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'WHEELINMOUSE', 'WHEELOUTMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM', 'MOUSEROTATE', 'MOUSESMARTZOOM',
@@ -73,8 +73,13 @@ def born(context, a):
     return a
 
 
+def simplify_text(hm):
+    """the Freehand's Simplify in the modal's header: the value of the mode in use"""
+    return f'Anchors: {hm.draw_count}' if hm.draw_simplify_mode == 'COUNT' else f'Simplify: {hm.draw_simplify:.2f}'
+
+
 class HAIRMESH_OT_draw_curve(bpy.types.Operator):
-    """Draw a hair curve: in Anchors each click places an anchor on the head (or on a plane facing the view), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve"""
+    """Draw a hair curve: in Anchors each click places an anchor on the head (or on a plane facing the view), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. An end that falls on a lit anchor welds into it, on a curve's body attaches to it (Ctrl: neither)"""
     bl_idname = 'hairmesh.draw_curve'
     bl_label = 'Draw HairMesh Curve'
     bl_options = {'REGISTER', 'UNDO'}
@@ -82,6 +87,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     points_json: StringProperty(name='Points', description='Non-modal form: a JSON list of [x, y, z] points in the model space (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     stroke_json: StringProperty(name='Stroke', description='Non-modal form of a Freehand stroke: a JSON {"pts": [[x, y, z]...], "normals": [[x, y, z] or null...]} on the surface, in the model space (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     group: IntProperty(name='Group', description='Non-modal form: the group id the curve goes into (-1: the active collection)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
+    ends_json: StringProperty(name='Ends', description='Non-modal form: what the first and the last anchor of the curve fall on, a JSON {"first": ["weld", anchor id] or ["attach", curve id] or null, "last": the same} (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     lock_json: StringProperty(name='Lock', description='Non-modal form of the Lock mode: a JSON {"anchors": [ids selected before], "width": px, "pixel": model units per pixel, "view": [x, y, z] the view direction} (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     stroke = None                                                   # the Freehand's stroke in course (core/freehand.py); None: Anchors, or no stroke
 
@@ -111,6 +117,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
                 bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind='LOCK')   # (the width circle, under this modal: it reads the width keys this one leaves)
         self.ui = pick.ui_scale(context)
         self.state = edit.DrawState()
+        self.ends = {}                                              # anchor id -> what that click fell on (end_pick): the first and the last are joined on finish
         self.parent = target_group(context, self.P)
         edit.touchGroup(self.P, self.parent)                        # the target group gets its conv defaults, as its panel would in the app
         context.window_manager.modal_handler_add(self)
@@ -168,6 +175,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         lock = self._lock(context) if getattr(self, 'mode', None) == 'LOCK' or (c is not None and c.rib) else None
         more = {'lock': lock} if lock is not None else {}           # (a plain curve's click: the call of before)
         a = born(context, edit.addDrawPoint(self.P, self.state, ray, cam, piv, parent=self.parent, head_visible=head_visible(self.root), **more))
+        if a is not None and lock is None and self.state.curve is not None:
+            self.ends[a.id] = end_pick(context, self.P, a, self.state.curve.id, event.ctrl, at=on_ray(ray, a.pos))   # (what is under the cursor: the anchor itself is lifted off the surface)
         if self.state.msg:
             live.notify(context, self.state.msg, header=True)       # (6223: the toast of a lock started from anchors)
             self.state.msg = None
@@ -187,12 +196,15 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             if p is not None:
                 M = self.root.matrix_world
                 drawmod.ghost = (tuple(M @ Vector(to_blender(c.anchors[len(c.anchors) - 1].pos))), tuple(M @ Vector(to_blender(p))))
+            if not c.rib:
+                end_hover(context, self.P, on_ray(ray, p) if p is not None else None, c.id, event.ctrl)   # (where the next click would join the curve's end, if it is the last)
         context.area.tag_redraw()
 
     def cancel(self, context):
         modal_keys.clear(context)                                   # (Blender ends the modal itself: a window closed, a file loaded)
         pointer.release('draw')
         drawmod.ghost = None; drawmod.drawing = None
+        end_clear()
         if _running[0] is self:
             _running[0] = None
         if getattr(self, 'stroke', None) is not None:               # (called on the class too: nothing of an instance is sure here)
@@ -211,6 +223,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             errorlog.record('draw: the drawing modal')
             pointer.release('draw')
             drawmod.ghost = None; drawmod.drawing = None
+            end_clear()
             if _running[0] is self:
                 _running[0] = None
             try:
@@ -256,6 +269,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _finish(self, context, back_to_select):
         pointer.release('draw')                                     # (the width session below asks again at its next event)
         drawmod.ghost = None; drawmod.drawing = None
+        end_clear()
         if _running[0] is self:
             _running[0] = None
         if context.area is not None:
@@ -276,16 +290,18 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             if getattr(self, 'mode', None) == 'LOCK':
                 session.forget_model(self.root.name)                # (a lock's first click may have placed its root: the text holds the state before)
             return {'CANCELLED'}
-        return self._done(context, c)
+        ends = getattr(self, 'ends', None) or {}
+        first, last = ends.get(c.anchors[0].id), ends.get(c.anchors[len(c.anchors) - 1].id)
+        return self._done(context, c, join_ends(self.P, c, first, last))
 
-    def _done(self, context, c):
+    def _done(self, context, c, said=()):
         hm = context.scene.hairmesh
         session.save_project(self.root, self.P)
         hm.sel_curves = json.dumps([c.id]); hm.sel_anchors = '[]'  # the new curve is the selection (4656)
         from . import tool
         tool.show_selection(context)                                # (its sheet in sight under the Draw page: item 14 of lot 1.2c)
         live.update(context, self.root)                              # the preview inside the operator's own undo step
-        self.report({'INFO'}, f'HairMesh: {c.name}, {len(c.anchors)} anchors')
+        self.report({'INFO'}, '. '.join([f'HairMesh: {c.name}, {len(c.anchors)} anchors', *said]))
         return {'FINISHED'}
 
     # ---- Freehand: a modal of one stroke ----
@@ -299,8 +315,15 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.min_px = freehand.MIN_PX * context.preferences.system.ui_scale
         self.hits = stroke_hits(hm, self.root, self.P)
         self._sample(context, event)
+        self.first = None                                           # what the stroke's first point fell on (end_pick, with no curve yet: a probe there)
+        self.first_ctrl = event.ctrl
+        pts = self.stroke.pts if self.stroke is not None else []
+        if pts:
+            from ..core import model as M
+            self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, event.ctrl)
+        end_clear()
         context.window_manager.modal_handler_add(self)
-        live.header(context.area, f'HairMesh Freehand (Project On: {"Head" if hm.draw_project == "HEAD" and head_shown(self.root, self.P) else "Surface"}, Distance from Head: {hm.draw_distance:.2f}%, Simplify: {hm.draw_simplify:.2f})', STROKE_KEYS)
+        live.header(context.area, f'HairMesh Freehand (Project On: {"Head" if hm.draw_project == "HEAD" and head_shown(self.root, self.P) else "Surface"}, Distance from Head: {hm.draw_distance:.2f}%, {simplify_text(hm)})', STROKE_KEYS)
         return {'RUNNING_MODAL'}
 
     def _sample(self, context, event):
@@ -330,9 +353,13 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return self._stroke_drop(context)
         if t in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
             self._sample(context, event)
+            pts = self.stroke.pts if self.stroke is not None else None
+            if t == 'MOUSEMOVE' and pts:
+                end_hover(context, self.P, pts[len(pts) - 1], None, event.ctrl)   # (where the stroke's end would join, released here)
             return {'RUNNING_MODAL'}
         if t == 'LEFTMOUSE' and v in {'RELEASE', 'PRESS'}:          # (a press: the release went elsewhere, the window lost the mouse)
             self._sample(context, event)
+            self.last_ctrl = event.ctrl
             return self._stroke_finish(context)
         if t == 'ESC' and v == 'PRESS':
             return self._stroke_drop(context)
@@ -346,6 +373,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _stroke_clear(self, context):
         drawmod.pencil = None
         self.stroke = None
+        end_clear()
         if context.area is not None:
             live.header(context.area, None)
             context.area.tag_redraw()
@@ -366,10 +394,30 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return {'CANCELLED'}                                    # (too short: nothing, no undo step)
         t0 = time.perf_counter()
         hm = context.scene.hairmesh
+        try:
+            return HAIRMESH_OT_draw_curve._stroke_made(self, context, pts, normals, hm, t0)   # (by the class: the tests call it on a stand-in)
+        except Exception:                                           # (the stroke's modal has no handler of its own: nothing kept half made)
+            errorlog.record('draw: the Freehand stroke made a curve')
+            if self.root is not None:
+                session.forget_model(self.root.name)               # (the model as its text holds it: no curve, no join)
+            self.report({'ERROR'}, 'The stroke made no curve (an error, logged)')
+            return {'CANCELLED'}
+
+    def _stroke_made(self, context, pts, normals, hm, t0):
         with slow.part('the stroke made a curve'):
             edit.touchGroup(self.P, self.parent)
-            c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), hm.draw_anchors == 'SHARP', normals, self.lift)
-            done = self._done(context, c)
+            c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), hm.draw_anchors == 'SHARP', normals, self.lift,
+                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0)
+            said = ()
+            if c is not None and len(c.anchors) >= 2 and getattr(self, 'first', 0) != 0:   # (the modal stroke: its ends)
+                last = end_pick(context, self.P, c.anchors[len(c.anchors) - 1], c.id, getattr(self, 'last_ctrl', False), at=pts[len(pts) - 1])   # (the stroke's own last point: on the release's ray, as the highlight)
+                first = self.first if isinstance(self.first, tuple) else None
+                if (first is None or first[0] is None) and not getattr(self, 'first_ctrl', False):   # (the first point fell on nothing it may join: a curve under it that may not hold it says why, with the end itself)
+                    first = end_pick(context, self.P, c.anchors[0], c.id, False, choose=False, at=pts[0])
+                said = join_ends(self.P, c, first, last)
+            elif c is not None and getattr(self, 'ends_json', ''):
+                said = self._given_ends(c)
+            done = self._done(context, c, said) if said else self._done(context, c)
         TIMES['release'].append(time.perf_counter() - t0)
         del TIMES['release'][:-50]
         return done
@@ -381,6 +429,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return {'CANCELLED'}
         self.root = session.find_root(context)
         self.P = session.get_project(self.root)
+        self.first = 0                                              # (no modal stroke: ends by ends_json alone)
         if self.stroke_json:
             d = json.loads(self.stroke_json)
             self.parent = self.group if self.group >= 0 else target_group(context, self.P)
@@ -411,7 +460,122 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             if lock is not None:
                 session.forget_model(self.root.name)
             return {'CANCELLED'}
-        return self._done(context, c)
+        return self._done(context, c, self._given_ends(c))
+
+    def _given_ends(self, c):
+        """ends_json applied to curve c (the non-modal form): the toasts"""
+        if not self.ends_json:
+            return ()
+        d = json.loads(self.ends_json)
+        first = (tuple(d['first']), None) if d.get('first') else None
+        last = (tuple(d['last']), None) if d.get('last') else None
+        return join_ends(self.P, c, first, last)
+
+
+def on_ray(ray, p):
+    """the point of the ray nearest to p: it shows under the cursor, at p's depth"""
+    d = ray.direction
+    return ray.origin.clone().addScaledVector(d, p.clone().sub(ray.origin).dot(d))
+
+
+def end_pick(context, P, a, curve_id, ctrl, choose=True, at=None):
+    """what the Draw's end at anchor `a` (of the curve `curve_id`, or of none yet: a probe where the point goes) falls
+    on (lot 1.4c, phase 2b): ((kind, id), None) when it would join — ('weld', anchor id) or ('attach', curve id), the
+    release's choice of phase 2 (ops_gizmo.end_choice) —, (None, why) when a curve under it may not hold it (the
+    release's refusals: a service curve, the live mirror...), (None, None) on nothing, with Ctrl held, or outside a 3D View.
+    `choose` False: the refusal only. `at`: the model point under the cursor (on its ray), which decides — the anchor
+    placed there is lifted off the surface and may show some pixels aside. An error is logged and joins nothing."""
+    if ctrl:
+        return (None, None)
+    try:
+        from ..core import model as M
+        from .ops_gizmo import end_choice, refused_under
+        from .ops_select import View
+        v = View.of(context)
+        if v is None:
+            return (None, None)
+        sel = select.load(context.scene.hairmesh).prune(P)
+        probe = a if at is None else M.Anchor(id=-1, pos=at.clone())
+        ch = end_choice(v, P, sel, probe, (curve_id,) if curve_id is not None else ()) if choose else None
+        if ch is not None:
+            if ch[0] == 'attach':                                   # (and where on it: under the cursor, where the green dot was)
+                from ..core.weld import nearestT
+                return (('attach', ch[1].id, nearestT(ch[1], probe.pos)), None)
+            return ((ch[0], ch[1].id), None)
+        why = refused_under(v, P, a, at) if a.id in P.anchors else None   # (a probe, no anchor yet: its refusal comes with the end, at the release)
+        return (None, why)
+    except Exception:
+        errorlog.record('draw: what an end falls on')
+        return (None, None)
+
+
+def join_ends(P, c, first, last):
+    """the curve's first and last anchor joined where the clicks fell (end_pick's): attach.bornEnds; the refusals of
+    the ends that fell on a curve that may not hold them said with the toast"""
+    from ..core import attach as AT
+    said = AT.bornEnds(P, c, first[0] if first else None, last[0] if last else None)   # (an error goes up: the drawing's modal forgets the model and cancels)
+    for x in (first, last):
+        if x and x[0] is None and x[1]:
+            said.append(x[1])
+    return said
+
+
+def end_hover(context, P, p, curve_id, ctrl):
+    """the highlight of where an end placed at model point p would join (end_pick, as a probe): the anchor lit, the
+    curve with its dot; Ctrl held, or nothing there: none"""
+    from ..core import model as M
+    from .ops_gizmo import end_choice, end_preview, end_preview_clear
+    from .ops_select import View
+    if p is None or ctrl:
+        end_preview_clear()
+        return
+    try:
+        v = View.of(context)
+        if v is None:
+            end_preview_clear()
+            return
+        a = M.Anchor(id=-1, pos=p.clone())
+        end_preview(v, P, end_choice(v, P, select.load(context.scene.hairmesh).prune(P), a, (curve_id,) if curve_id is not None else ()), a)
+    except Exception:                                               # (every move: logged, nothing lit, never out of the modal)
+        errorlog.record('draw: the highlight of where an end joins')
+        end_preview_clear()
+
+
+def end_clear():
+    from .ops_gizmo import end_preview_clear
+    end_preview_clear()
+
+
+class HAIRMESH_OT_draw_hover(bpy.types.Operator):
+    """Light what a click of the Draw would join the new curve's end to (an anchor to weld into, a curve to attach to), before the first click (Anchors) or the stroke (Freehand); Ctrl held: nothing"""
+    bl_idname = 'hairmesh.draw_hover'
+    bl_label = 'HairMesh Draw: Under the Cursor'
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        hm = context.scene.hairmesh
+        return (hm.subtool == 'DRAW' and hm.draw_mode in ('ANCHORS', 'FREEHAND') and _running[0] is None and owner.visible(context)
+                and session.find_root(context) is not None)
+
+    def invoke(self, context, event):
+        from . import brush, tool
+        region, rv3d, area = context.region, context.region_data, context.area
+        if event is None or region is None or rv3d is None or not tool.is_active(context) or brush.over_ui(context, event):
+            end_clear()
+            return {'PASS_THROUGH'}
+        try:
+            root = session.find_root(context); P = session.get_project(root)
+            ray = model_ray(root, region, rv3d, (event.mouse_region_x, event.mouse_region_y))
+            cam, piv = model_cam(root, rv3d)
+            p = edit.placePoint(P, ray, cam, piv, None, head_visible(root))
+            end_hover(context, P, on_ray(ray, p) if p is not None else None, None, event.ctrl)   # (under the cursor: the point lifted off the head shows aside)
+        except Exception:                                           # (every move of the mouse: logged, nothing lit, the move goes on)
+            errorlog.record('draw: the hover of the Draw')
+            end_clear()
+        if area is not None:
+            area.tag_redraw()
+        return {'PASS_THROUGH'}
 
 
 def shape_now(P, c, cam):
@@ -491,8 +655,12 @@ def draw_tool_rows(context, P, room):
         on = root is not None and head_shown(root, P)
         say = None if on else 'Project On needs a head: Project > Set Head.' if P.head is None else 'The head is hidden: its eye in the HairMesh Outliner (O).'
         project = enum('draw_project', '', on)
+        simp = enum('draw_simplify_mode')
         rows += [[GAP], [fitted(context, 'Project On', project, (1.0, [why_or_slot(say)]))],
-                 [field('Distance from Head', ('prop', 'draw_distance', ''))], [field('Simplify', ('prop', 'draw_simplify', ''))]]
+                 [field('Distance from Head', ('prop', 'draw_distance', ''))], [GAP],
+                 [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))],
+                 [field('Anchors', ('prop', 'draw_count', ''))] if context.scene.hairmesh.draw_simplify_mode == 'COUNT'
+                 else [field('Tolerance', ('prop', 'draw_simplify', ''))]]
     elif context.scene.hairmesh.draw_mode == 'LOCK':
         rows += [[GAP], [field('Width', ('prop', 'lock_width', ''))],
                  [field('Starts', ('label', lock_start_text(P, select.current(context)[2]), 'NONE'))]]
@@ -515,9 +683,11 @@ def lock_start_text(P, sel):
 
 def register():
     bpy.utils.register_class(HAIRMESH_OT_draw_curve)
+    bpy.utils.register_class(HAIRMESH_OT_draw_hover)
     bpy.utils.register_class(HAIRMESH_MT_draw_target)
 
 
 def unregister():
     bpy.utils.unregister_class(HAIRMESH_MT_draw_target)
+    bpy.utils.unregister_class(HAIRMESH_OT_draw_hover)
     bpy.utils.unregister_class(HAIRMESH_OT_draw_curve)

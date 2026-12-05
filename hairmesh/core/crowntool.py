@@ -20,10 +20,12 @@ core.selection.Selection (S.sel / S.asel), changed in place. The crown's last sy
 the crown item (Crown.sym_last), never in the file."""
 import re
 
+from math import hypot
+
 from . import curves as CM, edit
 from .crown import crownCurves, crownStep
 from .geom import pointOnCurve, resample
-from .js import clamp, js_hypot, js_max, js_or
+from .js import clamp, js_max, js_or
 from .model import Attachment
 from .raycast import Box3, Raycaster
 from .vec3 import V3
@@ -47,15 +49,21 @@ CROWN_TMPL = {   # from a Maya reference scene of a crown (whorl first; lower co
 }
 CROWN_MADE = 'Crown created — move the parting line, the lower connector and the crown curves; attach lock roots to the lower connector'
 CURVE_ADDED = 'Crown curve added'
-CAME_OFF = 'Anchor came off the connector (Ctrl + drag slides along it)'
+from .attach import CAME_OFF_CONNECTOR  # noqa: E402
+CAME_OFF = CAME_OFF_CONNECTOR                                        # (the original's toast, 11003)
 NOTHING_TO_MIRROR = 'The crown has nothing on that side to mirror'
 SYM_OFF = 'Crown symmetry off — both halves are free'
+# lot 1.1.2, item 3: a crown curve with no pair (added after the crown was made symmetric) is not mirrored
+NO_MIRROR = 'This crown curve has no mirror: the other side stays — Mirror Again in the crown sheet copies one half onto the other'
 CLICK_HEAD = 'Click on the head (or press Create in the panel)'
 STAYS = 'A crown curve stays on its connector'
 
 
 def sym_text(master):
     return 'left (+X) → right (−X)' if master > 0 else 'right (−X) → left (+X)'
+
+
+SIDE_PIE = {1: 'Left (+X) → Right (−X)', -1: 'Right (−X) → Left (+X)'}   # the Symmetric pie's two items (the master side first)
 
 
 def connectors(P):
@@ -102,11 +110,42 @@ def headVisible(P, shown=True):
     return shown and P.head is not None and P.head.visible and edit.head_trimesh(P) is not None
 
 
-def crownFit(P, target, normal, head_shown=True):
+CROWN_HEAD_H = 539.6026000976562                                    # (ours, lot 1.3d) the example's S.headH: the head the original's fit starts at the reference's own size on
+
+
+def fitSeed(P):
+    """ours (lot 1.3d, a user's report on 1.1.1): where crownFit starts its scale — the head's height over the example's.
+    The original starts at 1 (the reference crown's own size, in the units of a head about 540 tall) and goes 2.6 units
+    below the top: on a head a few units tall (Blender's metres) the side rays pass under it, the crown keeps the
+    reference's size, many times the head's, and its preview at the head's loop step has millions of quads. From this
+    seed every step of the fit scales with the head: the crown is the same proportion of the head as on the example, at
+    any scale; on the example the seed is 1.0 exactly (the original's crown, bit for bit)"""
+    return P.S.headH / CROWN_HEAD_H
+
+
+CROWN_EX_FRAME = (-1.52587890625e-05, 1309.5, -30.250518798828125)   # (ours, lot 1.3d) the example's S.center.x, S.yRef, S.center.z
+CROWN_EX_S = 14.807666257891395                                     # (ours, lot 1.3d) crownFit's scale on the example's head (the original's start)
+FIT_SPREAD = 0.1                                                    # (ours, lot 1.3d) how far from the example's proportion the original's fit may land
+
+
+def fitStart(P, head_shown=True):
+    """ours (the owner's decision of 22/11/2026, lot 1.3d): crownFit's start for Blender's Create — the original's (1)
+    where its fit lands within FIT_SPREAD of the example's proportion (the crown over the head as on the example: on a
+    head at the app's scale the crown is the app's, bit for bit), else fitSeed (a head in metres: the original's rays
+    pass under it and its crown keeps the reference's size). The scale of the fit does not depend on the clicked point"""
+    seed = fitSeed(P)
+    fit = crownFit(P, None, None, head_shown, 1)
+    if fit is not None and abs(fit['s'] / (seed * CROWN_EX_S) - 1) <= FIT_SPREAD:
+        return 1
+    return seed
+
+
+def crownFit(P, target, normal, head_shown=True, s0=1):
     # port of crownFit (hair-modeler.clean.html:11259): fitting the reference to the head — the top of the head (rays
     # from above), its width at the height of the lower connector (rays from the sides) -> scale; the back of the head
     # there (a ray from behind) -> where the back of the lower connector goes. `target` (a clicked point): the whorl goes
-    # there instead. None without a head.
+    # there instead. None without a head. `s0` (ours, lot 1.3d): the scale the fit starts at, 1 in the original (11269);
+    # Blender's Create passes fitStart(P)
     if not headVisible(P, head_shown):
         return None
     S = P.S
@@ -120,7 +159,7 @@ def crownFit(P, target, normal, head_shown=True):
     if top is None:
         return None
     T = CROWN_TMPL; tw = 13.2; depth = 2.6; back0 = V3(0, 149.6, -11.45)   # the reference: width / depth below the top / back point
-    s = 1; cx = top.x; y = top.y
+    s = s0; cx = top.x; y = top.y
     for _it in range(4):
         y = top.y - depth * s
         l = headHit(P, V3(top.x - big, y, top.z), V3(1, 0, 0)); r = headHit(P, V3(top.x + big, y, top.z), V3(-1, 0, 0))
@@ -147,18 +186,29 @@ def attachAnchor(P, a, conn):
     a.att = Attachment(c=conn.id, t=nearestT(conn, a.pos)); a.attPos = None
 
 
-def createCrown(P, sel, target=None, normal=None, sym=True, head_shown=True):
+def createCrown(P, sel, target=None, normal=None, sym=True, head_shown=True, s0=1, bare=1):
     """port of createCrown (hair-modeler.clean.html:11283): a new crown from the reference, fitted on the head's top
     (Create: `target` None), or with its whorl on the clicked point `target` (the face normal `normal`). `sym`: the
     tool's Symmetric (S.crownSym !== false); `head_shown`: the head object shown in Blender. The crown is the
     selection. Returns (the crown, the toast). Like every function here it reads the curves' samples as the frame
-    left them: the caller rebuilds the dirty curves first (curves.rebuild_dirty)."""
+    left them: the caller rebuilds the dirty curves first (curves.rebuild_dirty). `s0`: crownFit's start (fitStart).
+    `bare` (ours, lot 1.3d: the owner's decision of 22/11/2026): the reference's scale with no fit (the head hidden), 1
+    in the original (its own size); Blender passes fitSeed when the project has a head — the reference moved from the
+    example's frame to this head's (S.center, S.yRef) at that scale, or scaled about its whorl on the clicked point"""
     from . import groups as G
-    T = CROWN_TMPL; fit = crownFit(P, target, normal, head_shown)
+    T = CROWN_TMPL; fit = crownFit(P, target, normal, head_shown, s0)
     off = target.clone().sub(V3(*T['part'][0])) if not fit and target else V3()
 
+    p0 = V3(*T['part'][0])
+
     def place(p):
-        return fit['to'](p) if fit else p.clone().add(off)
+        if fit:
+            return fit['to'](p)
+        if bare == 1:
+            return p.clone().add(off)                               # (the original)
+        if target:
+            return p.clone().sub(p0).multiplyScalar(bare).add(target)
+        return p.clone().sub(V3(*CROWN_EX_FRAME)).multiplyScalar(bare).add(V3(P.S.center.x, P.S.yRef, P.S.center.z))
     src = (next((x for x in G.convTargets(P) if x.conv is not None and not x.guidesGroup and not x.meshesGroup), None)   # (x.conv: an object, {} too, is true in JS)
            or next((x for x in P.groups() if x.conv is not None and not x.guidesGroup and not x.meshesGroup), None))
     g = edit.addItem(P, 'group', None); g.name = f'Crown {P.counters.get("crown", 0) + 1}'
@@ -249,34 +299,10 @@ def _has(lst, x):
 # ---------------- connectors ----------------
 
 def updateAttachments(P):
-    """port of updateAttachments (hair-modeler.clean.html:10993): attached anchors sit on their connector — the
-    connector changed: they follow it at the same arc fraction; moved together with it they stay; moved away from it
-    (a plain drag) they come off it. Returns (the anchors moved, the toasts)."""
-    moved = []; seen = set(); toasts = []
-    for c in P.curves():
-        for a in c.anchors:
-            if a.att is None or id(a) in seen:
-                continue
-            seen.add(id(a))
-            h = P.items.get(a.att.c)
-            if h is None or h.type != 'curve' or _has(h.anchors, a):
-                a.att = None
-                continue
-            if len(h.samples) < 2:
-                continue
-            if a.attPos is not None and a.pos.distanceToSquared(a.attPos) > 1e-14:
-                t2 = nearestT(h, a.pos); q2 = pointOnCurve(h, t2)
-                if q2 is not None and q2.distanceTo(a.pos) > P.S.scale * 0.002:
-                    a.att = None; a.attPos = None; moved.append(a); toasts.append(CAME_OFF)
-                    continue
-                a.att.t = t2
-            q = pointOnCurve(h, a.att.t)
-            if q is not None and q.distanceToSquared(a.pos) > 1e-14:
-                a.pos.copy(q); moved.append(a)
-            a.attPos = a.pos.clone()
-    if moved:
-        CM.markAnchorsDirty(P, moved)
-    return moved, toasts
+    """port of updateAttachments (hair-modeler.clean.html:10993), for any curve since lot 1.4c: core/attach.py.
+    Returns (the anchors moved, the toasts)."""
+    from .attach import updateAttachments as follow
+    return follow(P)
 
 
 def attachCandidates(P, a):
@@ -322,8 +348,9 @@ def detachFromConnector(P, sel, a):
     an old-style attached anchor just lets go. Returns the toast, or None when nothing came off (`sel` changed only
     when a curve came off: the new anchor alone)."""
     if a.att is not None:
+        h = P.items.get(a.att.c)
         a.att = None; a.attPos = None; CM.markAnchorsDirty(P, [a])
-        return 'Anchor detached from the connector'
+        return 'Anchor detached from the connector' if h is not None and h.conn else 'Anchor detached from the curve'   # (lot 1.4c: attached to any curve)
     if not any(c.conn for c in edit.curvesWith(P, a)):
         return None
     crownC = {r['c'].id for k in P.crowns() for r in crownCurves(P, k)}
@@ -360,7 +387,7 @@ def slideStep(P, d, m, screen):
         if a[2] <= 1 and b[2] <= 1:
             vx = b[0] - a[0]; vy = b[1] - a[1]; l2 = vx * vx + vy * vy
             t = clamp(((m[0] - a[0]) * vx + (m[1] - a[1]) * vy) / l2, 0, 1) if l2 > 0 else 0
-            dd = js_hypot(a[0] + vx * t - m[0], a[1] + vy * t - m[1])
+            dd = hypot(a[0] + vx * t - m[0], a[1] + vy * t - m[1])
             if dd < bd:
                 bd = dd; best = Q[i].clone().lerp(Q[i + 1], t); bl = acc + sl * t
         acc += sl
@@ -500,10 +527,20 @@ def crownSymOff(P, k):
     return SYM_OFF
 
 
-def crownSymSync(P):
+def _unpaired(P, k, sy):
+    """the anchors of crown k's curves that have no pair and are not in the middle (ours, lot 1.1.2: a crown curve
+    added after the crown was made symmetric); attached ones follow their connector"""
+    mine = [a for c in P.curves() if c.parent == k.parent and c.id not in (k.low, k.part) for a in c.anchors]
+    here = {a.id for a in mine}
+    paired = {i for pr in sy.get('pairs') or [] if all(j in here for j in pr) for i in pr} | set(sy.get('mid') or [])   # (a pair whose other anchor's curve was deleted pairs nothing)
+    return [a for a in mine if a.id not in paired and a.att is None]
+
+
+def crownSymSync(P, said=None):
     """port of crownSymSync (hair-modeler.clean.html:11389): symmetric crowns — an anchor moved on either side since the
     last sync moves its pair, the middle ones stay on the plane. The first sync of a crown (after it was made, mirrored
-    or read) only records. Returns the anchors it moved."""
+    or read) only records. Returns the anchors it moved. Ours (lot 1.1.2, item 3): an anchor with no pair that moved
+    puts NO_MIRROR in `said` (a list), once per anchor until the crown is mirrored again."""
     out = []
     for k in P.crowns():
         sy = k.p.get('sym')
@@ -516,8 +553,15 @@ def crownSymSync(P):
                     A[a.id] = a
         fresh = k.sym_last is None
         if fresh:
-            k.sym_last = {}
+            k.sym_last = {}; k.sym_said = set()
         last = k.sym_last
+        warned = k.sym_said if k.sym_said is not None else set()
+        for a in _unpaired(P, k, sy):
+            p = last.get(a.id)
+            if not fresh and p is not None and not p.equals(a.pos) and a.id not in warned and said is not None:
+                warned.add(a.id); said.append(NO_MIRROR)                # (said to no one, it is still to say)
+            last[a.id] = a.pos.clone()
+        k.sym_said = warned
         for ia, ib in sy.get('pairs') or []:
             a = A.get(ia); b = A.get(ib)
             if a is None or b is None:
@@ -551,8 +595,8 @@ def syncSnapshot(P):
         mine = any(c.parent == k.parent or c.id in (k.part, k.low) for k in crowns)
         for a in c.anchors:
             if (mine or a.att is not None) and id(a) not in keep:
-                keep[id(a)] = (a, a.pos.clone(), (a.att.c, a.att.t) if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None)
-    return list(keep.values()), [(k, dict(k.sym_last) if k.sym_last is not None else None) for k in crowns]
+                keep[id(a)] = (a, a.pos.clone(), a.att.copy() if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None)
+    return list(keep.values()), [(k, dict(k.sym_last) if k.sym_last is not None else None, set(k.sym_said) if k.sym_said is not None else None) for k in crowns]
 
 
 def syncRestore(P, snap):
@@ -561,9 +605,10 @@ def syncRestore(P, snap):
         return
     anchors, syms = snap
     for a, pos, att, attPos in anchors:
-        a.pos.copy(pos); a.att = Attachment(c=att[0], t=att[1]) if att is not None else None; a.attPos = attPos.clone() if attPos is not None else None
-    for k, last in syms:
+        a.pos.copy(pos); a.att = att.copy() if att is not None else None; a.attPos = attPos.clone() if attPos is not None else None
+    for k, last, said in syms:
         k.sym_last = dict(last) if last is not None else None
+        k.sym_said = set(said) if said is not None else None            # (lot 1.1.2: the notice said in the drag put back, said again on the next)
     if anchors:
         CM.markAnchorsDirty(P, [a for a, *_r in anchors])
 
@@ -577,6 +622,7 @@ def recordSym(P):
             continue
         A = {a.id: a for c in P.curves() if c.parent == k.parent or c.id in (k.low, k.part) for a in c.anchors}
         k.sym_last = {i: A[i].pos.clone() for pr in sy.get('pairs') or [] for i in pr if i in A}
+        k.sym_last.update((a.id, a.pos.clone()) for a in _unpaired(P, k, sy))   # (lot 1.1.2: the anchors with no pair too)
 
 
 def frameSync(P, edges=None):
@@ -590,14 +636,15 @@ def frameSync(P, edges=None):
         if edges is not None:
             edges.extend(ch)
         return [], []
-    moved = crownSymSync(P)
+    said = []
+    moved = crownSymSync(P, said)
     ch = CM.syncPathCurves(P)
     if edges is not None:
         edges.extend(ch)
     CM.rebuild_dirty(P)
     m2, toasts = updateAttachments(P)
     CM.rebuild_dirty(P)
-    return moved + m2, toasts
+    return moved + m2, said[:1] + list(toasts)                       # (the last is the one said: an anchor come off its connector wins)
 
 
 # ---------------- the panel (crownProps 11415) ----------------

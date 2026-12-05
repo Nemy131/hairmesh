@@ -29,17 +29,17 @@ anchor / curve / deselect_all, delta, curve + sample + t, value, keep_shape. Who
 session.save_project (one undo step, the original's commit) and live.update (the preview rebuilt inside the same undo
 step; live.schedule, the debounced timer, only follows the moves of a drag)."""
 import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 from math import ceil, hypot
 
 import bpy
 from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty
 
 from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, weld as W
-from ..core.crown import crownCurves
-from ..core.model import Attachment
 from ..core.selection import Selection
 from ..core.vec3 import V3
-from . import draw as drawmod, live, modal_keys, owner, pick, pointer, select, session
+from . import draw as drawmod, live, modal_keys, owner, pick, pointer, select, session, slow
 from .coords import f32
 from .ops_draw import NAV_EVENTS, head_visible, model_cam, model_ray
 
@@ -55,9 +55,19 @@ NO_HEAD_HEADER = 'HairMesh: Moving Anchor(s), No Head Shown'
 DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Alt',), 'Follow Head Surface'), (('Esc',), 'Cancel'))
 NO_HEAD_KEYS = (DRAG_KEYS[0], DRAG_KEYS[2])                         # (Alt has no head to follow)
 SLIDE_KEYS = ((('LMB Drag',), 'Slide Along the Connector'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))
+SLIDE_KEYS_CURVE = ((('LMB Drag',), 'Slide Along the Curve'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))   # (lot 1.4c: an end attached to any curve)
 SMOOTH_KEYS = ((('B + LMB Drag',), 'Smoothness'), (('B',), 'Release: Confirm'))
-CIRCLE_KEYS = ((('LMB',), 'Select'), (('Shift', 'MMB'), 'Deselect'), (('Wheel', '+', '-'), 'Radius'), (('RMB', 'Esc'), 'Exit'))
+CIRCLE_KEYS = ((('LMB',), 'Select'), (('Shift', 'LMB'), 'Deselect'), (('Wheel', '+', '-'), 'Radius'), (('MMB',), 'Navigate'), (('RMB', 'Esc'), 'Exit'))
 CURVE_CLICK = None                                                  # the first click of a double click on a curve (3.8d): {'curve', 'before', 'xy', 'root', 't'}
+
+
+def is_box(view, bx0, by0, bx1, by1):
+    """whether a marquee from (bx0, by0) to (bx1, by1) boxes, or is a click (BOX_MIN_PX at the interface's Resolution
+    Scale, as the clicks' other thresholds)"""
+    m = view.px(BOX_MIN_PX)
+    return bx1 - bx0 > m or by1 - by0 > m
+
+
 DOUBLE_PX = 6                                                       # the second click this near the first (Blender pairs presses close together)
 
 
@@ -138,12 +148,16 @@ class View:
         with 2+ anchors, shown by their group's mode (groups.shownCurves; a selected group is part of S.sel since
         15/10/2026, U1; the curve an anchor slides along shows anyway)"""
         from ..core import groups as G
+        if not pick.curves_shown(self.P):                           # (the Display's Curves off: pickCurve returns null, 8433)
+            return []
         sel = select.load(self.context.scene.hairmesh)
         return G.visibleCurves(G.shownCurves(self.P, sel.items, sel.anchors, None, None, drawmod.snap_curve)[0], sel.items)   # (a service curve only while selected, 16484)
 
-    def occluder(self):
+    def occluder(self, depth=0.002):
         """`occluded(point)` for snap_drag_to_curve: the head (as the original raycasts it) hides the point when its
-        hit on the ray from the camera through the point's pixel comes first (5729-5733); None without a head"""
+        hit on the ray from the camera through the point's pixel comes first (5729-5733), by more than `depth` of the
+        head's scale (the original's 0.2 %; the release of a dragged end asks its own, ops_gizmo.SIGHT_DEPTH); None
+        without a head"""
         P = self.P
         if P.head is None or not P.head.visible or not head_visible(self.root) or edit.head_trimesh(P) is None:
             return None
@@ -156,7 +170,7 @@ class View:
                 return False
             ray = model_ray(self.root, self.region, self.rv3d, (s[0], s[1]))
             hit = edit.pickHead(P, ray)
-            return hit is not None and hit['distance'] < ray.origin.distanceTo(point) - 0.002 * P.S.scale
+            return hit is not None and hit['distance'] < ray.origin.distanceTo(point) - depth * P.S.scale
         return occluded
 
 
@@ -174,6 +188,9 @@ class _AnchorDragMixin:
     shared by Select (LMB on an anchor) and Insert Anchor (RMB on a curve). While one anchor is dragged the anchor
     it would weld into is found (findWeldCandidate, magenta); on release checkWeld opens the weld pie (ops_weld),
     unless the drag was a slide or a cancel."""
+
+    if TYPE_CHECKING:                                               # (the operator's own, from bpy.types.Operator)
+        report: Callable[..., Any]
 
     def _drag_start(self, context, event, anchors, ref):
         v = self.view; P = v.P
@@ -238,10 +255,12 @@ class _AnchorDragMixin:
         self._after_move(context)
 
     def _after_move(self, context, weld=True):
+        from .ops_gizmo import attach_preview, slide_held
+        if self.drag.snap is None:
+            slide_held(self.view, self.view.P, self.drag.list)      # (an attached end slides along its curve, or comes off)
         if weld:
             self._find_weld(context)
-        from .ops_gizmo import attach_preview
-        attach_preview(self.view, self.view.P, self.drag.list)      # (4.4: every crown's connectors and the Attach dot)
+        attach_preview(self.view, self.view.P, self.drag.list)      # (4.4: every crown's connectors, the curve under the end and the Attach dot)
         live.schedule(self.view.root.name)                          # the live walls follow, at most every 0.25 s (D4)
         context.area.tag_redraw()
 
@@ -253,8 +272,10 @@ class _AnchorDragMixin:
             pool = getattr(self, 'weld_pool', None)
             if pool is None or pool[0] != drawmod.snap_curve:       # (no item, selection or group mode changes in a drag: the anchors shown stay, lot 4.7b item 5)
                 sel = select.load(context.scene.hairmesh).prune(v.P)
-                pool = self.weld_pool = (drawmod.snap_curve, v.anchors(sel))
-            cand = W.findWeldCandidate(v.P, d.list[0], pool[1], v.project)
+                from .ops_gizmo import drag_weld_pool
+                pool = self.weld_pool = (drawmod.snap_curve, drag_weld_pool(v, v.P, sel, d.list))
+            from .ops_gizmo import find_weld
+            cand = find_weld(v, v.P, d.list[0], pool[1])
         drawmod.weld_cand = cand.id if cand is not None else None
         return cand
 
@@ -271,28 +292,28 @@ class _AnchorDragMixin:
                 select.store(context.scene.hairmesh, Selection())
             live.update(context, v.root, commit=False); context.area.tag_redraw()   # back to the preview of the last step, no timer left behind (nothing written: 3.7)
             return {'CANCELLED'}
-        if d.moved or d.inserted or getattr(self, 'conn_insert', None) is not None:
+        attached = None
+        if d.moved and len(d.list) == 1:
+            from .ops_gizmo import release_one
+            sel = select.load(context.scene.hairmesh).prune(P)
+            attached = release_one(v, P, sel, d.list, self.report)  # (released over a curve: attached before the save, one undo step)
+        if d.moved or d.inserted:
             session.save_project(v.root, P); live.update(context, v.root)
         else:
             live.cancel(v.root.name)                                # a drag that moved nothing: no timer may fire after the operator
         context.area.tag_redraw()
-        if d.moved and len(d.list) == 1:
+        if d.moved and len(d.list) == 1 and attached is None:
             self._check_weld(context)                               # checkWeld (8797): the pie when another anchor is within 14 px
         return {'FINISHED'}
 
     def _drag_restore(self):
         """the model as the press found it (Esc, an error, Blender ending the modal): the anchors where they started, the
-        crown's frame step undone, the press's insertion into a connector and an anchor the right button inserted
-        gone. In memory only. Returns whether an inserted anchor went (its selection goes too)."""
+        crown's frame step undone (an attached end that came off is attached again) and an anchor the right button
+        inserted gone. In memory only. Returns whether an inserted anchor went (its selection goes too)."""
         d = self.drag; P = self.view.P
         for a, s in zip(d.list, self.starts0):
             a.pos.copy(s)
         CT.syncRestore(P, self.sync0)
-        ins = getattr(self, 'conn_insert', None)
-        if ins is not None:                                         # (the insertion into the connector the press made goes too)
-            h, a, pos, att, attPos = ins
-            h.anchors = [x for x in h.anchors if x is not a]; a.pos.copy(pos); a.att = Attachment(c=att[0], t=att[1]); a.attPos = attPos
-            CM.markAnchorsDirty(P, [a, *h.anchors]); P.gen += 1
         gone = False
         if d.inserted:
             a = d.list[0]
@@ -302,22 +323,13 @@ class _AnchorDragMixin:
         CM.markAnchorsDirty(P, d.list); P.rev += 1
         return gone
 
-    def _check_attach(self, context):
-        """checkAttach (11016): an anchor END dragged near a crown connector (and not near another anchor): the Attach pie"""
-        from .ops_gizmo import check_attach
-        return check_attach(self.view, self.view.P, self.drag.list[0])
-
     def _check_weld(self, context):
-        from . import ops_weld
-        v = self.view; a = self.drag.list[0]
+        """checkWeld (7340): the weld pie when the released end is over another anchor (released over the body of a
+        curve it was attached before the save: _drag_end)"""
+        v = self.view
         sel = select.load(context.scene.hairmesh).prune(v.P)
-        b = W.findWeldCandidate(v.P, a, v.anchors(sel), v.project, )
-        if b is None:
-            ops_weld.pending = None
-            return self._check_attach(context)                      # (checkWeld 7340: no weld candidate -> checkAttach)
-        ops_weld.ask_weld(a, b, v.P)
-        bpy.ops.wm.call_menu_pie('INVOKE_DEFAULT', name=ops_weld.HAIRMESH_MT_weld_pie.bl_idname)
-        return True
+        from .ops_gizmo import check_weld
+        return check_weld(v, v.P, sel, self.drag.list[0])
 
 
 class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
@@ -359,25 +371,20 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         if a is not None:
             on = CT.slideTarget(v.P, a) if event.ctrl else None
             if on is not None and len(on.samples) > 1:
-                # Ctrl + drag on an anchor sitting on a crown connector: it slides along the connector; a Ctrl click
-                # detaches it, else as before (5824-5826, 5988-5994)
-                self.mode = 'slide'; self.slide = {'a': a, 'poly': [s.p.clone() for s in on.samples], 'moved': False}
-                self.slide0 = (CT.syncSnapshot(v.P), a.pos.clone(), (a.att.c, a.att.t) if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None)
+                # Ctrl + drag on an anchor sitting on a crown connector — or attached to any curve (lot 1.4c) —: it
+                # slides along it; a Ctrl click detaches it, else as before (5824-5826, 5988-5994)
+                poly = [s.p.clone() for s in on.samples]
+                self.mode = 'slide'; self.slide = {'a': a, 'poly': poly, 'moved': False}
+                self.slide0 = (CT.syncSnapshot(v.P), a.pos.clone(), a.att.copy() if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None)
                 self.sel = sel
                 live.hold(v.root.name)                              # (4.4, 2a: the walls follow at the release, as the sliders of 4.2c)
                 context.window_manager.modal_handler_add(self)
-                live.header(context.area, 'HairMesh: Sliding the Anchor Along the Connector', SLIDE_KEYS)
+                live.header(context.area, 'HairMesh: Sliding the Anchor Along the Connector' if on.conn else 'HairMesh: Sliding the Anchor Along the Curve',
+                            SLIDE_KEYS if on.conn else SLIDE_KEYS_CURVE)
                 return {'RUNNING_MODAL'}
-            self.conn_insert = None
-            if not event.ctrl and not event.shift and a.att is not None:
-                # an old-style attached anchor of a lock curve (not a crown curve): a plain drag makes it an anchor of its
-                # connector first — the drag then reshapes the connector instead of tearing the anchor off it (5829-5832;
-                # ours: in memory, saved by the drag's release in the same undo step, taken back by its Esc)
-                h = v.P.items.get(a.att.c)
-                crownC = {r['c'].id for k in v.P.crowns() for r in crownCurves(v.P, k)}
-                if h is not None and h.type == 'curve' and h.conn and not any(c.id in crownC for c in edit.curvesWith(v.P, a)):
-                    self.conn_insert = (h, a, a.pos.clone(), (a.att.c, a.att.t), a.attPos.clone() if a.attPos is not None else None)
-                    CT.insertIntoConnector(v.P, h, a); live.touch(v.root, [c.id for c in edit.curvesWith(v.P, a)])   # (S.surfDirty, 7444)
+            # (lot 1.4c: a plain drag of an attached end no longer makes it an anchor of its connector, as the original
+            # did, 5829-5832: the curve that holds an end gets no anchor and keeps its shape; the end slides along it,
+            # ops_gizmo.slide_held)
             if event.ctrl and W.unweldAnchor(v.P, a, sel.items) is not None:   # Ctrl + click on a welded anchor of a selected curve (5826): it comes apart
                 _finish_edit(context, v.root, v.P, self.report, f'Anchor unwelded ({a.id})')
                 return {'FINISHED'}
@@ -523,17 +530,21 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             return {'FINISHED'}
         x0, y0 = self.box0; x1, y1 = event.mouse_region_x, event.mouse_region_y
         bx0, bx1 = min(x0, x1), max(x0, x1); by0, by1 = min(y0, y1), max(y0, y1)
-        if self.from_wall and not (bx1 - bx0 > BOX_MIN_PX or by1 - by0 > BOX_MIN_PX):
+        boxed = is_box(self.view, bx0, by0, bx1, by1)
+        if self.from_wall and not boxed:
             self._pick_hit()                                        # (back near the press: a click on the wall, never a cleared selection)
             select.store(hm, self.sel); context.area.tag_redraw()
             return {'FINISHED'}
-        if not (bx1 - bx0 > BOX_MIN_PX or by1 - by0 > BOX_MIN_PX) and not self.from_wall:
+        if not boxed and not self.from_wall:
             from . import ops_guides                                # (4.2c: a click on a disc's band — behind the walls and meshes; a drag from it still boxes)
             disc = ops_guides.click_on_guide(context, self.view, self.sel, x1, y1, self.add, lines=False)
             if disc is not None:
                 select.store(hm, disc); context.area.tag_redraw()
                 return {'FINISHED'}
-        inside = pick.anchors_in_box(self.view.anchors(self.sel), self.view.project, bx0, by0, bx1, by1) if (bx1 - bx0 > BOX_MIN_PX or by1 - by0 > BOX_MIN_PX) else []
+        inside = pick.anchors_in_box(self.view.anchors(self.sel), self.view.project, bx0, by0, bx1, by1) if boxed else []
+        if inside:                                                  # (lot 1.4c, item 4: only what the view shows, unless X-Ray)
+            with slow.part('box select: what the view shows'):
+                inside = pick.Sight(context, self.view.root, self.view.P, self.view.project).anchors(inside)
         self.sel.box([a.id for a in inside], self.add)
         select.store(hm, self.sel); context.area.tag_redraw()
         return {'FINISHED'}
@@ -569,7 +580,7 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         P = self.view.P; a = self.slide['a']
         snap, pos, att, attPos = self.slide0
         CT.syncRestore(P, snap)
-        a.pos.copy(pos); a.att = Attachment(c=att[0], t=att[1]) if att is not None else None; a.attPos = attPos   # (the slid anchor itself: a connector whose crown was deleted is no crown's)
+        a.pos.copy(pos); a.att = att.copy() if att is not None else None; a.attPos = attPos   # (the slid anchor itself: a connector whose crown was deleted is no crown's)
         CM.markAnchorsDirty(P, [a]); P.rev += 1
 
     def _slide_end(self, context, cancel=False):
@@ -674,6 +685,81 @@ class HAIRMESH_OT_deselect_all(bpy.types.Operator):
     def execute(self, context):
         _root, _P, sel = select.current(context)
         sel.box([], False)
+        select.store(context.scene.hairmesh, sel); select.redraw(context)
+        return {'FINISHED'}
+
+
+ALL_NOUNS = {'anchors': ('anchor', 'anchors'), 'curves': ('curve', 'curves'), 'walls': ('wall', 'walls')}
+
+
+def select_all_text(kind, n, nxt):
+    """the status bar after A: what it selected and what the next A does"""
+    noun = ALL_NOUNS[kind][0 if n == 1 else 1]
+    return f'{n} {noun} selected (all shown)' + (f' · A again: the {nxt}' if nxt else '')
+
+
+ALL_SETTLE = 4                                                      # (the times A completes its kind with what the new selection shows: one group level each)
+
+
+def all_shown(P, sel):
+    """what A goes round with this selection: the anchors and the curves a click could pick (View.anchors, View.curves)
+    and the walls the eye shows (a click picks those, pick.pick_wall)"""
+    from ..core import groups as G
+    shown = G.shownCurves(P, sel.items, sel.anchors, None, None, drawmod.snap_curve)[0]
+    anchors = [a.id for a in edit.anchorList(P, sel.items, sel.anchors, shown={c.id for c in shown})]
+    visible = G.visibleCurves(shown, sel.items) if pick.curves_shown(P) else []   # (the Display's Curves off: no curve is picked)
+    return {'anchors': anchors, 'curves': list(dict.fromkeys(c.ring or c.id for c in visible)),   # (a guide's ring as a click selects it)
+            'walls': [w.id for w in P.surfaces() if edit.isVisible(P, w)]}
+
+
+def kinds_of(P, sel):
+    return {i: getattr(P.items.get(i), 'type', None) for i in sel.items}
+
+
+class HAIRMESH_OT_select_all(bpy.types.Operator):
+    """Select everything of the HairMesh shown, one kind at a time: all the anchors shown, then all the curves, then all the walls, and round again (A with the tool active; never the scene's objects)"""
+    bl_idname = 'hairmesh.select_all'
+    bl_label = 'HairMesh Select All'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    # ours (two users' reports): with the tool active the key is always ours — Blender's Select All would select the
+    # objects, and the tool is left to clear them; with nothing of the HairMesh to select it says so. The close of lot
+    # 1.4c (the owner's request): each A goes on round the kinds shown (core.selection.Selection.cycle_all)
+    @classmethod
+    def poll(cls, context):
+        from . import tool
+        if not (owner.visible(context) and context.mode == 'OBJECT'):
+            return False
+        return not (context.area is not None and context.area.type == 'VIEW_3D' and not tool.is_active(context))
+
+    def execute(self, context):
+        from ..core.selection import nextKind
+        root, P, sel = select.current(context)
+        if P is None:
+            self.report({'INFO'}, 'No HairMesh project in the scene: nothing to select')
+            return {'CANCELLED'}
+        with slow.part('select all'):
+            before = (list(sel.items), list(sel.anchors))
+            got = sel.cycle_all(all_shown(P, sel), kinds_of(P, sel))
+            kind = got[0] if got is not None else 'anchors'
+            shown = all_shown(P, sel)
+            # what is shown depends on the selection (a group in Auto mode shows its curves while something of it is
+            # selected: activeGroups): the kind is completed with what its selection shows, so that the status bar says
+            # what is selected now and what the next A does (the review of the close of lot 1.4c)
+            for _ in range(ALL_SETTLE if got is not None else 0):
+                mine = set(sel.anchors) if kind == 'anchors' else set(sel.items)
+                if set(shown[kind]) <= mine:
+                    break
+                sel.cycle_all(shown, kinds_of(P, sel))
+                shown = all_shown(P, sel)
+        if got is None:
+            self.report({'INFO'}, 'Nothing of the HairMesh is shown')
+            return {'CANCELLED'}
+        if (sel.items, sel.anchors) == before:
+            self.report({'INFO'}, 'Everything shown is selected already')
+            return {'CANCELLED'}
+        n = len(set(shown[kind]) & (set(sel.anchors) if kind == 'anchors' else set(sel.items)))
+        self.report({'INFO'}, select_all_text(kind, n, nextKind(shown, kind)))
         select.store(context.scene.hairmesh, sel); select.redraw(context)
         return {'FINISHED'}
 
@@ -812,6 +898,13 @@ class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
             pass
 
     def modal(self, context, event):
+        try:
+            return self._modal(context, event)
+        except Exception:                                           # (as Select's drag — an error mid-drag must not leave the hint, the connectors or the root held)
+            self.cancel(context)
+            raise
+
+    def _modal(self, context, event):
         if event.type == 'MOUSEMOVE':
             self._drag_move(context, event)
             return {'RUNNING_MODAL'}
@@ -1028,7 +1121,7 @@ class HAIRMESH_OT_delete_now(_ContextualDelete, bpy.types.Operator):
 
 
 class HAIRMESH_OT_select_circle(bpy.types.Operator):
-    """Select anchors and curves with a circle (C): the circle follows the cursor; a left drag selects what it covers (a stroke starting over anchors paints anchors, one starting over a bare stretch of curve paints curves), Shift + drag or a middle drag deselects, the wheel or + / - changes the radius, Esc or a right click leaves"""
+    """Select anchors and curves with a circle (C): the circle follows the cursor; a left drag selects what it covers (a stroke starting over anchors paints anchors, one starting over a bare stretch of curve paints curves), Shift + drag deselects, the middle button turns, pans and zooms the view as usual, the wheel or + / - changes the radius, Esc or a right click leaves"""
     bl_idname = 'hairmesh.select_circle'
     bl_label = 'Circle Select'
     bl_options = {'REGISTER', 'UNDO'}
@@ -1068,13 +1161,19 @@ class HAIRMESH_OT_select_circle(bpy.types.Operator):
             self._circle(context, event)
             if self.painting is not None:
                 self._paint(context, event)
-        elif t in {'LEFTMOUSE', 'MIDDLEMOUSE'} and press:
-            self.deselect = event.shift or t == 'MIDDLEMOUSE'
-            v = self.view; x, y = event.mouse_region_x, event.mouse_region_y
-            inside = pick.anchors_in_circle(v.anchors(self.sel), v.project, x, y, self.radius * v.ui)
+        elif t == 'MIDDLEMOUSE':
+            # the close of lot 1.4c (question 15 of the stop of phase 2b, the owner's answer B): the middle button is
+            # Blender's navigation inside the circle too (turn, Shift: pan, Ctrl: zoom); the circle stays on
+            return {'PASS_THROUGH'}
+        elif t == 'LEFTMOUSE' and press:
+            self.deselect = event.shift
+            v = self.view = View.of(context) or self.view          # (the view as it is now: the middle button may have turned it)
+            x, y = event.mouse_region_x, event.mouse_region_y
+            self.sight = None                                       # (a stroke: the view as it is now)
+            inside = self._sight(context).anchors(pick.anchors_in_circle(v.anchors(self.sel), v.project, x, y, self.radius * v.ui))
             self.painting = 'ANCHORS' if inside else 'CURVES'      # the stroke's kind is decided where it starts
             self._paint(context, event)
-        elif t in {'LEFTMOUSE', 'MIDDLEMOUSE'} and event.value == 'RELEASE':
+        elif t == 'LEFTMOUSE' and event.value == 'RELEASE':
             self.painting = None
         elif t in {'WHEELUPMOUSE', 'NUMPAD_PLUS', 'EQUAL'} and press:
             self.radius = min(500, self.radius + CIRCLE_STEP_PX); self._circle(context, event); self._hud(context)
@@ -1084,13 +1183,22 @@ class HAIRMESH_OT_select_circle(bpy.types.Operator):
             return self._finish(context)
         return {'RUNNING_MODAL'}
 
+    def _sight(self, context):
+        """pick.Sight of this view, built once per stroke (lot 1.4c, item 4: only what the view shows, unless X-Ray)"""
+        sight = getattr(self, 'sight', None)
+        if sight is None:
+            with slow.part('circle select: what the view shows'):
+                sight = self.sight = pick.Sight(context, self.view.root, self.view.P, self.view.project)
+        return sight
+
     def _paint(self, context, event):
         v = self.view; x, y = event.mouse_region_x, event.mouse_region_y; r = self.radius * v.ui
         if self.painting == 'ANCHORS':
-            ids = [a.id for a in pick.anchors_in_circle(v.anchors(self.sel), v.project, x, y, r)]
+            ids = [a.id for a in self._sight(context).anchors(pick.anchors_in_circle(v.anchors(self.sel), v.project, x, y, r))]
             changed = self.sel.circle(anchor_ids=ids, deselect=self.deselect)
         else:
-            ids = [c.id for c in pick.curves_in_circle(v.curves(), v.project, x, y, r)]
+            sight = self._sight(context)
+            ids = [c.id for c in pick.curves_in_circle(v.curves(), v.project, x, y, r) if sight.curve(c, x, y, r)]
             changed = self.sel.circle(curve_ids=ids, deselect=self.deselect)
         if changed:
             self.changed = True
@@ -1170,7 +1278,7 @@ class HAIRMESH_OT_recalc_handles(bpy.types.Operator):
         return _finish_edit(context, root, P, self.report, 'Handles recalculated')
 
 
-FRAME_NEED = 'F frames the HairMesh selection: select anchors, curves, walls or a group first (with nothing of the HairMesh selected F stays Blender\'s)'
+FRAME_NEED = "Numpad . frames the HairMesh selection: select anchors, curves, walls or a group first (with nothing of the HairMesh selected it stays Blender's View Selected)"
 
 
 def frame_why(context):
@@ -1188,7 +1296,7 @@ def frame_why(context):
     if context.area is not None and context.area.type == 'VIEW_3D':
         from . import tool
         if not tool.is_active(context):
-            return 'F frames the HairMesh selection with the HairMesh tool active (Shift+Alt+H)'
+            return 'Numpad . frames the HairMesh selection with the HairMesh tool active (Shift+Alt+H)'
     return None
 
 
@@ -1218,7 +1326,7 @@ def frame_view(context, root, c, r):
 
 
 class HAIRMESH_OT_frame_selection(bpy.types.Operator):
-    """Frame the HairMesh selection (F): the selected anchors, else what is inside the selected curves, walls and groups (their anchors and converted meshes); with nothing of the HairMesh selected F stays Blender's"""
+    """Frame the HairMesh selection (numpad .): the selected anchors, else what is inside the selected curves, walls and groups (their anchors and converted meshes); with nothing of the HairMesh selected the key stays Blender's View Selected"""
     bl_idname = 'hairmesh.frame_selection'
     bl_label = 'HairMesh Frame Selection'
     bl_options = {'REGISTER'}
@@ -1238,13 +1346,13 @@ class HAIRMESH_OT_frame_selection(bpy.types.Operator):
             self.report({'INFO'}, 'Nothing to frame')
             return {'CANCELLED'}
         if context.area is None or context.area.type != 'VIEW_3D' or not frame_view(context, root, *got):
-            self.report({'INFO'}, 'F frames in a 3D View')
+            self.report({'INFO'}, 'Numpad . frames in a 3D View')
             return {'CANCELLED'}
         context.area.tag_redraw()
         return {'FINISHED'}
 
 
-_CLASSES = (HAIRMESH_OT_select, HAIRMESH_OT_deselect_all, HAIRMESH_OT_delete_ask, HAIRMESH_OT_delete_now, HAIRMESH_OT_frame_selection, HAIRMESH_OT_select_curve_anchors, HAIRMESH_OT_move_anchors, HAIRMESH_OT_insert_anchor, HAIRMESH_OT_smooth_drag, HAIRMESH_OT_delete_selected,
+_CLASSES = (HAIRMESH_OT_select, HAIRMESH_OT_select_all, HAIRMESH_OT_deselect_all, HAIRMESH_OT_delete_ask, HAIRMESH_OT_delete_now, HAIRMESH_OT_frame_selection, HAIRMESH_OT_select_curve_anchors, HAIRMESH_OT_move_anchors, HAIRMESH_OT_insert_anchor, HAIRMESH_OT_smooth_drag, HAIRMESH_OT_delete_selected,
             HAIRMESH_OT_select_circle, HAIRMESH_OT_reverse_curves, HAIRMESH_OT_recalc_handles)
 
 

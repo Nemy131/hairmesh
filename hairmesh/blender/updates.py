@@ -166,6 +166,12 @@ def sync(context, repo):
     return bpy.ops.extensions.repo_sync('INVOKE_DEFAULT', repo_directory=repo.directory)
 
 
+# Blender disables an extension before it deletes it (bl_pkg: package_uninstall) and unregister() is the same call
+# for both, so the add-on cannot remove its repository on an uninstall alone, and never does on a disable: it says where
+REMOVE_HINT = ('Uninstalling HairMesh leaves the repository in Blender: remove it in Preferences > Get Extensions > Repositories '
+               '(top right): select HairMesh, click – and choose Remove Repository')
+
+
 def offline_reason():
     if bpy.app.online_access_override:
         return 'Blender was started with --offline-mode: start it without that option to check for updates'
@@ -184,9 +190,8 @@ class HAIRMESH_OT_enable_updates(bpy.types.Operator):
 
     @classmethod
     def description(cls, context, properties):
-        if not online():
-            return 'Turn on Allow Online Access in Preferences > System first: the updates come from the network'
-        return ''                                                   # (Blender's way to say: the docstring)
+        first = 'Turn on Allow Online Access in Preferences > System first: the updates come from the network' if not online() else cls.__doc__
+        return f'{first}.\n{REMOVE_HINT}'
 
     def execute(self, context):
         if not online():

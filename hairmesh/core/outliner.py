@@ -120,6 +120,71 @@ def ordered_roots(P):
     return sorted(P.roots, key=rank)
 
 
+# ---- Move Up / Move Down (ours, lot 1.3b: the original reorders by dragging a row, moveItems 12476 with 'before' /
+# 'after', 12451; here a button and a pie item move the selection one row) ----
+STEP_NONE = 'Select an item in the HairMesh Outliner'
+STEP_PARENTS = 'Select items of one group to move them together'
+STEP_COLUMNS = 'Curves and walls each move in their own column: select one kind'
+STEP_FIRST = 'Already at the top'
+STEP_LAST = 'Already at the bottom'
+
+
+def _rank(P, iid):
+    it = P.items.get(iid)
+    if it is None or it.type != 'group':
+        return 2
+    return -1 if it.importGroup else 0 if it.meshesGroup else 1 if it.guidesGroup else 2
+
+
+def step_target(P, ids, up):
+    """where Move Up (`up`) or Move Down puts the selection `ids`: (the ids to move in their order, the target id,
+    'before' | 'after') for groups.moveItems, or (None, None, the reason). The selection moves past the nearest row
+    beside it that the HairMesh Outliner shows (outliner_rows): inside a group with curves and walls, a curve among the
+    curves and a wall among the walls (the two columns of the pairs), anything else among the other rows, the pairs'
+    block counted as one row; at the root level among the roots of its own rank (ordered_roots: Imported, Meshes and
+    Guides stay first). An item whose group is selected too moves with it; the head and a disc's rings never move.
+    Never out of its group: the first goes no higher, the last no lower."""
+    sel = [i for i in ids if (it := P.items.get(i)) is not None and it.type != 'head' and not getattr(it, 'ring', None)]
+    sel = [i for i in sel if not any(o != i and G.isDescendant(P, i, o) for o in sel)]
+    if not sel:
+        return None, None, STEP_NONE
+    parents = {P.items[i].parent for i in sel}
+    if len(parents) != 1:
+        return None, None, STEP_PARENTS
+    parent = parents.pop()
+    sibs = [i for i in P.childrenOf(parent) if (it := P.items.get(i)) is not None and not getattr(it, 'ring', None)]
+    kinds = {P.items[i].type for i in sibs}
+    two = parent is not None and 'curve' in kinds and 'surface' in kinds
+
+    def column(i):
+        t = P.items[i].type
+        if parent is None:
+            return ('rank', _rank(P, i))
+        return t if two and t in ('curve', 'surface') else 'other'
+    cols = {column(i) for i in sel}
+    if len(cols) != 1:
+        return None, None, STEP_COLUMNS
+    col = cols.pop()
+    units = []                                                      # the rows of that column, in order: lists of ids
+    block = None
+    for i in sibs:
+        c = column(i)
+        if col == 'other' and c in ('curve', 'surface'):
+            if block is None:
+                block = []; units.append(block)
+            block.append(i)
+        elif c == col:
+            units.append([i])
+    chosen = set(sel)
+    at = [k for k, u in enumerate(units) if u[0] in chosen]
+    order = [i for i in sibs if i in chosen]
+    if up:
+        k = next((k for k in range(at[0] - 1, -1, -1) if units[k][0] not in chosen), None)
+        return (order, units[k][0], 'before') if k is not None else (None, None, STEP_FIRST)
+    k = next((k for k in range(at[-1] + 1, len(units)) if units[k][0] not in chosen), None)
+    return (order, units[k][-1], 'after') if k is not None else (None, None, STEP_LAST)
+
+
 def group_has_guides(P, g):
     """groupHasGuides (826): a guide inside the group, at any depth"""
     for iid in g.children:

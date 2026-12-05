@@ -19,9 +19,9 @@ of the N tab. The rows are ordinary layout buttons (an add-on makes no editor):
     color swatch, the Container tag, ⏻ (only while some row carries one: a guide, or a group holding guides,
     8510-8523), the conversion tick, the drop column (Paste while something is cut, else Move here), the eye
     (toggleHide 12071; the eye of a wall hides that wall alone in the live mesh, 1a);
-  - the bar: the name field of the selected item (type to rename, 1d), Reveal (the F of the original), New Group,
-    Rename (the dialog; F2 in the viewport and over the N panel), Cut / Paste (a clipboard on the WindowManager),
-    Delete (hairmesh.delete_selected: groups too, deleteSelected 8106).
+  - the bar: the name field of the selected item (type to rename, 1d; the dialog is F2 in the viewport and over the
+    N panel), Reveal (the F of the original), New Group, Cut / Paste (a clipboard on the WindowManager), Delete
+    (hairmesh.delete_selected: groups too, deleteSelected 8106).
 Groups are selected here and nowhere else, as in the original (U1). The types of phases 4 and 5 (guides, discs,
 modifiers, extras, crowns, caps, fill holes, density, meshes) are plain rows with their icons and the ⏻ of the
 guides, ready for the tools that will make them."""
@@ -249,7 +249,8 @@ class HAIRMESH_OT_outliner_expand(bpy.types.Operator):
 
 
 class HAIRMESH_OT_outliner_reveal(bpy.types.Operator):
-    """Open the groups down to the selected item (F)"""
+    """Open the groups down to the selected item"""
+    # (the button of the Outliner bar: the original's F over its outliner, which the pop-up cannot take, since F frames the selection)
     bl_idname = 'hairmesh.outliner_reveal'
     bl_label = 'Reveal in HairMesh Outliner'
     bl_options = {'REGISTER', 'INTERNAL'}
@@ -286,8 +287,8 @@ def head_eye(root, P):
     drawing on the head stopped, the head stayed on screen). Applied where the eye changes, inside the operator: the
     object's own switches (Blender's H, its outliner) stay the user's"""
     ob = session.head_object(root)
-    if ob is not None and P.head is not None and ob.hide_viewport != (not P.head.visible):
-        ob.hide_viewport = not P.head.visible
+    if ob is not None and P.head is not None and ob.hide_viewport != (not edit.headShown(P)):
+        ob.hide_viewport = not edit.headShown(P)
 
 
 class HAIRMESH_OT_toggle_visible(bpy.types.Operator):
@@ -576,6 +577,46 @@ class HAIRMESH_OT_cycle_guides_mode(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class HAIRMESH_OT_outliner_move(bpy.types.Operator):
+    """Move the selection one row up or down in the HairMesh Outliner, among the items of its group"""
+    bl_idname = 'hairmesh.outliner_move'
+    bl_label = 'Move in HairMesh Outliner'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    up: BoolProperty(name='Up', description='Up (off: down)', default=True, options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        return _poll(context)
+
+    @classmethod
+    def description(cls, context, properties):
+        what = 'Move the selection one row up' if properties.up else 'Move the selection one row down'
+        why = move_refusal(context, properties.up)
+        return f'{what} in the HairMesh Outliner, among the items of its group' + ('.' + chr(10) + why if why else '')
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        ids, target, zone = OL.step_target(P, sel.items, self.up)
+        if ids is None:
+            self.report({'INFO'}, zone)
+            return {'CANCELLED'}
+        moved, msg = G.moveItems(P, ids, target, zone)              # (moveItems 12476 with 'before' / 'after': the parent stays, no lock changes)
+        if msg or not moved:
+            self.report({'INFO'}, msg or 'Nothing to move')
+            return {'CANCELLED'}
+        return ops_groups._finish(context, root, P)
+
+
+def move_refusal(context, up):
+    """why Move Up (`up`) or Move Down would do nothing now (core.outliner.step_target's reason), or None"""
+    root, P, sel = select.current(context)
+    if P is None:
+        return 'No HairMesh project'
+    ids, _t, why = OL.step_target(P, sel.items, up)
+    return None if ids is not None else why
+
+
 class HAIRMESH_OT_outliner_cut(bpy.types.Operator):
     """Mark the selected items (curves, walls, groups) to be pasted into another group"""
     bl_idname = 'hairmesh.outliner_cut'
@@ -619,17 +660,10 @@ class HAIRMESH_OT_outliner_paste(bpy.types.Operator):
         if not ids:
             self.report({'INFO'}, 'Nothing cut')
             return {'CANCELLED'}
-        gid = self.group if self.group >= 0 else None
-        if gid is not None and (gid not in P.items or P.items[gid].type != 'group'):
-            self.report({'ERROR'}, f'No group {self.group} in the project')
+        got = ops_groups.move_into(self, P, ids, self.group, self.with_walls)
+        if got is None:
             return {'CANCELLED'}
-        zone = 'into' if gid is not None else 'root'
-        if self.with_walls:
-            ids = G.itemsToMoveTogether(P, ids, gid, zone)          # U3 (ours): the walls and curves that belong together
-        moved, msg = G.moveItems(P, ids, gid, zone)
-        if msg:
-            self.report({'WARNING'}, msg)
-            return {'CANCELLED'}
+        gid, moved = got
         _set_wm_ids(context.window_manager, 'hairmesh_clipboard', [])
         forget_open_state(context, gid)                             # the model opened the target group (moveItems, 8578): the outliner shows it
         g = select.selected_group(P, sel)
@@ -644,7 +678,7 @@ class HAIRMESH_OT_outliner_paste(bpy.types.Operator):
 
 
 class HAIRMESH_OT_rename_item(bpy.types.Operator):
-    """Rename the selected item (a group, a curve, a wall...): F2 in the viewport and over the N panel while the tool is active, a double click on its name in the outliner, the pencil of the outliner's bar"""
+    """Rename the selected item (a group, a curve, a wall...): F2 in the viewport and over the N panel while the tool is active, a double click on its name in the outliner, the name field of the outliner's bar"""
     bl_idname = 'hairmesh.rename_item'
     bl_label = 'Rename HairMesh Item'
     bl_options = {'REGISTER', 'UNDO'}
@@ -880,6 +914,15 @@ def _name_button(layout, row, hm, text=None):
     return r
 
 
+def _plain_name(layout, row, text):
+    """the head's name: a label where the other rows have their selection button (dimmed when its eye is closed)"""
+    r = layout.row(align=True)
+    r.alignment = 'LEFT'
+    r.active = not row.hidden
+    r.label(text=text, icon=row.icon)
+    return r
+
+
 def _slot(layout, row):
     """the column before the name: the arrow of a group, else the related marker (the orange of OL_REL) or nothing"""
     if row.type == 'group':
@@ -1016,6 +1059,8 @@ def _draw_single(layout, context, row, hm, sel_items, info, lead, width, right_c
     if row.kind == 'root':                                          # the project: its name selects the root level (nothing selected)
         nb = name_lay.row(align=True); nb.alignment = 'LEFT'
         op = nb.operator('hairmesh.select_group', text=lines[0][0], icon=row.icon, emboss=row.selected, depress=row.selected); op.group = -1
+    elif row.kind == 'head':                                        # the head is never part of the HairMesh selection (outliner.select drops it): its name selects nothing
+        nb = _plain_name(name_lay, row, lines[0][0])
     else:
         nb = _name_button(name_lay, row, hm, lines[0][0])
     if inline:                                                      # ours (part 2 of 21/10/2026): why its colour does not show
@@ -1040,12 +1085,12 @@ def _draw_single(layout, context, row, hm, sel_items, info, lead, width, right_c
         if cell[0] is not None:
             cell[0].label(text='')
         n2 = cell[1]; n2.alignment = 'LEFT'
-        if kind == 'more' and row.kind != 'root':                   # the rest of the name: still the name (it selects, it dims with it)
+        if kind == 'more' and row.kind not in ('root', 'head'):     # the rest of the name: still the name (it selects, it dims with it; the head's is a label, _plain_name)
             r = n2.row(align=True); r.alignment = 'LEFT'
             r.active = not (row.hidden or row.mode_hidden or row.pending)
             op = r.operator('hairmesh.select_item', text=ln, icon='BLANK1', emboss=False); op.item = row.id
         else:
-            r = n2.row(align=True); r.alignment = 'LEFT'; r.active = kind == 'more'
+            r = n2.row(align=True); r.alignment = 'LEFT'; r.active = kind == 'more' and not (row.kind == 'head' and row.hidden)
             r.label(text=ln, icon='LINKED' if kind == 'color' and first_color else 'BLANK1')
             first_color = first_color and kind != 'color'
 
@@ -1081,9 +1126,9 @@ def _bar_op(b, idname, icon, ok):
 
 
 def bar_units(popup):
-    """the buttons of the bar: expand / collapse all and reveal, new group, cut and paste, delete — four families, a
-    space between two of them (BAR_GAP) — and undo / redo in the pop-up"""
-    return 6.0 + 3 * BAR_GAP + (2.5 if popup else 0.0)
+    """the buttons of the bar: expand / collapse all and reveal, Move Up / Move Down, new group, cut and paste, delete —
+    five families, a space between two of them (BAR_GAP) — and undo / redo in the pop-up"""
+    return 8.0 + 4 * BAR_GAP + (2.5 if popup else 0.0)
 
 
 def footer_text(P, info):
@@ -1093,7 +1138,7 @@ def footer_text(P, info):
 
 
 def draw_outliner(layout, context, units_x=None, width=None):
-    """the bar (the selected item's name, expand / collapse all, reveal, new group, cut, paste, delete), the rows, the filter and
+    """the bar (the selected item's name, expand / collapse all, reveal, move up / down, new group, cut, paste, delete), the rows, the filter and
     the summary. `width`: the units the dock's rows get (the sidebar's, by default; the tests give one)"""
     root, P, sel = select.current(context)
     rows, info = rows_of(context, P, root) if P is not None else ([], {})
@@ -1138,6 +1183,9 @@ def draw_outliner(layout, context, units_x=None, width=None):
     picked = bool(P is not None and (sel.items or sel.anchors))     # part 1 of the lot ux7: dimmed while there is nothing to act on (they say so when clicked)
     _bar_op(b, 'hairmesh.expand_all', icons.EXPAND_ALL, bool(P is not None and P.groups()))   # (the same button as the Conversion tab's group tree, ours)
     _bar_op(b, 'hairmesh.outliner_reveal', 'ZOOM_SELECTED', picked)
+    b.separator(factor=0.5)
+    _bar_op(b, 'hairmesh.outliner_move', 'TRIA_UP', move_refusal(context, True) is None).up = True
+    _bar_op(b, 'hairmesh.outliner_move', 'TRIA_DOWN', move_refusal(context, False) is None).up = False
     b.separator(factor=0.5)                                         # (G14: joined only within a family — the view's two, New Group, the clipboard's two, Delete)
     b.operator('hairmesh.add_group', text='', icon='ADD')
     b.separator(factor=0.5)
@@ -1194,7 +1242,7 @@ class HAIRMESH_PT_outliner_dock(bpy.types.Panel):
 
 
 _CLASSES = (HAIRMESH_OT_hide_selected, HAIRMESH_OT_hide_unselected, HAIRMESH_OT_reveal_hidden, HAIRMESH_OT_select_item, HAIRMESH_OT_outliner_expand, HAIRMESH_OT_outliner_reveal, HAIRMESH_OT_toggle_visible, HAIRMESH_OT_toggle_guide_power,
-            HAIRMESH_OT_cycle_guides_mode, HAIRMESH_OT_outliner_cut, HAIRMESH_OT_outliner_paste, HAIRMESH_OT_rename_item, HAIRMESH_PT_outliner, HAIRMESH_PT_outliner_dock)
+            HAIRMESH_OT_cycle_guides_mode, HAIRMESH_OT_outliner_move, HAIRMESH_OT_outliner_cut, HAIRMESH_OT_outliner_paste, HAIRMESH_OT_rename_item, HAIRMESH_PT_outliner, HAIRMESH_PT_outliner_dock)
 
 
 def register():

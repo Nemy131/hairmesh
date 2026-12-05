@@ -20,7 +20,7 @@ import bpy
 from bpy.props import EnumProperty, FloatVectorProperty, IntProperty
 from bpy.types import PropertyGroup
 
-from ..core import crowntool as CT, curves as CM, edit, groups as G
+from ..core import crowntool as CT, curves as CM, edit
 from ..core.crown import crownCurves
 from ..core.selection import Selection
 from ..core.vec3 import V3
@@ -38,7 +38,6 @@ HELP = '\n'.join(('Click on the head where the whorl (the back end of the partin
                   'Click them in Select (1), or Shift + right click (the pie) with the crown selected: the parting line, the lower connector, the crown curves.',
                   'Rings 0: taken from the loop step.',
                   'X (it asks first) or Delete: delete the selected crown.'))
-ATTACH = {'root': None, 'anchor': None, 'conn': None}               # the anchor a release left near a connector (checkAttach), for the Attach pie
 
 
 def _poll(context):
@@ -55,18 +54,9 @@ def selected_crown(P, sel):
 
 
 def finish(context, root, P, sel, report, msg, touch=None):
-    """the end of a crown edit: the selection, the panels (onSelChange), one undo step (the frame's sync inside
-    save_project, D4.8), the preview"""
-    select.store(context.scene.hairmesh, sel)
-    G.panelsRendered(P, sel.items[len(sel.items) - 1] if sel.items else None)
-    CM.rebuild_dirty(P)
-    session.save_project(root, P)
-    live.touch(root, touch if touch is not None else crown_curve_ids(P))
-    live.update(context, root)
-    select.redraw(context)
-    if msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
+    """the end of a crown edit (select.finish: the selection, the panels, one undo step — the frame's sync inside
+    save_project, D4.8 —, the preview), with the locks of the crown's curves rebuilt, or those of `touch`"""
+    return select.finish(context, root, P, sel, report, msg, touch=touch if touch is not None else crown_curve_ids(P))
 
 
 def crown_curve_ids(P, k=None):
@@ -84,7 +74,12 @@ def make_crown(context, root, P, target, normal, report):
     hm = context.scene.hairmesh
     sel = select.load(hm).prune(P)
     CM.rebuild_dirty(P)
-    k, msg = CT.createCrown(P, sel, target, normal, sym=hm.crown_sym, head_shown=pick.head_visible(root))
+    shown = pick.head_visible(root)
+    # (lot 1.3d, the owner's decision of 22/11/2026: the original's fit where it lands near the example's proportion, else
+    # one that starts at the head's size — a head in metres got a crown many times its size; with the head hidden, the
+    # reference scaled to the head)
+    k, msg = CT.createCrown(P, sel, target, normal, sym=hm.crown_sym, head_shown=shown, s0=CT.fitStart(P, shown),
+                            bare=CT.fitSeed(P) if P.head is not None else 1)
     return finish(context, root, P, sel, report, msg, touch=crown_curve_ids(P, k))
 
 
@@ -192,6 +187,9 @@ class HAIRMESH_OT_crown_add_curve(bpy.types.Operator):
         if c is None:
             self.report({'INFO'}, 'The crown needs two crown curves at least')
             return {'CANCELLED'}
+        from ..core.crown import symOn
+        if symOn(k):                                                # (lot 1.1.2, item 3: the new curve is not mirrored)
+            msg = f'{msg}. {CT.NO_MIRROR}'
         return finish(context, root, P, sel, self.report, msg, touch=crown_curve_ids(P, k))
 
 
@@ -287,73 +285,42 @@ class HAIRMESH_MT_crown_sym(bpy.types.Menu):
 
     def draw(self, context):
         pie = self.layout.menu_pie()
-        op = pie.operator('hairmesh.crown_symmetric', text='Left (+X) → Right (−X)', icon='MOD_MIRROR'); op.master = 1
+        op = pie.operator('hairmesh.crown_symmetric', text='Left (+X) → Right (−X)', icon='MOD_MIRROR'); op.master = 1   # (crowntool.SIDE_PIE: the notice of Apply Symmetry quotes it)
         op = pie.operator('hairmesh.crown_symmetric', text='Right (−X) → Left (+X)', icon='MOD_MIRROR'); op.master = -1
 
 
-# ---------------- the connectors (checkAttach's pie, detachFromConnector) ----------------
+# ---------------- attached ends (attach.attachTip, detachFromConnector) ----------------
 
-def ask_attach(root, a, conn):
-    ATTACH.update(root=root.name, anchor=a.id, conn=conn.id)
-
-
-class HAIRMESH_OT_crown_attach(bpy.types.Operator):
-    """Attach the curve's end to the connector: it becomes an anchor of the connector (drag it to reshape the connector, Ctrl + drag slides it along, Ctrl + click detaches)"""
-    bl_idname = 'hairmesh.crown_attach'
-    bl_label = 'Attach to the Connector'
-    bl_options = {'REGISTER', 'UNDO'}
+class HAIRMESH_OT_attach_end(bpy.types.Operator):
+    """Attach the curve's end to the curve: it sits on it and follows it, the curve keeps its shape (Ctrl + drag slides it along, Ctrl + click detaches)"""
+    bl_idname = 'hairmesh.attach_end'
+    bl_label = 'Attach the End to the Curve'
+    bl_options = {'REGISTER', 'UNDO', 'INTERNAL'}                   # (the release of a dragged end over a curve does it, ops_gizmo.attach_on_release: this is its non-modal form)
 
     anchor: IntProperty(name='Anchor', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
-    connector: IntProperty(name='Connector', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
+    curve: IntProperty(name='Curve', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
         return _poll(context)
 
     def execute(self, context):
+        from ..core import attach as AT
         root, P, sel = select.current(context)
-        aid = self.anchor if self.anchor >= 0 else ATTACH['anchor']; cid = self.connector if self.connector >= 0 else ATTACH['conn']
-        ATTACH.update(root=None, anchor=None, conn=None)
-        a = P.anchors.get(aid) if aid is not None else None; conn = P.items.get(cid) if cid is not None else None
-        if a is None or conn is None or conn.type != 'curve' or not conn.conn:
-            return {'CANCELLED'}
+        a = P.anchors.get(self.anchor); c = P.items.get(self.curve)
         CM.rebuild_dirty(P)
-        before = [c.id for c in edit.curvesWith(P, a)]
-        msg = CT.connectToConnector(P, a, conn)
-        return finish(context, root, P, sel, self.report, msg, touch=before + [conn.id])
-
-
-class HAIRMESH_OT_attach_dismiss(bpy.types.Operator):
-    """Leave the anchor where it is, not attached to the connector"""
-    bl_idname = 'hairmesh.attach_dismiss'
-    bl_label = "Don't Attach"
-    bl_options = {'INTERNAL'}                                       # (nothing changes: no undo step)
-
-    def execute(self, context):
-        ATTACH.update(root=None, anchor=None, conn=None)
-        return {'FINISHED'}
-
-
-class HAIRMESH_MT_attach_pie(bpy.types.Menu):
-    """Attach the dragged curve end to this crown connector"""
-    bl_idname = 'HAIRMESH_MT_attach_pie'
-    bl_label = 'Near a Crown Connector'
-
-    def draw(self, context):
-        pie = self.layout.menu_pie()
-        root = session.find_root(context)
-        P = session.get_project(root) if root is not None else None
-        conn = P.items.get(ATTACH['conn']) if P is not None and ATTACH['conn'] is not None else None
-        if conn is None:
-            pie.label(text='The connector is gone', icon='INFO')
-            return
-        pie.operator('hairmesh.attach_dismiss', text="Don't Attach", icon='X')   # (G5: W no, E yes)
-        op = pie.operator('hairmesh.crown_attach', text=f'Attach to {conn.name}', icon='CONSTRAINT')
-        op.anchor = ATTACH['anchor']; op.connector = conn.id
+        if a is None or c is None or c.type != 'curve':
+            return {'CANCELLED'}
+        if c not in AT.targets(P, a):
+            self.report({'INFO'}, AT.refusal(P, a, c) or AT.NOT_END)
+            return {'CANCELLED'}
+        before = [x.id for x in edit.curvesWith(P, a)]
+        msg = AT.attachTip(P, a, c)
+        return finish(context, root, P, sel, self.report, msg, touch=before)
 
 
 class HAIRMESH_OT_crown_detach(bpy.types.Operator):
-    """Detach from the connector: the curve gets an anchor of its own at the same spot (the connector keeps its shape); an attached anchor just lets go. A crown curve stays on its connector"""
+    """Detach from the connector or from the curve that holds the end: on a connector, the curve gets an anchor of its own at the same spot (the connector keeps its shape); an attached end just lets go. A crown curve stays on its connector"""
     bl_idname = 'hairmesh.crown_detach'
     bl_label = 'Detach from the Connector'
     bl_options = {'REGISTER', 'UNDO'}
@@ -369,7 +336,7 @@ class HAIRMESH_OT_crown_detach(bpy.types.Operator):
         aid = self.anchor if self.anchor >= 0 else (sel.anchors[len(sel.anchors) - 1] if sel.anchors else None)
         a = P.anchors.get(aid) if aid is not None else None
         if a is None:
-            self.report({'INFO'}, 'Select an anchor on a connector first')
+            self.report({'INFO'}, 'Select an attached end or an anchor on a connector first')
             return {'CANCELLED'}
         CM.rebuild_dirty(P)
         before = [c.id for c in edit.curvesWith(P, a)]
@@ -378,6 +345,14 @@ class HAIRMESH_OT_crown_detach(bpy.types.Operator):
             self.report({'INFO'}, CT.STAYS)                         # (7907)
             return {'CANCELLED'}
         return finish(context, root, P, sel, self.report, msg, touch=before)
+
+
+def detach_label(P, a, short=False):
+    """the anchor pie's item for crown_detach: an end held by a curve that is no connector comes off the curve"""
+    if short:
+        return 'Detach'
+    h = P.items.get(a.att.c) if a.att is not None else None
+    return 'Detach from the Curve' if h is not None and not h.conn else 'Detach from the Connector'
 
 
 def detach_offered(P, a):
@@ -485,12 +460,10 @@ def register():
 
 
 def unregister():
-    ATTACH.update(root=None, anchor=None, conn=None)
     del bpy.types.WindowManager.hairmesh_crown
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
 
 
-CLASSES = (HAIRMESH_OT_attach_dismiss, HairMeshCrownProps, HAIRMESH_OT_crown_tool, HAIRMESH_OT_crown_create, HAIRMESH_OT_crown_add_curve, HAIRMESH_OT_crown_select,
-           HAIRMESH_OT_crown_symmetric, HAIRMESH_OT_crown_sym_ask, HAIRMESH_MT_crown_sym, HAIRMESH_OT_crown_attach, HAIRMESH_MT_attach_pie,
-           HAIRMESH_OT_crown_detach)
+CLASSES = (HairMeshCrownProps, HAIRMESH_OT_crown_tool, HAIRMESH_OT_crown_create, HAIRMESH_OT_crown_add_curve, HAIRMESH_OT_crown_select,
+           HAIRMESH_OT_crown_symmetric, HAIRMESH_OT_crown_sym_ask, HAIRMESH_MT_crown_sym, HAIRMESH_OT_attach_end, HAIRMESH_OT_crown_detach)

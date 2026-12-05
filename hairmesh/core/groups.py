@@ -434,7 +434,7 @@ def stepOff(P, g):
 
 def detachGroup(P, g):
     """port of detachGroup (4272): the curves of the group welded to curves of other groups get anchors of their own
-    there (welds inside the group stay); ends attached to another group's crown connector are let go too. Returns
+    there (welds inside the group stay); ends attached to a curve of another group are let go too. Returns
     (shared anchors detached, ends let go), or None when the group is not welded to other groups (the toast
     "<name> isn't welded to other groups"). The caller marks the surfaces dirty and clears the anchor selection."""
     inside = curvesIn(P, g)
@@ -740,8 +740,10 @@ def activeGroups(P, sel_items=(), sel_anchors=(), drawing=None, active_group=Non
 
 def looseCurveIds(P):
     """port of looseCurveIds (hair-modeler.clean.html:16451, 1.0.2): free curves — joined to no wall and no modifier,
-    not a connector, a junction, a disc ring or a crown curve, with no attached anchor, and not covered (`covered`:
-    every segment of it lies on a service curve of a wall)"""
+    not a connector, a junction, a disc ring or a crown curve, and not covered (`covered`: every segment of it lies on a
+    service curve of a wall). The original also left out a curve with an attached anchor, which only the crown's curves
+    had; since lot 1.4c any curve end may be attached (core/attach.py), and the crown's curves are left out by
+    crownCurves already"""
     from .crown import crownCurves
     used = set()
     for it in P.items.values():
@@ -765,7 +767,7 @@ def looseCurveIds(P):
         return len(c.anchors) > 1 and all(frozenset((c.anchors[k].id, a.id)) in onWall for k, a in enumerate(c.anchors[1:]))
     out = set()
     for c in P.curves():
-        if c.id not in used and not c.ring and not c.conn and not c.junc and not any(a.att is not None for a in c.anchors) and not covered(c):
+        if c.id not in used and not c.ring and not c.conn and not c.junc and not covered(c):
             out.add(c.id)
     return out
 
@@ -798,12 +800,12 @@ def selectedGroup(P, sel_items):
 
 def targetGroup(P, sel_items):
     """port of targetGroup (6748): the id of the group new curves go into — the last selected item itself when it
-    is a group, else its parent group; None at the root level (the isolated group of the original is not ported)."""
-    if not sel_items:
-        return None
-    it = P.items.get(sel_items[len(sel_items) - 1])
+    is a group, else its parent group; with nothing selected (or the head), the isolated group (6750 of 1.0.3: new
+    curves go into it), else None: the root level."""
+    it = P.items.get(sel_items[len(sel_items) - 1]) if sel_items else None
     if it is None or it.type == 'head':
-        return None
+        g = P.iso.get('group') if P.iso is not None else None
+        return g if g is not None and g in P.items else None
     return it.id if it.type == 'group' else it.parent
 
 
@@ -820,13 +822,13 @@ def hiddenCrownCurves(P):
     """ours (lot 4.8b): the curves of the crowns whose eye is off. The crown's connectors and curves are its siblings in
     the group, so the eye of the crown alone leaves them to the group's mode; a curve another shown crown uses stays"""
     from .crown import crownCurves
-    from .edit import isVisible
+    from .edit import eyesOpen
     ks = P.of_type('crown')
-    if all(isVisible(P, k) for k in ks):
+    if all(eyesOpen(P, k) for k in ks):
         return set()
     gone = set(); kept = set()
     for k in ks:
-        into = kept if isVisible(P, k) else gone
+        into = kept if eyesOpen(P, k) else gone
         into.update((k.part, k.low))
         into.update(r['c'].id for r in crownCurves(P, k))
     return gone - kept

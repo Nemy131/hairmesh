@@ -33,6 +33,7 @@ from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import deferred, draw as drawmod, live, modal_keys, owner, pick, select, session
 from .coords import f32, field_same
+from .drag import DragModal
 from .ops_draw import NAV_EVENTS
 from .ops_select import PICK_CURVE_PX, View
 from .props import GUIDE_MODES, add_unit_twins
@@ -81,7 +82,7 @@ def shown_guides(P, sel):
 def ring_under(P, guides, x, y, project, radius):
     """the ring of a shown disc within `radius` px of (x, y) (pickCurve over the rings: they are not in shownCurves), or
     None"""
-    rings = [c for g in guides if g.kind == 'disc' for c in discRings(P, g) if len(c.samples) >= 2]
+    rings = [c for g in guides if g.kind == 'disc' for c in discRings(P, g) if len(c.samples) >= 2] if pick.curves_shown(P) else []   # (pickCurve 8433: nothing with the Display's Curves off)
     ch = pick.pick_curve(rings, project, x, y, radius) if rings else None
     return ch['curve'] if ch is not None else None
 
@@ -134,16 +135,8 @@ def touch_guide(root, P, g, before=()):
 
 
 def _finish(context, root, P, sel, report, msg, touch=None):
-    select.store(context.scene.hairmesh, sel)
-    G.panelsRendered(P, sel.items[len(sel.items) - 1] if sel.items else None)   # onSelChange (11491): the outliner re-rendered
-    session.save_project(root, P)
-    if touch is not None:
-        live.touch(root, touch)
-    live.update(context, root)
-    select.redraw(context)
-    if msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
+    """the end of a guide edit (select.finish; the curves a guide leaves dirty are the frame's to sample)"""
+    return select.finish(context, root, P, sel, report, msg, touch=touch, rebuild=False)
 
 
 def disc_excl_click(context, root, P, sel, iid, report):
@@ -195,11 +188,12 @@ class HAIRMESH_OT_set_guide_mode(bpy.types.Operator):
 
 # ---------------- the line, the disc's click, a click on a guide ----------------
 
-class HAIRMESH_OT_guide_tool(bpy.types.Operator):
+class HAIRMESH_OT_guide_tool(DragModal, bpy.types.Operator):
     """Drag a line across the selected curves (Line), click on the hair (NURBS Disc) or draw a loop (Pencil); a click on a guide makes it the active one"""
     bl_idname = 'hairmesh.guide_tool'
     bl_label = 'HairMesh Guides'
     bl_options = {'REGISTER', 'UNDO'}
+    OVERLAY = 'gline'                                               # (6011: the dashed line of the Line mode)
 
     @classmethod
     def poll(cls, context):
@@ -215,38 +209,11 @@ class HAIRMESH_OT_guide_tool(bpy.types.Operator):
         if hm.guide_mode == 'PENCIL':
             return {'PASS_THROUGH'}                                 # (the Pencil's own keymap item, hairmesh.guide_pencil, takes it)
         self.view = v; self.add = event.shift or event.ctrl; self.shift = event.shift
-        self.x0, self.y0 = event.mouse_region_x, event.mouse_region_y
-        drawmod.overlay = ('gline', self.x0, self.y0, self.x0, self.y0)
-        context.window_manager.modal_handler_add(self)
         line = hm.guide_mode == 'LINE'
-        live.header(context.area, 'HairMesh Guides (Line)' if line else 'HairMesh Guides (NURBS Disc)', LINE_KEYS if line else DISC_KEYS)
-        return {'RUNNING_MODAL'}
+        return self.drag_begin(context, event, 'HairMesh Guides (Line)' if line else 'HairMesh Guides (NURBS Disc)', LINE_KEYS if line else DISC_KEYS)
 
-    def _end(self, context):
-        drawmod.overlay = None
-        live.header(context.area, None)
-        if context.area is not None:
-            context.area.tag_redraw()
-
-    def cancel(self, context):
-        self._end(context)                                          # (the window closed, a file loaded: the stroke goes)
-
-    def modal(self, context, event):
-        x, y = event.mouse_region_x, event.mouse_region_y
-        if event.type == 'MOUSEMOVE':
-            if context.scene.hairmesh.guide_mode == 'LINE':
-                drawmod.overlay = ('gline', self.x0, self.y0, x, y)    # (6011: the dashed line of the Line mode)
-                context.area.tag_redraw()
-            return {'RUNNING_MODAL'}
-        if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-            self._end(context)
-            return self._release(context, x, y)
-        if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
-            self._end(context)
-            return {'CANCELLED'}
-        if event.type in NAV_EVENTS:
-            return {'PASS_THROUGH'}
-        return {'RUNNING_MODAL'}
+    def _follows(self, context):
+        return context.scene.hairmesh.guide_mode == 'LINE'          # (the disc is placed by a click: no line follows the pointer)
 
     def _release(self, context, x, y):
         v = self.view; P = v.P; hm = context.scene.hairmesh; root = v.root

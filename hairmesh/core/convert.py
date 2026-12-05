@@ -4,14 +4,14 @@
 """Conversion of locks into meshes (hair-modeler.clean.html:8466-9152, 9153-9190, 9312-9360): the lock grid,
 gradual tips, caps, seams, Merge shared trunks, the mesh of one group and the Convert button."""
 import math
+from math import cos as _cos, sin as _sin, hypot
 from dataclasses import dataclass, field
 
 from . import model as M
 from .curves import juncLine, rebuildCurve
-from .fdlibm import cos as _cos, sin as _sin
 from .geom import faceCenter, faceNormal
 from .hairmesh_io import defaultStep
-from .js import at, clamp, includes, index_of, js_hypot, js_max, js_min, js_or, js_sign, nullish, to_int32, truthy
+from .js import at, clamp, includes, index_of, js_max, js_min, js_or, js_sign, nullish, to_int32, truthy
 from .raycast import Box3
 from .rowbase import convOf, settings_conv
 from .rows import tailMates
@@ -223,7 +223,7 @@ def bevelEnd(rows, p):
     rd = clamp(nullish(p.get('round'), 1), 0, 1); out = list(rows)
     for i in range(1, n + 1):
         f = i / n; th = f * math.pi / 2
-        a = rd * _sin(th) + (1 - rd) * f; b = rd * (1 - _cos(th)) + (1 - rd) * f   # along / inwards (fdlibm sin/cos = V8's)
+        a = rd * _sin(th) + (1 - rd) * f; b = rd * (1 - _cos(th)) + (1 - rd) * f   # along / inwards
         out.append([q.clone().addScaledVector(d, s * a).addScaledVector(inw[j], b) for j, q in enumerate(E)])
     return out
 
@@ -672,7 +672,7 @@ def lockQuery(G, p):
             if (yi > py) != (yj > py) and px < (xj - xi) * (py - yi) / (yj - yi) + xi:
                 inside = not inside
             ex = xi - xj; ey = yi - yj; l2 = ex * ex + ey * ey; s = clamp(((px - xj) * ex + (py - yj) * ey) / l2, 0, 1) if l2 > 0 else 0
-            d = js_hypot(xj + ex * s - px, yj + ey * s - py)
+            d = hypot(xj + ex * s - px, yj + ey * s - py)
             if d < dmin and l2 > 0:
                 dmin = d; sg = 1 if area > 0 else -1; en = [ey * sg, -ex * sg]   # outward edge normal
             j = i
@@ -1178,10 +1178,43 @@ def mirrorPt(P, p, axis):
     q = p.clone(); setattr(q, axis, 2 * getattr(P.S.center, axis) - getattr(q, axis)); return q
 
 
+def planeEps(P):
+    """the distance within which a point lies in the mirror plane: applySymmetry's (cpA, 14092: an anchor that close is
+    shared by both halves)"""
+    return P.S.scale * 1e-4
+
+
+def curveOnPlane(P, c, axis):
+    """ours (lot 1.4c): a curve lying in the mirror plane — anchors, every one within planeEps of S.center[axis], and no
+    handle override with a component on the axis (one bends the curve out of the plane: its mirror is another arc).
+    Apply Symmetry does not copy it (the mirrored side's walls and modifiers use it), the live mirror does not draw its
+    copy on top of it"""
+    if c is None or not c.anchors:
+        return False
+    c0 = getattr(P.S.center, axis); eps = planeEps(P)
+    if any(abs(getattr(a.pos, axis) - c0) >= eps for a in c.anchors):
+        return False
+    return all(abs(getattr(v, axis)) < eps for o in c.ovr.values() for v in (o.in_, o.out) if v is not None)
+
+
+def wallOnPlane(P, s, axis):
+    """ours (lot 1.4c): a wall whose two curves lie in the mirror plane (curveOnPlane): not copied by Apply Symmetry,
+    not mirrored in the live preview"""
+    return curveOnPlane(P, P.items.get(s.a), axis) and curveOnPlane(P, P.items.get(s.b), axis)
+
+
 def mirrorData(P, data, axis):
-    # port of mirrorData (hair-modeler.clean.html:9184): the mirrored half as a separate piece
+    # port of mirrorData (hair-modeler.clean.html:9184): the mirrored half as a separate piece. Ours (lot 1.4c): a face
+    # whose every vertex lies in the plane (a flat wall between two curves in it) is not mirrored onto itself, and the
+    # mirrored half keeps only the vertices its faces use; with no such face, the original's half
     n = len(data.pos)
-    return M.MeshData(pos=[*data.pos, *(mirrorPt(P, p, axis) for p in data.pos)], faces=[*data.faces, *([i + n for i in f][::-1] for f in data.faces)])
+    c0 = getattr(P.S.center, axis); eps = planeEps(P)
+    on = [abs(getattr(p, axis) - c0) < eps for p in data.pos]
+    keep = [f for f in data.faces if not all(on[i] for i in f)]
+    if len(keep) == len(data.faces):
+        return M.MeshData(pos=[*data.pos, *(mirrorPt(P, p, axis) for p in data.pos)], faces=[*data.faces, *([i + n for i in f][::-1] for f in data.faces)])
+    used = sorted({i for f in keep for i in f}); at = {i: n + k for k, i in enumerate(used)}
+    return M.MeshData(pos=[*data.pos, *(mirrorPt(P, data.pos[i], axis) for i in used)], faces=[*data.faces, *([at[i] for i in f][::-1] for f in keep)])
 
 
 def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):

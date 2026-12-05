@@ -31,7 +31,7 @@ import traceback
 from typing import Any
 
 import bpy
-from bpy.props import EnumProperty, FloatProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 
 from ..core import anchorbrush as AB, brush as BR, curves as CM, edit, effects as E, groups as G, lockdraw as LD, rib as RB, tube as TB
@@ -51,13 +51,19 @@ HINTS = {
     'THICK': 'LMB paints the intensity (orange fatter, blue thinner), Ctrl inverted, Ctrl+Alt erases, Shift smooths',
     'TWIST': 'LMB paints the twist (green clockwise, pink counterclockwise), Ctrl the other way, Ctrl+Alt erases, Shift smooths',
     'TIP': 'LMB paints where the density works, Ctrl erases, Shift smooths',
+    'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
+    'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + drag erases inside it',
     'ANCHOR': 'LMB drags the anchors under the circle, Shift smooths, Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors'}
 UNDO = {'ANCHOR': 'HairMesh Brush'}
+MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
+MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
 KEYS_HINT = '[ ] or F radius · Shift+F hardness · Ctrl + right drag both · Esc ends'
 PAINT_KEYS = {'MASK': ((('LMB',), 'Paint the Mask'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
               'THICK': ((('LMB',), 'Paint the Intensity'), (('Ctrl',), 'Inverted'), (('Ctrl', 'Alt'), 'Erase'), (('Shift',), 'Smooth')),
               'TWIST': ((('LMB',), 'Paint the Twist'), (('Ctrl',), 'The Other Way'), (('Ctrl', 'Alt'), 'Erase'), (('Shift',), 'Smooth')),
               'TIP': ((('LMB',), 'Paint the Density'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
+              'EVEN': ((('LMB',), 'Paint Even Loops'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
+              'SHELL': ((('LMB',), 'Paint the Stretch'), (('Ctrl',), 'Erase'), (('Shift', 'LMB Drag'), 'Lasso'), (('Shift', 'Ctrl', 'LMB Drag'), 'Lasso Erase')),
               'ANCHOR': ((('LMB',), 'Drag the Anchors'), (('Shift',), 'Smooth'), (('Ctrl',), 'Inflate'), (('Ctrl', 'Alt'), 'Shrink'))}
 BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hardness'), (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))
 RADIAL_KEYS = ((('Ctrl',), 'Snap'), (('Shift',), 'Precision'), (('LMB', 'Enter'), 'Keep It'), (('RMB', 'Esc'), 'Put It Back'))
@@ -91,6 +97,13 @@ class HairMeshBrushProps(PropertyGroup):
     brush_thick_intensity: FloatProperty(name='Intensity', description='-100% thinner (to a point) … +100% twice as thick; 0 paints nothing', min=-1.0, max=1.0, default=0.0, subtype='FACTOR')
     brush_twist_strength: FloatProperty(name='Strength', description='-100% counterclockwise … +100% clockwise (by the twist angle at 100%)', min=-1.0, max=1.0, default=0.5, subtype='FACTOR')
     brush_tip_strength: FloatProperty(name='Strength', description='How much a stroke paints where the density works', min=0.0, max=1.0, default=1.0, subtype='FACTOR')
+    brush_even_strength: FloatProperty(name='Strength', description='How much a stroke paints where the loops are evened out', min=0.0, max=1.0, default=1.0, subtype='FACTOR')   # (S.evenBrush.strength, 9809)
+    brush_shell_strength: FloatProperty(name='Strength', description='How much a stroke paints the stretch the proxy shell covers', min=0.0, max=1.0, default=1.0, subtype='FACTOR')   # (S.shellBrush.strength, 9814)
+    brush_shell_through: BoolProperty(name='Paint Through (Hidden Walls Too)', description='Paint also the walls hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)   # (S.shellBrush.through, 10834)
+    # (ours, lot 1.3d, the owner's request: the Density's and the Even's own Paint Through, as the Shell's; one per brush,
+    # like their Strengths — the two brushes paint different modifiers, and one switch would change the other unseen)
+    brush_tip_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
+    brush_even_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
@@ -203,6 +216,16 @@ def why_off(context, kind, weight=None):
         if not P.of_type('tip'):
             return 'Add a Density first (Modifiers tab > Topology > Density)'
         return None
+    if kind == 'EVEN':
+        if not P.of_type('even'):
+            return 'Add Even Loops first (Modifiers tab > Topology > Even)'
+        return None
+    if kind == 'SHELL':                                             # (shellBrushOn 10327: a shell not converted)
+        if not P.of_type('shell'):
+            return 'Add a proxy shell first (Modifiers tab > Topology > Shell)'
+        if all(getattr(k, 'baked', False) for k in P.of_type('shell')):
+            return 'Every proxy shell is converted: Back to Painting on its sheet paints one again'
+        return None
     if kind in ('ANCHOR', 'LOCK'):
         return None
     if kind == 'RIB':                                               # (ribBrushOn 6916: not in the Draw, a flat lock selected)
@@ -228,7 +251,7 @@ def _still_on(op, context):
     if STATE.get('op') is not op or context.scene.hairmesh.subtool != op.subtool_start:
         return False                                                # (ours: the brushes work from the D's Modifiers tab with any sub-tool; picking another sub-tool ends them)
     p = prefs.get(bpy.context)
-    if op.kind in ('WEIGHT', 'TIP') and p is not None and p.menu_tab != 'MODIFIERS':
+    if op.kind in ('WEIGHT', *MASK_KINDS) and p is not None and p.menu_tab != 'MODIFIERS':
         return False                                                # (the tab stays in the preferences with the D closed: only moving to another tab ends the brush; the anchor brush is its sub-tool, whatever the tab)
     if op.kind == 'RIB' and p is not None and p.menu_tab != 'SELECTION':
         return False                                                # (1.1f: the ribbons' brushes are on the curve's sheet, the Selection tab)
@@ -241,7 +264,7 @@ def _still_on(op, context):
     pp = context.scene.hairmesh_profile
     if op.kind == 'WEIGHT' and (pp.mod_tab != 'EXTRA' or not context.scene.hairmesh.live_preview):
         return False                                                # (the preview off: no surface on screen to paint, paintMask's t.obj.visible)
-    if op.kind == 'TIP' and (pp.mod_tab != 'TOPOLOGY' or getattr(context.scene.hairmesh_topo, 'topo_tab', 'DENSITY') != 'DENSITY'):
+    if op.kind in MASK_KINDS and (pp.mod_tab != 'TOPOLOGY' or getattr(context.scene.hairmesh_topo, 'topo_tab', 'DENSITY') != MASK_TAB[op.kind]):
         return False
     if bpy.data.objects.get(op.root_name) is None:
         return False
@@ -314,6 +337,43 @@ def popup_rect(context, region):
         return None
 
 
+def over_popup(op, context, mx, my):
+    """whether the pointer (window pixels) is over the pop-up that started the session `op` (op.popup: the D, which
+    stays open under the modal): what the cursor is over there is the pop-up's — a line of a list, a slider, a button
+    — never the session's. A pop-up that closed is forgotten (op.popup = None)"""
+    if op.popup is None:
+        return False
+    r = popup_rect(context, op.popup)
+    if r is None:
+        op.popup = None
+        return False
+    x, y, w, h = r
+    return x <= mx < x + w and y <= my < y + h
+
+
+def in_viewport(win, area, call):
+    """call() with the context of the 3D viewport whose window and area have these pointers, if it is still there (a
+    timer has no context of its own: an armed session starts from one)"""
+    for w in bpy.context.window_manager.windows:
+        if w.as_pointer() != win:
+            continue
+        for a in w.screen.areas:
+            if a.as_pointer() == area and a.type == 'VIEW_3D':
+                r = next(x for x in a.regions if x.type == 'WINDOW')
+                with bpy.context.temp_override(window=w, area=a, region=r):
+                    call()
+
+
+def painting_through(context, kind):
+    """the Density's (TIP) or the Even's (EVEN) Paint Through is on (lot 1.3d)"""
+    bp = props(context)
+    return bool(bp.brush_even_through if kind == 'EVEN' else bp.brush_tip_through)
+
+
+def through_hint(context, kind):
+    return 'Paint Through is on: the locks hidden from the view are painted too. ' if painting_through(context, kind) else ''
+
+
 class HAIRMESH_OT_brush(bpy.types.Operator):
     """Paint with the brush in the viewport (the button again, or Esc, ends it): LMB paints, Shift smooths, Ctrl erases (thickness / twist: Ctrl inverts, Ctrl+Alt erases); [ ] or F the radius, Shift+F the hardness, Ctrl + right drag both"""
     bl_idname = 'hairmesh.brush'
@@ -321,7 +381,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     bl_options = {'REGISTER'}                                       # (each stroke pushes its own undo step: _end_stroke)
 
     kind: EnumProperty(name='Brush', items=(('WEIGHT', 'Weight', 'The Extras: Mask, Thickness, Twist', 0), ('TIP', 'Density', 'Where a Density works', 1), ('ANCHOR', 'Anchors', 'The anchors under the circle', 2),
-                                            ('RIB', 'Flat Lock', 'The weights of the selected flat locks: Extrude, Offset, Glue', 3), ('LOCK', 'Lock Width', "The Draw's Lock mode: the circle of the next point's width", 4)), default='WEIGHT', options={'SKIP_SAVE'})
+                                            ('RIB', 'Flat Lock', 'The weights of the selected flat locks: Extrude, Offset, Glue', 3), ('LOCK', 'Lock Width', "The Draw's Lock mode: the circle of the next point's width", 4),
+                                            ('EVEN', 'Even Loops', 'Where an Even Loops works', 5), ('SHELL', 'Proxy Shell', 'The stretch a proxy shell covers', 6)), default='WEIGHT', options={'SKIP_SAVE'})
     weight: EnumProperty(name='Paints', items=[(k, NAMES[k], '', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK', options={'SKIP_SAVE'})
     rib: EnumProperty(name='Section', items=[(k, RIB_NAMES[k], '', i) for i, k in enumerate(RIB_KIND_OF)], default='EXT', options={'SKIP_SAVE'})
 
@@ -339,7 +400,12 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if properties.kind == 'ANCHOR':
             return 'Shape the curves with the Brush: ' + HINTS['ANCHOR'] + '. ' + KEYS_HINT
         if properties.kind == 'TIP':
-            return 'Paint with the Density Brush: ' + HINTS['TIP'] + '. With Density modifiers selected only their locks are painted. ' + KEYS_HINT
+            return 'Paint with the Density Brush: ' + HINTS['TIP'] + '. With Density modifiers selected only their locks are painted. ' + through_hint(context, 'TIP') + KEYS_HINT
+        if properties.kind == 'EVEN':
+            return 'Paint with the Even Loops Brush: ' + HINTS['EVEN'] + '. With Even Loops selected only their locks are painted. ' + through_hint(context, 'EVEN') + KEYS_HINT   # (evenBrushControls 10704)
+        if properties.kind == 'SHELL':
+            why = None if running('SHELL') is not None else why_off(context, 'SHELL')
+            return why or 'Paint with the Shell Brush: ' + HINTS['SHELL'] + '. A lock under several proxy shells: the selected one is painted. ' + KEYS_HINT   # (10819)
         why = None if running('WEIGHT') is not None else why_off(context, 'WEIGHT', properties.weight)
         return why or f'Paint the active Extra with the {NAMES[properties.weight]} Brush: ' + HINTS[properties.weight] + '. ' + KEYS_HINT
 
@@ -379,8 +445,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             if p is not None:
                 p.menu_tab = 'MODIFIERS'                            # (brushFor 10329: S.modTab, pickTool('modifier'); here the D's tab, the sub-tool stays)
             context.scene.hairmesh_profile.mod_tab = 'EXTRA' if self.kind == 'WEIGHT' else 'TOPOLOGY'
-        if self.kind == 'TIP':
-            context.scene.hairmesh_topo.topo_tab = 'DENSITY'         # (tipBrushFor 7316: S.modTab = 'tip')
+        if self.kind in MASK_KINDS:
+            context.scene.hairmesh_topo.topo_tab = MASK_TAB[self.kind]   # (tipBrushFor 7316: S.modTab = 'tip'; evenBrushFor 10731: 'even')
         if cur is not None and cur.kind == self.kind:
             cur.header(context)                                     # (another kind of the same brush: the running one paints it)
             select.redraw(context)                                  # (the ribbons show the weights of the section painted now, ribCols 6936: the overlay)
@@ -436,8 +502,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             k = props(context).brush_rib_kind
             live.header(context.area or self.area, f'HairMesh {RIB_NAMES[k]} Brush ({self.values(context)})', PAINT_KEYS['RIB_' + k] + BRUSH_KEYS)
             return
-        k = self.kind if self.kind in ('TIP', 'ANCHOR') else props(context).brush_weight_kind
-        name = {'TIP': 'Density ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
+        k = self.kind if self.kind in ('TIP', 'EVEN', 'SHELL', 'ANCHOR') else props(context).brush_weight_kind
+        name = {'TIP': 'Density ', 'EVEN': 'Even Loops ', 'SHELL': 'Shell ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
         live.header(context.area or self.area, f'HairMesh {name}Brush ({self.values(context)})', PAINT_KEYS[k] + BRUSH_KEYS)
 
     def values(self, context):
@@ -470,14 +536,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     def over_popup(self, context, event):
         """a button of the D started this session, so this modal sits above that pop-up, which stays open: what the
         cursor is over there is the pop-up's (a line of the list, a slider), never a stroke under it"""
-        if self.popup is None:
-            return False
-        r = popup_rect(context, self.popup)
-        if r is None:
-            self.popup = None
-            return False
-        x, y, w, h = r
-        return x <= event.mouse_x < x + w and y <= event.mouse_y < y + h
+        return over_popup(self, context, event.mouse_x, event.mouse_y)
 
     # ---- the modal ----
     def modal(self, context, event):
@@ -530,6 +589,12 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             if self.stroke is None:
                 self._warm(context)                                 # (a Ctrl+Z parsed another model: ready before the next press)
                 self._foresee(context)
+            if self.stroke is not None and 'lasso' in self.stroke:
+                lx, ly = self.stroke['lasso'][-1]
+                if math.hypot(self.mouse[0] - lx, self.mouse[1] - ly) >= 3:   # (8770: a point every 3 px)
+                    self.stroke['lasso'].append(self.mouse)
+                context.area.tag_redraw()
+                return {'RUNNING_MODAL'}
             if self.stroke is not None:
                 x, y = self.mouse; lx, ly = self.stroke['last']
                 dd = math.hypot(x - lx, y - ly)
@@ -542,6 +607,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if t == 'LEFTMOUSE':
             if v == 'RELEASE':
                 if self.stroke is not None:
+                    if 'lasso' in self.stroke:
+                        self._lasso(context, (event.mouse_region_x, event.mouse_region_y))
                     self._end_stroke(context)
                     return {'RUNNING_MODAL'}
                 return {'PASS_THROUGH'}
@@ -554,11 +621,16 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 self.mouse = (event.mouse_region_x, event.mouse_region_y)
                 self._warm(context)
                 self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
+                if self.stroke['op'] in ('lasso', 'lasso_erase'):
+                    self.stroke['lasso'] = [self.mouse]              # (8532: the lasso, painted at the release)
+                    context.area.tag_redraw()
+                    return {'RUNNING_MODAL'}
                 self._dab(context, *self.mouse, BR.FIRST_DAB)
                 context.area.tag_redraw()
                 return {'RUNNING_MODAL'}
         if self.stroke is not None:
             if t == 'ESC' and v == 'PRESS':
+                self.stroke.pop('lasso', None)                      # (a lasso dropped: nothing painted)
                 self._end_stroke(context)                           # (the stroke kept, as the original's release: one undo step)
             return {'RUNNING_MODAL'}                                # (nothing else while the button is down)
         if v == 'PRESS' and not (event.ctrl or event.alt or event.oskey):
@@ -683,7 +755,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return BR.weightPress('thick' if props().brush_rib_kind == 'OFF' else 'mask', event.ctrl, event.alt)   # (7551: Alt is navigation, Ctrl+Alt erases an Offset)
         if self.kind == 'ANCHOR':
             return AB.anchorOp(event.shift, event.ctrl, event.alt) is not None   # (Ctrl+Alt shrinks; Alt alone is Blender's)
-        if self.kind == 'TIP':
+        if self.kind in MASK_KINDS:
             return not event.alt
         return BR.weightPress(WEIGHT_OF[props().brush_weight_kind], event.ctrl, event.alt)
 
@@ -692,8 +764,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return rib_op(props().brush_rib_kind, event.shift, event.ctrl, event.alt)
         if self.kind == 'ANCHOR':
             return AB.anchorOp(event.shift, event.ctrl, event.alt)
-        if self.kind == 'TIP':
-            return BR.tipOp(event.shift, event.ctrl)
+        if self.kind == 'SHELL':
+            return BR.shellOp(event.shift, event.ctrl)             # (8531: Shift — the lasso)
+        if self.kind in MASK_KINDS:
+            return BR.tipOp(event.shift, event.ctrl)               # (the Even loops brush: the same keys, paintMask 9940)
         return BR.weightOp(WEIGHT_OF[props().brush_weight_kind], event.shift, event.ctrl, event.alt)
 
     # ---- painting ----
@@ -703,7 +777,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         release of a stroke; its rebuild moved the loops, not the surfaces, so what was seen from this view stays seen"""
         if self.kind == 'ANCHOR':
             _warm_anchor(self, context)
-        if self.kind != 'TIP':
+        if self.kind not in MASK_KINDS:
             return
         root = bpy.data.objects.get(self.root_name)
         if root is None:
@@ -727,12 +801,13 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         self.warm_key = state()
 
     def _foresee(self, context):
-        """the Density brush with the button up: what is seen under the circle answered ahead, a slice per move (a press from
-        a new view would ask ~90 rays at once, ~120 ms on the example). A dab that paints nothing: paintTipMask itself says
-        which points it would ask, and the answer is kept for the press"""
+        """a mask brush (Density, Even loops, Proxy shell) with the button up: what is seen under the circle answered ahead,
+        a slice per move (a press from a new view would ask ~90 rays at once, ~120 ms on the example). A dab that paints
+        nothing: paintTipMask / paintShellMask itself says which points it would ask, and the answer is kept for the press
+        (the shell's: its walls' points made too)"""
         occ = self.occ
         root = bpy.data.objects.get(self.root_name)
-        if self.kind != 'TIP' or occ is None or root is None or self.mouse is None:
+        if self.kind not in MASK_KINDS or occ is None or root is None or self.mouse is None:
             return
         from ..core import density as DN
         P = session.get_project(root)
@@ -755,7 +830,21 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return False
         bp = props(context)
         sel = select.load(context.scene.hairmesh).prune(P)
-        DN.paintTipMask(P, self.locks, sel.items, self.mouse, 'paint', 0, 1, self.radius_px(context) * FORESEE_AROUND, f32(bp.brush_hardness), screen, ask, mask_points)
+        if self.kind == 'SHELL':                                    # (lot 1.3b: the walls' points made and the seen points answered ahead)
+            if bp.brush_shell_through:
+                return                                              # (painting through asks nothing; a dab of 0 would still write a file's null weights as 0)
+            from ..core import shellpaint as SP
+
+            def ask_shell(L, q):
+                if time.perf_counter() < until:
+                    occ.seen_shell(L, q)
+                return False
+            SP.paintShellMask(P, self.locks, sel.items, self.mouse, 'paint', 0, 1, bool(bp.brush_shell_through), self.radius_px(context) * FORESEE_AROUND,
+                              f32(bp.brush_hardness), screen, ask_shell, _shell_walls(root, P), pts_of=mask_points)
+            return
+        if painting_through(context, self.kind):
+            return                                                  # (lot 1.3d: painting through asks nothing)
+        (DN.paintEvenMask if self.kind == 'EVEN' else DN.paintTipMask)(P, self.locks, sel.items, self.mouse, 'paint', 0, 1, self.radius_px(context) * FORESEE_AROUND, f32(bp.brush_hardness), screen, ask, mask_points)
 
     def _dab(self, context, x, y, amt):
         root = bpy.data.objects.get(self.root_name)
@@ -773,6 +862,20 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 live.schedule(root.name)                            # (the live object follows when the cursor pauses; the release updates it — the Density's loops: once per stroke, 6002)
         TIMES['dab'].append(time.perf_counter() - t0)
         del TIMES['dab'][:-400]
+
+    def _lasso(self, context, m):
+        """the lasso released (8869): the last point added, the walls inside it painted (shellLasso)"""
+        root = bpy.data.objects.get(self.root_name)
+        if root is None:
+            return
+        s = self.stroke
+        assert s is not None                                        # (the release of a lasso: its stroke)
+        pts = s['lasso'] + [m]
+        P = session.get_project(root)
+        sel = select.load(context.scene.hairmesh).prune(P)
+        project = pick.region_projector(context.region, context.region_data, root.matrix_world)
+        if _paint_shell(self, context, root, P, sel, project, None, s['op'], 1, props(context), lasso=pts):
+            s['changed'] = True
 
     def _end_stroke(self, context, closing=False):
         s = self.stroke; self.stroke = None
@@ -944,9 +1047,16 @@ def mask_points(c):
     return e[1]
 
 
+def _seen_all(L, c, i, p):
+    """Paint Through: every point within the circle counts as seen"""
+    return True
+
+
 def _paint_tip(op, context, root, P, sel, project, m, how, amt, bp):
     """4.8: a dab of the Density brush (paintTipMask 9817) over the locks of the row tables, a point painted only where it
-    is seen (pick.Occluder: built by the session's _warm, aimed at the view by the stroke's first dab)"""
+    is seen (pick.Occluder: built by the session's _warm, aimed at the view by the stroke's first dab), or every point
+    within the circle with the brush's Paint Through on (ours, lot 1.3d); the Even loops brush the same (paintEvenMask
+    9811 of 1.0.3: its items, its strength)"""
     from ..core import density as DN
     cache = op.stroke['cache']
     if 'occ' not in cache:
@@ -969,15 +1079,63 @@ def _paint_tip(op, context, root, P, sel, project, m, how, amt, bp):
         if s is None or s[0] is not p:
             s = sc[id(p)] = (p, project(p))
         return s[1]
-    before = {k.id: {c: list(W) for c, W in (k.mask or {}).items()} for k in P.of_type('tip')}
-    changed = DN.paintTipMask(P, cache['locks'], sel.items, m, how, amt, f32(bp.brush_tip_strength), op.radius_px(context), f32(bp.brush_hardness), screen, cache['occ'].seen, mask_points)
+    even = getattr(op, 'kind', 'TIP') == 'EVEN'
+    type_ = 'even' if even else 'tip'
+    before = {k.id: {c: list(W) for c, W in (k.mask or {}).items()} for k in P.of_type(type_)}
+    seen = _seen_all if (bp.brush_even_through if even else bp.brush_tip_through) else cache['occ'].seen
+    changed = (DN.paintEvenMask if even else DN.paintTipMask)(P, cache['locks'], sel.items, m, how, amt, f32(bp.brush_even_strength if even else bp.brush_tip_strength),
+                                                                op.radius_px(context), f32(bp.brush_hardness), screen, seen, mask_points)
     if changed:
-        cache['tips'].update(k.id for k in P.of_type('tip') if {c: list(W) for c, W in (k.mask or {}).items()} != before.get(k.id))
+        cache['tips'].update(k.id for k in P.of_type(type_) if {c: list(W) for c, W in (k.mask or {}).items()} != before.get(k.id))
     return changed
 
 
+def _shell_walls(root, P):
+    """the walls' A / B mask points of the Proxy shell brush (SHELL_WALL, 9826): kept with this parse of the project
+    (session.state: a new one after an undo, as the walls' curves)"""
+    return session.state(root, P).setdefault('shell_walls', {})
+
+
+def _paint_shell(op, context, root, P, sel, project, m, how, amt, bp, lasso=None):
+    """lot 1.3b F8: a dab of the Proxy shell brush (paintShellMask 9852 of 1.0.3) or its lasso (shellLasso 9837) over
+    the locks of the row tables, a point painted only where pick.Occluder.seen_shell says it is seen (unless painting
+    through or erasing)"""
+    from ..core import shellpaint as SP
+    cache = op.stroke['cache']
+    if 'occ' not in cache:
+        occ = getattr(op, 'occ', None)
+        if occ is not None and occ.P is P:
+            cache['locks'] = op.locks
+        else:
+            with live.as_they_are(root, P):
+                occ = pick.Occluder(context, root, P, project)
+                T = live.row_tables(root, P)
+            cache['locks'] = [e['L'] for e in T.LOCK_CACHE.values()] if T is not None and T.LOCK_CACHE else []
+        occ.aim(context, project)
+        cache['occ'] = occ
+        cache['tips'] = set()
+        cache['screen'] = occ.screen
+    sc = cache.setdefault('screen', {})
+
+    def screen(p):
+        s = sc.get(id(p))
+        if s is None or s[0] is not p:
+            s = sc[id(p)] = (p, project(p))
+        return s[1]
+    occ = cache['occ']
+    strength = f32(bp.brush_shell_strength); through = bool(bp.brush_shell_through)
+    if lasso is not None:
+        return SP.shellLasso(P, cache['locks'], sel.items, lasso, how == 'lasso_erase', strength, through, op.radius_px(context), f32(bp.brush_hardness), screen, occ.seen_shell, _shell_walls(root, P), mask_points)
+    return SP.paintShellMask(P, cache['locks'], sel.items, m, how, amt, strength, through, op.radius_px(context), f32(bp.brush_hardness), screen, occ.seen_shell, _shell_walls(root, P),
+                             pts_of=mask_points)
+
+
+def _end_shell(op, context, root, P, stroke):
+    """the release: a shell being painted shapes no loop until converted — nothing to rebuild (the preview follows the mask)"""
+
+
 def _end_tip(op, context, root, P, stroke):
-    """the release (6002): S.surfDirty on the painted Densities' locks; _end_stroke rebuilds them"""
+    """the release (6002): S.surfDirty on the painted Densities' (Even loops') locks; _end_stroke rebuilds them"""
     from ..core import groups as G
     ids = []
     for kid in stroke['cache'].get('tips', ()):
@@ -1035,14 +1193,7 @@ def _start_armed():
     if armed is None or STATE.get('op') is not None:
         return None
     try:
-        for w in bpy.context.window_manager.windows:
-            if w.as_pointer() != armed[0]:
-                continue
-            for a in w.screen.areas:
-                if a.as_pointer() == armed[1] and a.type == 'VIEW_3D':
-                    r = next(x for x in a.regions if x.type == 'WINDOW')
-                    with bpy.context.temp_override(window=w, area=a, region=r):
-                        bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind=armed[2])
+        in_viewport(armed[0], armed[1], lambda: bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind=armed[2]))
     except Exception:                                               # (a timer must never raise, and no redraw tries again)
         errorlog.record('timer: brush armed')
         traceback.print_exc()
@@ -1200,24 +1351,27 @@ def _end_rib(op, context, root, P, stroke):
     pass                                                            # (the locks are ribDirty: live.update rebuilds their ribbons)
 
 
-PAINTERS = {'WEIGHT': _paint_weight, 'TIP': _paint_tip, 'ANCHOR': _paint_anchor, 'RIB': _paint_rib}
-END = {'WEIGHT': _end_weight, 'TIP': _end_tip, 'ANCHOR': _end_anchor, 'RIB': _end_rib}
+PAINTERS = {'WEIGHT': _paint_weight, 'TIP': _paint_tip, 'EVEN': _paint_tip, 'SHELL': _paint_shell, 'ANCHOR': _paint_anchor, 'RIB': _paint_rib}
+END = {'WEIGHT': _end_weight, 'TIP': _end_tip, 'EVEN': _end_tip, 'SHELL': _end_shell, 'ANCHOR': _end_anchor, 'RIB': _end_rib}
 
 
 # ---------------- drawing ----------------
 
-_handles = {}
+HANDLERS_DRAWN = ('brush_px', 'brush_tips')                         # (blender/state.py: the circle, POST_PIXEL; the masks and the shells, POST_VIEW)
 
 
 def ensure_handlers():
-    if not _handles:
-        _handles['px'] = bpy.types.SpaceView3D.draw_handler_add(draw_circle, (), 'WINDOW', 'POST_PIXEL')
-        _handles['tips'] = bpy.types.SpaceView3D.draw_handler_add(draw_tips, (), 'WINDOW', 'POST_VIEW')
+    from . import state
+    if not state.has('brush_px'):
+        state.add('brush_px', bpy.types.SpaceView3D, draw_circle, (), 'WINDOW', 'POST_PIXEL')
+    if not state.has('brush_tips'):
+        state.add('brush_tips', bpy.types.SpaceView3D, draw_tips, (), 'WINDOW', 'POST_VIEW')
 
 
 def remove_handlers():
-    for k in list(_handles):
-        bpy.types.SpaceView3D.draw_handler_remove(_handles.pop(k), 'WINDOW')
+    from . import state
+    for name in HANDLERS_DRAWN:
+        state.remove(name)
 
 
 CIRCLE_PX = 1.5                                                     # the brush's circles (at 100 %: pick.line_scale)
@@ -1247,6 +1401,12 @@ def draw_circle():
     r = op.radius_px(ctx)
     w = CIRCLE_PX * pick.line_scale(ctx)
     gpu.state.blend_set('ALPHA')
+    lasso = op.stroke.get('lasso') if op.stroke is not None else None
+    if lasso is not None:                                           # (8533: the outline, magenta — red erasing; the circle hidden)
+        col = (1.0, 0.54, 0.54, 0.95) if op.stroke['op'] == 'lasso_erase' else (1.0, 0.44, 0.86, 0.95)
+        polyline2d(ctx.region, [*lasso, (x, y), lasso[0]], col, w)
+        gpu.state.blend_set('NONE')
+        return
     painting = op.stroke is not None
     polyline2d(ctx.region, circle_points(x, y, r), (1.0, 1.0, 1.0, 0.95 if painting else 0.75), w)
     if op.kind != 'LOCK':                                           # (the Lock's circle is its width alone: no hardness, 7998)
@@ -1271,6 +1431,7 @@ def _srgb(c):
 
 
 TIPV = ((0x7a / 255, 0x30 / 255, 0x06 / 255), (0xff / 255, 0xe0 / 255, 0x4a / 255))   # TIPV (9464): dark orange (weak) … yellow (full), as sRGB
+EVENV = ((0x0b / 255, 0x4d / 255, 0x4a / 255), (0x8d / 255, 0xff / 255, 0x9c / 255))   # EVENV (9467 of 1.0.3): dark teal (weak) … light green (full)
 _tip_cache = {}                                                     # 'key' -> (key, batch)
 
 
@@ -1279,15 +1440,17 @@ def _lin(c):
 
 
 def tips_shown(context, P):
-    """updateTipViz (6247-6249): the selected Density items, else all of them while the Density brush runs (the original
-    also on its Modifiers' Density tab; here the tab stays in the preferences with the D closed: the lines would never
-    go away)"""
+    """updateTipViz (9468 of 1.0.3): the selected Density and Even loops items, else all of one kind while its brush runs
+    (the original also on its Modifiers' Density / Even tab; here the tab stays in the preferences with the D closed: the
+    lines would never go away)"""
     sel = select.load(context.scene.hairmesh)
-    ks = [P.items[i] for i in sel.items if i in P.items and P.items[i].type == 'tip']
+    ks = [P.items[i] for i in sel.items if i in P.items and P.items[i].type in ('tip', 'even')]
     if ks:
         return ks
     if running('TIP') is not None:
         return list(P.of_type('tip'))
+    if running('EVEN') is not None:
+        return list(P.of_type('even'))
     return []
 
 
@@ -1298,13 +1461,15 @@ def tips_drawn(context, P):
 
 
 def tip_segments(P, ks):
-    """the painted mask of the Density items along their curves (updateTipViz 6253-6265): segments where a weight is
-    above 0.02, colored dark orange (weak) … yellow (full) — lerped in three.js's linear space, given as sRGB"""
+    """the painted mask of the Density / Even loops items along their curves (updateTipViz 9468 of 1.0.3): segments where
+    a weight is above 0.02, colored dark orange (weak) … yellow (full), an Even loops dark teal … light green — lerped in
+    three.js's linear space, given as sRGB"""
     from ..core.density import MASK_N
     from ..core.edit import isVisible
-    lo = _lin(TIPV[0]); hi = _lin(TIPV[1])
     seg = []; col = []
     for k in ks:
+        CV = EVENV if k.type == 'even' else TIPV
+        lo = _lin(CV[0]); hi = _lin(CV[1])
         for cid, W in (k.mask or {}).items():
             c = P.items.get(cid)
             if c is None or c.arc is None or len(c.samples) < 2 or not isVisible(P, c):
@@ -1321,7 +1486,8 @@ def tip_segments(P, ks):
 
 
 def draw_tips():
-    """the Density preview (updateTipViz 9468): the painted masks along the curves, depth-tested, over the curves"""
+    """the Density and Even loops preview (updateTipViz 9468): the painted masks along the curves, depth-tested, over the
+    curves; then the Proxy shells' (updateShellViz 10895 of 1.0.3: draw_shells)"""
     ctx = bpy.context
     if not owner.visible(ctx) or ctx.region_data is None:
         return
@@ -1332,7 +1498,9 @@ def draw_tips():
         P = session.get_project(root)
     except Exception:
         return
-    if not P.of_type('tip'):
+    if P.of_type('shell'):
+        draw_shells(ctx, root, P)
+    if not P.of_type('tip') and not P.of_type('even'):
         return
     ks = tips_drawn(ctx, P)
     if not ks:
@@ -1369,6 +1537,405 @@ def draw_tips():
         gpu.state.depth_test_set('NONE'); gpu.state.blend_set('NONE')
 
 
+SHV = ((0x0b / 255, 0x3a / 255, 0x46 / 255), (0x6f / 255, 0xe6 / 255, 0xff / 255))   # SHV (10885 of 1.0.3): the stocking's rings, dark … cyan
+SHM = ((0x4a / 255, 0x0a / 255, 0x3c / 255), (0xff / 255, 0x3f / 255, 0xd2 / 255))   # SHM (10889): the mask being painted, dark … magenta
+SHELL_SKIN = (0x5f / 255, 0xd8 / 255, 0xf0 / 255, 0.22)              # shellSurfObj (10891): a see-through skin
+_shell_cache = {}                                                   # 'k' -> (key, batches)
+
+
+def shells_shown(context, P):
+    """updateShellViz (10896): the selected Proxy shells, else all of them while the Shell brush runs (the original also on
+    its Modifiers' Shell tab: the tab stays in the preferences here, as tips_shown says)"""
+    if P.conv:
+        return []
+    sel = select.load(context.scene.hairmesh)
+    ks = [P.items[i] for i in sel.items if i in P.items and P.items[i].type == 'shell']
+    if ks:
+        return ks
+    if running('SHELL') is not None:
+        return list(P.of_type('shell'))
+    return []
+
+
+def shell_segments(P, ks, rt, walls):
+    """what updateShellViz (10895 of 1.0.3) draws, as sRGB: (mask_seg, mask_col) — a shell being painted, its mask along
+    the curves and its walls hatched across, magenta; (ring_seg, ring_col) — a converted one, its rings and a few lines
+    along it, cyan; skin — its surface (triangles, the points of k._surf). rt: the row build (LOCK_CACHE, SHELL_VIZ),
+    walls: the brush's wall points (SHELL_WALL)"""
+    from ..core import shellpaint as SP
+    from ..core.density import MASK_N, shellsOf
+    from ..core.edit import isVisible
+    from ..core.shell import SHELL_SIDES
+    from ..core.js import truthy
+    mlo, mhi = _lin(SHM[0]), _lin(SHM[1]); vlo, vhi = _lin(SHV[0]), _lin(SHV[1])
+
+    def mix(lo, hi, w):
+        return _srgb([lo[j] + (hi[j] - lo[j]) * w for j in range(3)])
+    mseg = []; mcol = []; seg = []; col = []; skin = []
+    locks = [e['L'] for e in rt.LOCK_CACHE.values()] if rt is not None and rt.LOCK_CACHE else []
+    viz = getattr(rt, 'SHELL_VIZ', {}) if rt is not None else {}
+    for k in ks:
+        if k.visible is False:
+            continue
+        if not truthy(getattr(k, 'baked', None)):
+            for cid, W in (k.mask or {}).items():
+                c = P.items.get(cid)
+                if c is None or c.arc is None or len(c.samples) < 2 or not isVisible(P, c):
+                    continue
+                prev = None; pw = 0; pts = mask_points(c)
+                for i in range(MASK_N):
+                    p = pts[i]; w = W[i] or 0
+                    if prev is not None and (w > 0.02 or pw > 0.02):
+                        mseg += [prev, p]; mcol += [mix(mlo, mhi, pw), mix(mlo, mhi, w)]
+                    prev = p; pw = w
+            M = k.mask or {}
+            for L in locks:                                         # (the painted walls: hatched across, between their two curves)
+                if not any(x is k for x in shellsOf(P, L)):
+                    continue
+                for sf in SP.shellWalls(P, L):
+                    A = P.items.get(sf.a); B = P.items.get(sf.b); WA = M.get(sf.a); WB = M.get(sf.b)
+                    if (not A or not B or (not WA and not WB) or A.arc is None or B.arc is None or len(A.samples) < 2 or len(B.samples) < 2
+                            or not isVisible(P, A) or not isVisible(P, B)):
+                        continue
+                    e = SP.shellWallPts(sf, A, B, walls)
+                    for i in range(0, MASK_N, 2):
+                        w = (((WA[i] or 0) if WA else 0) + ((WB[e['jb'][i]] or 0) if WB else 0)) / 2
+                        if w > 0.02:
+                            mseg += [e['pa'][i], e['pb'][e['jb'][i]]]; mcol += [mix(mlo, mhi, w)] * 2
+            continue
+        v = viz.get(k.id)
+        if v is None:
+            continue
+        for w, pts in v['rings']:
+            for j in range(len(pts)):
+                seg += [pts[j], pts[(j + 1) % len(pts)]]; col += [mix(vlo, vhi, w)] * 2
+        sf = v['surf']; n = SHELL_SIDES
+        for q, pts in enumerate(sf):
+            if q:
+                prev = sf[q - 1]
+                for j in range(n):
+                    a, b, c, d = prev[j], prev[(j + 1) % n], pts[(j + 1) % n], pts[j]
+                    skin += [a, b, c, a, c, d]
+            if q and (q % 3 == 0 or q == len(sf) - 1):              # (a few lines along it)
+                pr = sf[max(0, q - 3)]
+                for j in range(0, n, 2):
+                    seg += [pr[j], pts[j]]; col += [mix(vlo, vhi, 0.35)] * 2
+    return mseg, mcol, seg, col, skin
+
+
+SKIN_GROUP_PULL = 1.0                                               # (polygon offset units: the wire overlay of the live walls and of the
+                                                                    # converted meshes is drawn pulled about this much, and writes depth)
+_skin_gpu: dict[str, Any] = {'off': {}, 'own': {}}                                  # 'skin' / 'depth': shaders (None: unavailable); 'off': (w, h) -> GPUOffScreen; 'own': gid -> (key, batches)
+
+
+def _skin_shaders():
+    """(depth, skin) or None. depth: an object's depth (gl_FragCoord.z) written as colour, into an offscreen. skin: the
+    see-through skin, its depth the nearer of its own and its group's in that offscreen (gl_FragDepth): the viewport's
+    depth test then passes wherever the skin is in front of everything or its own group is the surface in front, and
+    anything else in front of the group (another lock, the head, an object of the user) still hides it. The colour is
+    given linear: UNIFORM_COLOR turns its sRGB into the viewport's linear space, and a shader of ours cannot call that"""
+    if bpy.app.background:                                          # (no GPU in background mode: the tests' mocked gpu takes the plain path)
+        return None
+    if 'skin' in _skin_gpu:
+        return _skin_gpu['skin']
+    import gpu
+    try:
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant('MAT4', 'ModelViewProjectionMatrix')
+        info.vertex_in(0, 'VEC3', 'pos')
+        info.fragment_out(0, 'VEC4', 'FragColor')
+        info.vertex_source('void main() { gl_Position = ModelViewProjectionMatrix * vec4(pos, 1.0); }')
+        info.fragment_source('void main() { FragColor = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); }')
+        depth = gpu.shader.create_from_info(info)
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant('MAT4', 'ModelViewProjectionMatrix')
+        info.push_constant('VEC4', 'color')
+        info.push_constant('VEC2', 'origin')
+        info.sampler(0, 'FLOAT_2D', 'own')
+        info.vertex_in(0, 'VEC3', 'pos')
+        info.fragment_out(0, 'VEC4', 'FragColor')
+        info.depth_write('ANY')
+        info.vertex_source('void main() { gl_Position = ModelViewProjectionMatrix * vec4(pos, 1.0); }')
+        info.fragment_source('void main() {\n'
+                             '  float o = texelFetch(own, ivec2(gl_FragCoord.xy - origin), 0).r;\n'
+                             '  gl_FragDepth = min(gl_FragCoord.z, o);\n'
+                             '  FragColor = color;\n'
+                             '}')
+        _skin_gpu['skin'] = (depth, gpu.shader.create_from_info(info))
+    except Exception:                                               # (no such shader on this GPU: the skin as before, depth-tested only)
+        from . import errorlog
+        errorlog.record('brush._skin_shaders')
+        _skin_gpu['skin'] = None
+    return _skin_gpu['skin']
+
+
+RING_VS = """
+void main() {
+  vec4 pa = ModelViewProjectionMatrix * vec4(a, 1.0);
+  vec4 pb = ModelViewProjectionMatrix * vec4(b, 1.0);
+  col_v = color; side_v = corner.y;
+  const float NEAR = 1e-5;
+  if (pa.w < NEAR && pb.w < NEAR) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  if (pa.w < NEAR) { pa = mix(pa, pb, (NEAR - pa.w) / (pb.w - pa.w)); }
+  if (pb.w < NEAR) { pb = mix(pb, pa, (NEAR - pb.w) / (pa.w - pb.w)); }
+  vec2 half_px = viewportSize * 0.5;
+  vec2 d = (pb.xy / pb.w - pa.xy / pa.w) * half_px;
+  float l = length(d);
+  vec2 n = l > 1e-6 ? vec2(-d.y, d.x) / l : vec2(0.0);
+  vec4 p = corner.x < 0.5 ? pa : pb;
+  p.xy += n * corner.y * (lineWidth * 0.5 + 1.0) / half_px * p.w;
+  gl_Position = p;
+}
+"""
+RING_FS = """
+void main() {
+  float o = texelFetch(own, ivec2(gl_FragCoord.xy - origin), 0).r;
+  gl_FragDepth = min(gl_FragCoord.z, o);
+  float edge = (lineWidth * 0.5 + 1.0) * (1.0 - abs(side_v));
+  FragColor = vec4(col_v.rgb, col_v.a * clamp(edge, 0.0, 1.0));
+}
+"""
+RING_CORNERS = ((0.0, -1.0), (0.0, 1.0), (1.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0))
+
+
+def _ring_shader():
+    """the shell's rings and lines by the skin's rule (lot 1.4c, item 3): a line `lineWidth` px wide, each segment two
+    triangles spread across the screen in the vertex shader (cut where it passes behind the camera), its edge smoothed
+    over 1 px, and its depth the nearer of its own and its group's in the skin's offscreen — over its own lock wherever
+    the skin is, still hidden behind the other locks, the head and anything in front. None in background mode or where
+    the shader cannot be built (the rings as before, depth-tested only). The colours are given linear (_skin_shaders)"""
+    if bpy.app.background:
+        return None
+    if 'ring' in _skin_gpu:
+        return _skin_gpu['ring']
+    import gpu
+    try:
+        iface = gpu.types.GPUStageInterfaceInfo('hairmesh_ring_iface')
+        iface.smooth('VEC4', 'col_v')
+        iface.smooth('FLOAT', 'side_v')
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant('MAT4', 'ModelViewProjectionMatrix')
+        info.push_constant('VEC2', 'viewportSize')
+        info.push_constant('VEC2', 'origin')
+        info.push_constant('FLOAT', 'lineWidth')
+        info.sampler(0, 'FLOAT_2D', 'own')
+        info.vertex_in(0, 'VEC3', 'a')
+        info.vertex_in(1, 'VEC3', 'b')
+        info.vertex_in(2, 'VEC2', 'corner')
+        info.vertex_in(3, 'VEC4', 'color')
+        info.vertex_out(iface)
+        info.fragment_out(0, 'VEC4', 'FragColor')
+        info.depth_write('ANY')
+        info.vertex_source(RING_VS)
+        info.fragment_source(RING_FS)
+        _skin_gpu['ring'] = gpu.shader.create_from_info(info)
+    except Exception:
+        from . import errorlog
+        errorlog.record('brush._ring_shader')
+        _skin_gpu['ring'] = None
+    return _skin_gpu['ring']
+
+
+def ring_attrs(pos, col) -> dict[str, Any]:
+    """the ring shader's vertices for the LINES `pos` (pairs of points) with their colours `col` (sRGB): six per
+    segment, each with both ends, its corner and its colour made linear"""
+    a, b, corner, color = [], [], [], []
+    for i in range(0, len(pos) - 1, 2):
+        p, q = pos[i], pos[i + 1]
+        ca = (*_lin(col[i]), 1.0); cb = (*_lin(col[i + 1]), 1.0)
+        for cx, cy in RING_CORNERS:
+            a.append(p); b.append(q); corner.append((cx, cy)); color.append(ca if cx < 0.5 else cb)
+    return {'a': a, 'b': b, 'corner': corner, 'color': color}
+
+
+def free_skin_gpu():
+    """the offscreens and the group batches (a file opened, the add-on unregistered)"""
+    for off in _skin_gpu['off'].values():
+        try:
+            off.free()
+        except Exception:
+            pass
+    _skin_gpu['off'].clear(); _skin_gpu['own'].clear()
+
+
+def _group_objects(ctx, root, gid):
+    """the objects drawn for group `gid` of this root, as surfaces in this view: its live walls and its converted
+    meshes (pending or confirmed)"""
+    sp = ctx.space_data
+    out = []
+    for o in bpy.data.objects:
+        if (o.type == 'MESH' and o.get('hairmesh_group_id') == gid and o.get('hairmesh_type') in ('live', 'mesh')
+                and (o.parent == root or o.get('hairmesh_root') == root.name) and o.display_type in ('SOLID', 'TEXTURED')
+                and o.visible_get(viewport=sp)):
+            out.append(o)
+    return out
+
+
+def _own_key(o, me):
+    """(the vertex coordinates, float32 flat; what the depth batch of this object is kept by): its matrix, a digest of
+    every coordinate and of the corners of every face (a turned edge keeps the vertices and changes the triangles: the
+    review of lot 1.4b)"""
+    import zlib
+    import numpy as np
+    n = len(me.vertices)
+    co = np.empty(n * 3, dtype=np.float32)
+    me.vertices.foreach_get('co', co)
+    lv = np.empty(len(me.loops), dtype=np.int32)
+    me.loops.foreach_get('vertex_index', lv)
+    return co, (o.name, me.as_pointer(), n, len(me.polygons), tuple(map(tuple, o.matrix_world)), zlib.crc32(co.tobytes()),
+                zlib.crc32(lv.tobytes()))
+
+
+def _own_batches(gid, obs, depth):
+    """one batch per object, world space, kept while the object, its mesh and its matrix stay the same"""
+    import numpy as np
+    from gpu_extras.batch import batch_for_shader
+    parts = []
+    for o in obs:
+        me = o.data
+        co, k = _own_key(o, me)
+        parts.append((o, me, co, k))
+    key = tuple(p[3] for p in parts)
+    c = _skin_gpu['own'].get(gid)
+    if c is not None and c[0] == key:
+        return c[1]
+    out = []
+    for o, me, co, _k in parts:
+        tris = me.loop_triangles
+        if not len(tris) and len(me.polygons) and hasattr(me, 'calc_loop_triangles'):
+            me.calc_loop_triangles()
+            tris = me.loop_triangles
+        if not len(tris):
+            continue
+        idx = np.empty(len(tris) * 3, dtype=np.int32)
+        tris.foreach_get('vertices', idx)
+        M = np.array(o.matrix_world, dtype=np.float64)
+        pts = co.reshape(-1, 3).astype(np.float64) @ M[:3, :3].T + M[:3, 3]
+        out.append(batch_for_shader(depth, 'TRIS', {'pos': pts.astype(np.float32)}, indices=idx.reshape(-1, 3)))
+    _skin_gpu['own'][gid] = (key, out)
+    return out
+
+
+def _draw_skin_over_group(ctx, root, gid, batch, mvp, mvp_own, color, shaders, rings=None, lw=1.0):
+    """the skin of group `gid`'s shells: its group's depth into an offscreen first, then the skin (mvp: pulled towards
+    the camera) with the shader that takes the nearer depth (the owner's decision of 23/11: the skin always over its own
+    lock — its live walls and its converted mesh — and still hidden behind the other locks and the head). The group's
+    depth comes out equal to the viewport's (measured in 5.1 and 5.3), but the wire overlay of those objects is drawn a
+    little nearer and writes depth: mvp_own pulls the group by SKIN_GROUP_PULL, less than the skin's 2.0, since every
+    unit of pull lets the skin through a neighbour lock that close in front of the group. Then its shells' rings and
+    lines (`rings`: a batch of _ring_shader), by the same depth and after the skin: over it (lot 1.4c, item 3)"""
+    import gpu
+    depth, sk = shaders
+    obs = _group_objects(ctx, root, gid)
+    own = _own_batches(gid, obs, depth) if obs else []
+    x, y, w, h = gpu.state.viewport_get()
+    off = _skin_gpu['off'].get((w, h))
+    if off is None:
+        if len(_skin_gpu['off']) > 3:
+            free_skin_gpu()
+        off = _skin_gpu['off'][(w, h)] = gpu.types.GPUOffScreen(w, h, format='RGBA32F')
+    with off.bind():
+        fb = gpu.state.active_framebuffer_get()
+        fb.clear(color=(1.0, 1.0, 1.0, 1.0), depth=1.0)
+        if own:
+            gpu.state.blend_set('NONE'); gpu.state.depth_test_set('LESS_EQUAL'); gpu.state.depth_mask_set(True)
+            depth.bind(); depth.uniform_float('ModelViewProjectionMatrix', mvp_own)
+            for b in own:
+                b.draw(depth)
+            gpu.state.depth_mask_set(False)
+    gpu.state.blend_set('ALPHA'); gpu.state.depth_test_set('LESS_EQUAL')
+    if batch is not None:
+        sk.bind()
+        sk.uniform_float('ModelViewProjectionMatrix', mvp); sk.uniform_float('color', color)
+        sk.uniform_float('origin', (float(x), float(y))); sk.uniform_sampler('own', off.texture_color)
+        batch.draw(sk)
+    rs = _skin_gpu.get('ring')
+    if rings is not None and rs is not None:
+        rs.bind()
+        rs.uniform_float('ModelViewProjectionMatrix', mvp); rs.uniform_float('viewportSize', (float(w), float(h)))
+        rs.uniform_float('origin', (float(x), float(y))); rs.uniform_float('lineWidth', 2.0 * lw)
+        rs.uniform_sampler('own', off.texture_color)
+        rings.draw(rs)
+
+
+def draw_shells(ctx, root, P):
+    """the Proxy shells' preview (updateShellViz 10895 of 1.0.3): the mask being painted over everything (thick magenta),
+    a converted shell's rings and lines (cyan) and its see-through skin, depth-tested and pulled a little towards the
+    camera; the skin also over its own group (_draw_skin_over_group)"""
+    ks = shells_shown(ctx, P)
+    if not ks:
+        return
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    from mathutils import Vector
+    from .coords import to_blender
+    from .draw import offset_projection
+    rt = (session.runtime(root) or {}).get('rows')
+    viz = getattr(rt, 'SHELL_VIZ', {}) if rt is not None else {}
+    shaders = _skin_shaders()
+    key = (root.name, tuple(root.matrix_world.col[3]), id(rt), shaders is None,
+           tuple((k.id, k.visible, bool(getattr(k, 'baked', False)), id(viz.get(k.id)), tuple((c, tuple(W)) for c, W in (k.mask or {}).items())) for k in ks),
+           tuple((c.id, c.sample_key if c.sample_key is not None else id(c.samples)) for k in ks for c in (P.items.get(i) for i in (k.mask or {})) if c is not None))
+    c = _shell_cache.get('k')
+    if c is None or c[0] != key:
+        walls = _shell_walls(root, P)
+        mseg, mcol, seg, col, skins, ring_of = [], [], [], [], {}, {}
+        by_group = {}
+        for k in ks:
+            by_group.setdefault(k.parent, []).append(k)
+        for gid, kg in by_group.items():                            # (each group's skin over its own group only)
+            m1, m2, s1, s2, sk = shell_segments(P, kg, rt, walls)
+            mseg += m1; mcol += m2; seg += s1; col += s2
+            if sk:
+                skins[gid] = sk
+            if s1:
+                ring_of[gid] = (s1, s2)
+        M = root.matrix_world
+        to = lambda ps: [tuple(M @ Vector(to_blender(p))) for p in ps]   # noqa: E731
+        line = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR')
+        flat = shaders[1] if shaders is not None else gpu.shader.from_builtin('UNIFORM_COLOR')
+        rs = _ring_shader() if shaders is not None else None        # (lot 1.4c: the rings by the skin's rule, group by group)
+        b = {'mask': batch_for_shader(line, 'LINES', {'pos': to(mseg), 'color': [(*x, 1.0) for x in mcol]}) if mseg else None,
+             'rings': batch_for_shader(line, 'LINES', {'pos': to(seg), 'color': [(*x, 1.0) for x in col]}) if seg and rs is None else None,
+             'ring_of': {gid: batch_for_shader(rs, 'TRIS', ring_attrs(to(s1), s2)) for gid, (s1, s2) in ring_of.items()} if rs is not None else {},
+             'skin': {gid: batch_for_shader(flat, 'TRIS', {'pos': to(sk)}) for gid, sk in skins.items()}}
+        c = (key, b); _shell_cache['k'] = c
+    skin, rings, mask, ring_of = c[1]['skin'], c[1]['rings'], c[1]['mask'], c[1]['ring_of']
+    lw = pick.line_scale(ctx)
+    gpu.state.blend_set('ALPHA'); gpu.state.depth_mask_set(False)
+    proj = gpu.matrix.get_projection_matrix()
+    gpu.matrix.push_projection()
+    try:
+        # (lot 1.3d: the skin and the rings lie on the lock's walls, and on its converted mesh: pulled towards the camera
+        # as the masks' preview is, else they fight with the walls' depth and show in patches; still depth-tested.
+        # Lot 1.4b: the skin is a tube that runs inside its lock in places, so a pull is not enough: its group's depth)
+        gpu.matrix.load_projection_matrix(offset_projection(gpu.matrix.get_projection_matrix(), ctx.region_data, 2.0))
+        if skin or ring_of:
+            if shaders is not None:
+                mv = gpu.matrix.get_model_view_matrix()
+                mvp, mvp_own = gpu.matrix.get_projection_matrix() @ mv, offset_projection(proj, ctx.region_data, SKIN_GROUP_PULL) @ mv
+                color = (*_lin(SHELL_SKIN[:3]), SHELL_SKIN[3])
+                for gid in list(skin) + [g for g in ring_of if g not in skin]:   # (a group's rings after its skin, over it)
+                    _draw_skin_over_group(ctx, root, gid, skin.get(gid), mvp, mvp_own, color, shaders, ring_of.get(gid), lw)
+            else:
+                flat = gpu.shader.from_builtin('UNIFORM_COLOR'); flat.bind()
+                flat.uniform_float('color', (*_srgb(_lin(SHELL_SKIN[:3])), SHELL_SKIN[3]))
+                gpu.state.depth_test_set('LESS_EQUAL')
+                for batch in skin.values():
+                    batch.draw(flat)
+        line = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR'); line.bind()
+        line.uniform_float('viewportSize', (ctx.region.width, ctx.region.height))
+        if rings is not None:
+            line.uniform_float('lineWidth', 2.0 * lw)
+            gpu.state.depth_test_set('LESS_EQUAL'); rings.draw(line)
+        if mask is not None:                                        # (shellMaskObj: depthTest false — over the walls)
+            line.uniform_float('lineWidth', 5.0 * lw)
+            gpu.state.depth_test_set('NONE'); mask.draw(line)
+    finally:
+        gpu.matrix.pop_projection()
+        gpu.state.depth_test_set('NONE'); gpu.state.blend_set('NONE')
+
+
 CLASSES = (HairMeshBrushProps, HAIRMESH_OT_brush)
 
 
@@ -1376,6 +1943,7 @@ CLASSES = (HairMeshBrushProps, HAIRMESH_OT_brush)
 def _on_load(_dummy):
     STATE['op'] = None; STATE['shade'] = None; STATE['armed'] = None; STATE['arm_failed'] = False
     pointer.reset()                                                 # (every modal with a circle ended with the file: their cancel released it already)
+    free_skin_gpu()
 
 
 @bpy.app.handlers.persistent
@@ -1418,6 +1986,7 @@ def unregister():
     pointer.reset()
     hide_colors()
     remove_handlers()
+    free_skin_gpu()
     for name, fn in HANDLERS:
         if fn in getattr(bpy.app.handlers, name):
             getattr(bpy.app.handlers, name).remove(fn)

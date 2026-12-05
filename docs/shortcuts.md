@@ -1,6 +1,6 @@
 # Shortcuts
 
-This page is generated from the add-on's code (`tools/gen_shortcuts_doc.py`). Every key is editable in
+This page is generated from the add-on's code. Every key is editable in
 Edit > Preferences > Add-ons > HairMesh, where each one can also be restored to its default.
 
 Only **Shift+Alt+H** is global. The rest work only while the HairMesh tool is active. Many of them are contextual: they
@@ -28,6 +28,7 @@ The Action column is the name in the list of shortcuts in the preferences.
 | Esc | Edges, with edges selected | HairMesh Deselect Edges | Deselect the edges |
 | Esc | Any other sub-tool | HairMesh Select Sub-tool | Select: select and move anchors and curves |
 | LMB | Draw | Draw HairMesh Curve | Draw a hair curve: in Anchors each click places an anchor on the head, Enter or right click finishes, Esc finishes and goes back to Select |
+| Ctrl+LMB | Draw | Draw HairMesh Curve | Draw a hair curve: in Anchors each click places an anchor on the head, Enter or right click finishes, Esc finishes and goes back to Select |
 | LMB | Scissors > Curve | HairMesh Scissors | Drag a line across the selected curves to cut them |
 | LMB | Scissors > Wall | HairMesh Wall Cut | Click a wall, then put the cut on it like a curve — from one of its curves, over the wall, to its other curve |
 | LMB | Scissors > Split Ends | Split Ends | Split the end of the curve under the cursor: from there to its tip it becomes two branches, a new curve sharing its trunk |
@@ -46,16 +47,23 @@ The Action column is the name in the list of shortcuts in the preferences.
 | H | Something of HairMesh selected | HairMesh Hide Selected | Hide the selected items, as their eye in the HairMesh Outliner does |
 | Shift+H | Something of HairMesh selected | HairMesh Hide Unselected | Hide what is not selected, as the eye in the HairMesh Outliner does |
 | Alt+H | Something of HairMesh hidden | HairMesh Reveal Hidden | Show everything hidden with the eye of the HairMesh Outliner, H or Shift+H |
+| Ctrl+H | Something of HairMesh selected, or an isolation or Solo on | Isolate Selected | Show only the selection, the eyes left as they are |
+| Ctrl+Shift+H | Something of HairMesh selected, or an isolation or Solo on | Isolate Group | Show only the group of the selection, the eyes left as they are |
+| Ctrl+Alt+H | Something of HairMesh selected, or an isolation or Solo on | Isolate Selected with Head | Show only the selection and the head, the eyes left as they are |
+| A | Any sub-tool | HairMesh Select All | Select everything of the HairMesh shown, one kind at a time: all the anchors shown, then all the curves, then all the walls, and round again |
 | Alt+A | Something of HairMesh selected | HairMesh Deselect All | Clear the HairMesh selection |
 | G | Select, something of HairMesh selected | HairMesh Move Selection | Move the HairMesh selection — anchors, or the curves, walls and groups selected: follows the mouse on the view plane |
-| R | Select, something of HairMesh selected | HairMesh Rotate Selection | Turn the HairMesh selection about the last anchor, or the center of the selected items: the angle about it on the screen |
-| S | Select, something of HairMesh selected | HairMesh Scale Selection | Scale the HairMesh selection about the last anchor, or the center of the selected items: the distance to it on the screen |
+| R | Select, something of HairMesh selected | HairMesh Rotate Selection | Turn the HairMesh selection about the median point of the selected anchors, or the center of the selected items: the angle about it on the screen |
+| S | Select, something of HairMesh selected | HairMesh Scale Selection | Scale the HairMesh selection about the median point of the selected anchors, or the center of the selected items: the distance to it on the screen |
 | E | Select, an end anchor of a curve selected | HairMesh Extrude Curve | Extrude the curve from the selected end anchor: a new anchor on the first or the last anchor follows the mouse as with G |
+| E | Select, a wall or its two curves selected (no anchor) | HairMesh Extrude Wall | Thicken the lock of the selected wall: its two curves are copied, the copies follow the mouse along the wall's normal and the walls that close the volume are made |
 | W | Something of HairMesh selected | HairMesh Move Gizmo | Show the Move gizmo on the selection — anchors, curves, walls or a group |
 | No default key | Something of HairMesh selected | HairMesh Rotate Gizmo | Show the Rotate gizmo on the selection — anchors, curves, walls or a group |
 | No default key | Something of HairMesh selected | HairMesh Scale Gizmo | Show the Scale gizmo on the selection — anchors, curves, walls or a group |
 | Shift+D | Something of HairMesh selected | Duplicate HairMesh Selection | Duplicate the selected curves, walls and groups |
-| F | Something of HairMesh selected | HairMesh Frame Selection | Frame the HairMesh selection: the selected anchors, else what is inside the selected curves, walls and groups |
+| F | Something of HairMesh selected: two or more curves (fewer: says why; crossing in an X: the pie) | Create HairMesh Wall | Create a wall between the selected curves: two curves a wall, more open walls in selection order |
+| Alt+F | Something of HairMesh selected: three or more curves | Create HairMesh Volume Lock | Create a Volume Lock from the selected curves: walls in selection order, the last back to the first |
+| Numpad Period | Something of HairMesh selected | HairMesh Frame Selection | Frame the HairMesh selection: the selected anchors, else what is inside the selected curves, walls and groups |
 | P | A group selected last | HairMesh Parent to Last Selected Group | Put the selected curves, walls and groups into the group selected last: one undo step |
 | Shift+P | Items inside a group selected | HairMesh Unparent to Root | Take the selected curves, walls and groups out of their groups, to the root level: one undo step |
 | Shift+RMB | Any sub-tool | HairMesh Pie | Open the pie |
@@ -72,7 +80,7 @@ Over the viewport and the sidebar (N):
 
 | Key | When | Action | What it does |
 |---|---|---|---|
-| F2 | Any sub-tool | Rename HairMesh Item | Rename the selected item: F2 in the viewport and over the N panel while the tool is active, a double click on its name in the outliner, the pencil of the outliner's bar |
+| F2 | Any sub-tool | Rename HairMesh Item | Rename the selected item: F2 in the viewport and over the N panel while the tool is active, a double click on its name in the outliner, the name field of the outliner's bar |
 
 ## Sub-tools
 
@@ -136,8 +144,9 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Key | Action |
 |---|---|
 | LMB | Select |
-| Shift / MMB | Deselect |
+| Shift+LMB | Deselect |
 | Wheel / + / - | Radius |
+| MMB | Navigate |
 | RMB / Esc | Exit |
 
 ### Move, Rotate, Scale (G, R, S)
@@ -252,6 +261,23 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | LMB | Paint the Density |
 | Ctrl | Erase |
 | Shift | Smooth |
+
+### Brush: painting: Even Loops
+
+| Key | Action |
+|---|---|
+| LMB | Paint Even Loops |
+| Ctrl | Erase |
+| Shift | Smooth |
+
+### Brush: painting: Proxy Shell
+
+| Key | Action |
+|---|---|
+| LMB | Paint the Stretch |
+| Ctrl | Erase |
+| Shift+LMB Drag | Lasso |
+| Shift+Ctrl / LMB Drag | Lasso Erase |
 
 ### Brush: painting: Anchors
 

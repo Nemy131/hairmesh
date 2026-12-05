@@ -82,7 +82,7 @@ def makeGuide(P, parent, hits, p=None):
 
 def makeDisc(P, C, N, rOut, rIn, outPts=None, inPts=None):
     # port of makeDisc (1205), the data part: a NURBS disc and its two rings (closed curves of 6 anchors each)
-    from .fdlibm import cos, sin
+    from math import cos, sin
     G = guidesGroupForNew(P)
     g = addItem(P, 'guide', G.id, {'kind': 'disc', 'hits': [], 'p': {**guideDefaultsNow(P), 'rOut': rOut, 'rIn': rIn}, 'samples': [], 'dirty': True})
     g.name = 'Disc ' + str(P.counters['guide'])
@@ -183,7 +183,7 @@ def duplicateSelection(P, sel_items, sel_anchors):
         if n is None:
             n = newAnchor(P, a.pos); n.smooth = a.smooth
             if a.att:
-                n.att = M.Attachment(c=a.att.c, t=a.att.t)
+                n.att = a.att.copy()
             if a.pass_:
                 n.pass_ = list(a.pass_)
             if a.sec is not None:

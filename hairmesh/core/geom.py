@@ -52,6 +52,18 @@ def atF3(C, f):
     return a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t
 
 
+def nearestSq(points):
+    """q -> the squared distance from q to the nearest of `points` (infinity with no point)"""
+    def near(q):
+        d = math.inf
+        for p in points:
+            e = p.distanceToSquared(q)
+            if e < d:                                               # (Math.min: the sums of squares are never NaN nor -0)
+                d = e
+        return d
+    return near
+
+
 def ease(s):
     # port of ease (hair-modeler.clean.html:5894): smoothstep
     return s * s * (3 - 2 * s)

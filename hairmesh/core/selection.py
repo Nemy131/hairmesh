@@ -65,6 +65,51 @@ class Selection:
         elif not add:
             self.anchors = []; self.items = []
 
+    def cycle_all(self, shown, kind_of=None):
+        """ours (the close of lot 1.4c, the owner's request: every kind without a click on one first): A goes round
+        what is shown — the anchors, then the curves, then the walls, then the anchors again. `shown`: {'anchors',
+        'curves', 'walls'} -> the ids of each kind shown; `kind_of`: item id -> its type, for the items selected. The
+        kind selected now (anchors; else curves when an item is a curve; else walls when one is a wall; a group or
+        anything else counts as nothing) is completed when some of it shown is not selected yet (anchors join the
+        anchors, the last one stays last; curves and walls join the items), else A goes on to the next kind with
+        something shown (a kind with nothing shown is skipped), which becomes the whole selection. Returns (the kind
+        selected, the kind the next A selects — None when it is the same —) or None with nothing shown."""
+        order = ('anchors', 'curves', 'walls')
+        have = [k for k in order if shown.get(k)]
+        if not have:
+            return None
+        kind_of = kind_of or {}
+        if self.anchors:
+            now = 'anchors'
+        elif any(i in shown.get('curves', ()) or kind_of.get(i) == 'curve' for i in self.items):
+            now = 'curves'
+        elif any(kind_of.get(i) == 'surface' for i in self.items):
+            now = 'walls'
+        else:
+            now = None
+
+        def after(k):
+            i = order.index(k)
+            return next(order[(i + j) % 3] for j in range(1, 4) if order[(i + j) % 3] in have)
+        mine = set(self.anchors) if now == 'anchors' else set(self.items)
+        if now is None:
+            target = have[0]
+        elif now in have and not set(shown[now]) <= mine:
+            target = now
+        else:
+            target = after(now)
+        ids = list(shown[target])
+        if target == 'anchors':
+            last = self.last_anchor
+            got = list(dict.fromkeys([*self.anchors, *ids]))
+            if last is not None:
+                got = [x for x in got if x != last] + [last]
+            self.anchors = got; self.items = []
+        else:
+            self.items = list(dict.fromkeys([*self.items, *ids])) if target == now else ids
+            self.anchors = []
+        return target, nextKind(shown, target)
+
     def paint_mode(self, cid):
         """Ctrl + drag over curves (5856-5859): the first curve touched decides, remove when it was selected."""
         return 'remove' if cid in self.items else 'add'
@@ -112,6 +157,20 @@ class Selection:
 
     def copy(self):
         return Selection(list(self.items), list(self.anchors))
+
+
+KINDS = ('anchors', 'curves', 'walls')                             # (the round of A, Selection.cycle_all)
+
+
+def nextKind(shown, kind):
+    """the kind the next A selects after `kind` (Selection.cycle_all): the first one after it, round the cycle, with
+    something in `shown`; None when that is `kind` itself (nothing else shown)"""
+    i = KINDS.index(kind)
+    for j in range(1, 4):
+        k = KINDS[(i + j) % 3]
+        if shown.get(k):
+            return None if k == kind else k
+    return None
 
 
 # ======================= the curves of the selection's locks (10173-10205, 1.0.2) =======================

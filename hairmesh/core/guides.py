@@ -9,7 +9,7 @@ import math
 
 import numpy as np
 
-from .fdlibm import atan2 as _atan2, cos as _cos, sin as _sin
+from math import atan2 as _atan2, cos as _cos, sin as _sin
 from .geom import atF, nearestF, pointOnCurve, resample
 from .headobj import float32
 from .js import at, clamp, includes, js_max, js_min, js_or, nullish

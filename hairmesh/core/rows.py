@@ -9,10 +9,10 @@ guides and density change the spacing), welded trunks take the neighbour's loops
 guide hits pin loops, then the loops are cleaned (slivers, max gap, sharp angles, guide priority, coincident
 curves). The original's module globals live in a RowBuild (rowbase.py)."""
 import math
+from math import asin as _asin, cos as _cos
 from bisect import bisect_left
 
 from .density import lockTip, tipConvert
-from .fdlibm import asin as _asin, cos as _cos
 from .detail import DETAIL_DENS, lockDetail, proxyLoops
 from .geom import _grid_key, atF, chunkBoxes, inBox, nearBoxes, nearestF, nearestWithin, polyBox, polyIndex, polyLen, resample, zoneWeight
 from .guides import lockGuideRows
@@ -455,7 +455,7 @@ def straightenLoops(ctx, rows, Fs, Ps, pairs, s, plen=None, skip=None):
                 if ml2 < 1e-12:
                     continue
                 inv = _unitInv(ml2); mx *= inv; my *= inv; mz *= inv
-                sh = ex * mx + ey * my + ez * mz; off = _asin(clamp(abs(sh) / Lw, 0, 1)) * 180 / math.pi   # degrees away from square (fdlibm asin = V8's)
+                sh = ex * mx + ey * my + ez * mz; off = _asin(clamp(abs(sh) / Lw, 0, 1)) * 180 / math.pi   # degrees away from square
                 w = 1 if clean else s * clamp((off - thr) / 10, 0, 1)
                 if w <= 0:
                     continue
@@ -991,6 +991,42 @@ def _pl4(pl):
     return [float(to_fixed(v, 4)) for v in (*pl['p'].toArray(), *pl['n'].toArray())]
 
 
+def shell_sets_kept(ctx, SHS, dirty, prev):
+    """ours (lot 1.4c, item 3: a stroke far from a Proxy shell rebuilt every lock, 5.7 s on the example): the Proxy
+    shells' sets of this build against the ones of the build before (`prev`, RowBuild.SHELL_SETS of the same Project).
+    A set the same by content (rowhist.shell_set_fp), taken by the same locks, none of them built or taken back from
+    the history in this build, is the set of before: its locks keep their tables (they hold that very set object, the
+    one handed back here) and the stocking drawn stays (SHELL_VIZ). A set that changed, is new or is gone: every lock
+    taking it then or now is built again (returned, to go into `dirty`). Returns (the lock keys to build, the record of
+    this build, [(set now, set of before)] for the sets kept)."""
+    from .rowhist import shell_set_fp
+    restored = ctx.LOCKS_RESTORED
+    by_set = {}
+    for L, lst in SHS.items():
+        for st in lst:
+            if st['k'].type == 'shell':
+                by_set.setdefault(id(st), (st, []))[1].append(L)
+    more = set()
+    now = {}
+    kept = []
+    for st, takers in by_set.values():
+        k = st['k']
+        keys = frozenset(L.key for L in takers)
+        old = prev.get(k.id)
+        fp = old['fp'] if old is not None and old['st'] is st else shell_set_fp(st)   # (a set taken back, shell.reused: the same object, never written after its build)
+        if (dirty is not None and old is not None and old['fp'] == fp and old['takers'] == keys
+                and not any(L.key in dirty or any(c.id in restored for c in L.cs) for L in takers)):
+            now[k.id] = old
+            kept.append((st, old['st']))
+        else:
+            now[k.id] = {'fp': fp, 'takers': keys, 'st': st, 'viz': None}
+            more |= keys | (old['takers'] if old is not None else frozenset())
+    for kid, old in prev.items():
+        if kid not in now:
+            more |= old['takers']                                   # (a set gone: the locks that took it)
+    return more, now, kept
+
+
 def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     """port of buildRowTables (hair-modeler.clean.html:2502).
 
@@ -1019,6 +1055,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     comps = [cs for cs in ([c for c in (P.items.get(i) for i in ids) if c and len(c.samples) >= 2] for ids in surfaceComponents(P)) if cs]
     keys = [_lock_key(cs) for cs in comps]; keyset = set(keys)
     dirty = None
+    byA = lockAnchors = None
     if changed is not None and ctx.LOCK_CACHE:
         byA = {}                                                    # anchor -> keys of the locks using it (a Map keyed by the Anchor itself)
         for i, cs in enumerate(comps):
@@ -1086,65 +1123,97 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         ctx.LOCK_FP = {}
     ctx.LOCKS_REBUILT = set() if dirty is not None else None
     byAnchor = P.anchor_curves()
-    for ci0, cs in enumerate(comps):
-        key = keys[ci0]
-        if dirty is not None and key not in dirty:
-            locks.append(ctx.LOCK_CACHE[key]['L']); continue       # unchanged: its geometry from the cache
-        ctx.LOCK_FP.pop(key, None)                                  # (built now: its fingerprint is known again only if the history keeps it, below)
-        if dirty is not None:
-            for c in cs:
-                ctx.LOCKS_REBUILT.add(c.id)
-        own = [[s.p for s in c.samples] for c in cs]; lens = [polyLen(o) for o in own]; Lmax = js_max(*lens)
-        # a converted modifier (c.para on every curve, the same anchor count): anchor k of every curve is one cross-section
-        # (port of the `para` branch, hair-modeler.clean.html:2805-2826)
-        # — only while its tube is whole (every curve between two of its walls): a wall taken out and the gap filled by other
-        # locks (Unite's V, a bevel) makes it an open lock like any other; its loops are plane cuts then. Its sections are
-        # twisted a little (the tube follows its curve) — the locks filling the gap only had plane cuts to go on: the twist
-        # landed on them as a zigzag across the diagonal curves, while the same hair with one curve over the gap was even
-        secs = lockSecs(cs) if len(cs) > 1 and all(c.para for c in cs) and _whole(ctx, P, cs) else None; para = secs is not None
-        # a lock from a file without section numbers (numbered by index now): they are written down at once — an anchor put
-        # in later must not turn the others of its curve into ones counted by arc length
-        if para and all(a.sec is None for c in cs for a in c.anchors):
-            byId = {a.id: a for c in cs for a in c.anchors}
-            for aid, s in secs.items():
-                byId[aid].sec = s
-            P.gen += 1; ctx.MODEL_CHANGED = True                    # (anchors changed: the memos keyed on gen go; the caller saves them)
-            _br('buildRowTables.secsWritten')
-        if para:
-            _br('buildRowTables.para')
-            Ps = resampleParallel(cs, NS, secs)                     # (no extendAlongHost: `!para && …`)
-            ref = Ps[0]
+    prev_P, prev_sets = getattr(ctx, 'SHELL_SETS', (None, {}))
+    if prev_P is not P:
+        prev_sets = {}                                              # (another instance: an undo, a redo, a file opened — every set counts as new)
+    ctx.SHELL_PREV = (prev_sets, {id(L) for L in ctx.locks}) if prev_sets else None   # (shell.reused: the locks of the build before, alive in ctx.locks until the end)
+    ctx.SHELL_BUILT = []; ctx.SHELL_REUSED = []; ctx.SHELL_INP = {}
+    while True:                                                     # (ours, lot 1.4c: once more when a Proxy shell's set changed — its locks, described anew)
+        locks = []
+        for ci0, cs in enumerate(comps):
+            key = keys[ci0]
+            if dirty is not None and key not in dirty:
+                locks.append(ctx.LOCK_CACHE[key]['L']); continue       # unchanged: its geometry from the cache
+            ctx.LOCK_FP.pop(key, None)                                  # (built now: its fingerprint is known again only if the history keeps it, below)
+            if dirty is not None:
+                for c in cs:
+                    ctx.LOCKS_REBUILT.add(c.id)
+            own = [[s.p for s in c.samples] for c in cs]; lens = [polyLen(o) for o in own]; Lmax = js_max(*lens)
+            # a converted modifier (c.para on every curve, the same anchor count): anchor k of every curve is one cross-section
+            # (port of the `para` branch, hair-modeler.clean.html:2805-2826)
+            # — only while its tube is whole (every curve between two of its walls): a wall taken out and the gap filled by other
+            # locks (Unite's V, a bevel) makes it an open lock like any other; its loops are plane cuts then. Its sections are
+            # twisted a little (the tube follows its curve) — the locks filling the gap only had plane cuts to go on: the twist
+            # landed on them as a zigzag across the diagonal curves, while the same hair with one curve over the gap was even
+            secs = lockSecs(cs) if len(cs) > 1 and all(c.para for c in cs) and _whole(ctx, P, cs) else None; para = secs is not None
+            # a lock from a file without section numbers (numbered by index now): they are written down at once — an anchor put
+            # in later must not turn the others of its curve into ones counted by arc length
+            if para and all(a.sec is None for c in cs for a in c.anchors):
+                byId = {a.id: a for c in cs for a in c.anchors}
+                for aid, s in secs.items():
+                    byId[aid].sec = s
+                P.gen += 1; ctx.MODEL_CHANGED = True                    # (anchors changed: the memos keyed on gen go; the caller saves them)
+                _br('buildRowTables.secsWritten')
+            if para:
+                _br('buildRowTables.para')
+                Ps = resampleParallel(cs, NS, secs)                     # (no extendAlongHost: `!para && …`)
+                ref = Ps[0]
+            else:
+                src = [extendAlongHost(P, c, cs, Lmax - lens[i], byAnchor) or own[i] for i, c in enumerate(cs)]
+                ref = resample(src[0], NS)
+                Ps = []
+                for ci in range(len(cs)):
+                    if ci == 0:
+                        Ps.append(ref); continue
+                    Pc = resample(src[ci], NS)
+                    if _dec('buildRowTables.reverse', (Pc[0].distanceTo(ref[0]) + Pc[NS - 1].distanceTo(ref[NS - 1])) - (Pc[0].distanceTo(ref[NS - 1]) + Pc[NS - 1].distanceTo(ref[0])), 0) > 0:
+                        Pc.reverse(); _br('buildRowTables.reversedCurve')
+                    Ps.append(Pc)
+            sp = []
+            for i in range(len(ref)):
+                v = V3()
+                for Pc in Ps:
+                    v.add(Pc[i])
+                sp.append(v.divideScalar(len(Ps)))
+            ln = 0; rad = 0
+            for i in range(1, NS):
+                ln += sp[i].distanceTo(sp[i - 1])
+            for i in range(NS):
+                for Pc in Ps:
+                    rad = js_max(rad, Pc[i].distanceTo(sp[i]))
+            locks.append(Lock(cs=cs, Ps=Ps, sp=sp, len=ln, rad=rad, topo=None, key=key, para=para, Pidx=[polyIndex(Pc) for Pc in Ps], spIdx=polyIndex(sp),
+                              plen=[polyLen(Pc) for Pc in Ps], spLen=polyLen(sp)))
+        # longest locks first; a lock welded to an already built one takes over its loops on the common trunk
+        locks.sort(key=lambda L: -L.len)
+        # proxy shells: which locks each covers, its carrier (1.0.3, 3697), built with CP = S (the original's CP between two
+        # builds: evenParts and the Even loops' end test read levelH there)
+        ctx.CP = settings_conv(P)
+        SHS = shellSets(ctx, locks)
+        more, shell_now, shell_kept = shell_sets_kept(ctx, SHS, dirty, prev_sets)
+        new = [k for k in more if dirty is not None and k in keyset and k not in dirty]
+        if dirty is None or byA is None or lockAnchors is None or not new:   # (the three are set together)
+            break
+        for k in new:                                               # (and what they touch through shared anchors, as the flood above)
+            dirty[k] = True
+        while new:
+            for an in lockAnchors[new.pop()]:
+                for k in byA[an]:
+                    if k not in dirty:
+                        dirty[k] = True
+                        new.append(k)
+        ctx.LOCKS_RESTORED -= {c.id for i, k in enumerate(keys) if k in dirty for c in comps[i]}
+    if shell_kept:
+        swap = {id(x): y for x, y in shell_kept}                    # (a set kept: the very object the cached tables hold)
+        for L in SHS:
+            SHS[L] = [swap.get(id(x), x) for x in SHS[L]]
+    for kid, rec in shell_now.items():
+        if rec['viz'] is None:
+            rec['viz'] = ctx.SHELL_VIZ.get(kid)
         else:
-            src = [extendAlongHost(P, c, cs, Lmax - lens[i], byAnchor) or own[i] for i, c in enumerate(cs)]
-            ref = resample(src[0], NS)
-            Ps = []
-            for ci in range(len(cs)):
-                if ci == 0:
-                    Ps.append(ref); continue
-                Pc = resample(src[ci], NS)
-                if _dec('buildRowTables.reverse', (Pc[0].distanceTo(ref[0]) + Pc[NS - 1].distanceTo(ref[NS - 1])) - (Pc[0].distanceTo(ref[NS - 1]) + Pc[NS - 1].distanceTo(ref[0])), 0) > 0:
-                    Pc.reverse(); _br('buildRowTables.reversedCurve')
-                Ps.append(Pc)
-        sp = []
-        for i in range(len(ref)):
-            v = V3()
-            for Pc in Ps:
-                v.add(Pc[i])
-            sp.append(v.divideScalar(len(Ps)))
-        ln = 0; rad = 0
-        for i in range(1, NS):
-            ln += sp[i].distanceTo(sp[i - 1])
-        for i in range(NS):
-            for Pc in Ps:
-                rad = js_max(rad, Pc[i].distanceTo(sp[i]))
-        locks.append(Lock(cs=cs, Ps=Ps, sp=sp, len=ln, rad=rad, topo=None, key=key, para=para, Pidx=[polyIndex(Pc) for Pc in Ps], spIdx=polyIndex(sp),
-                          plen=[polyLen(Pc) for Pc in Ps], spLen=polyLen(sp)))
-    # longest locks first; a lock welded to an already built one takes over its loops on the common trunk
-    locks.sort(key=lambda L: -L.len)
-    # proxy shells: which locks each covers, its carrier (1.0.3, 3697), built with CP = S (the original's CP between two
-    # builds: evenParts and the Even loops' end test read levelH there)
-    ctx.CP = settings_conv(P)
-    SHS = shellSets(ctx, locks)
+            ctx.SHELL_VIZ[kid] = rec['viz']                         # (the stocking drawn of before: the same rings, the same drawing)
+    for kid, rec in shell_now.items():
+        rec['inp'] = ctx.SHELL_INP.get(kid)                         # (what the set read: shell.reused, in the next build)
+    ctx.SHELL_SETS = (P, shell_now); ctx.SHELL_PREV = None
     ctx.DBG['shellSets'] = SHS
     done = []; loopPts = {}
     ctx.TRUNK_KEY = {}; ctx.TRUNK_LOCKS = done

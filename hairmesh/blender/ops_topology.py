@@ -9,13 +9,15 @@ Fill's walls to be) go into their group's live object (live.topo_previews).
 The settings for new items (the original's S.capDefaults, S.skinDefaults, S.tipDefaults) live on the Scene; the
 sheets' controls on the WindowManager are views on the selected item, its rebuild and undo step when the slider stops
 (deferred.py), like the crown's. The Density brush is step 4.8: nothing here paints."""
+from typing import TYPE_CHECKING
+
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import PropertyGroup
 
-from ..core import curves as CM, groups as G, topology as TP
+from ..core import curves as CM, effects as EF, groups as G, topology as TP
 from ..core.density import TIP_DEFAULTS
-from ..core.model import CAP_DEFAULTS
+from ..core.model import CAP_DEFAULTS, EVEN_DEFAULTS, SHELL_DEFAULTS
 from . import deferred, live, owner, select, session
 from .coords import f32, field_same
 from .props import add_unit_twins, measure
@@ -25,7 +27,9 @@ CAP_MODES = (('QUAD', 'Quads', 'A grid of quads (+1 triangle on an odd loop)', 0
              ('TRIS', 'Fewest Triangles', 'n − 2 triangles, no new vertices', 2))
 TOPO_TABS = (('CAP', 'Cap', 'Close the open ends of the locks of a group. Blue is the preview itself, selected or not: selecting it only makes it stronger', 'MESH_CAPSULE', 0),
              ('FILL', 'Fill', 'Fill holes: walls over the gaps between the curves of a group. Teal is the preview itself, selected or not: selecting it only makes it stronger', 'MOD_SKIN', 1),
-             ('DENSITY', 'Density', 'Density: more or fewer loops where it is painted, on the locks of a group', 'MOD_DECIM', 2))
+             ('DENSITY', 'Density', 'Density: more or fewer loops where it is painted, on the locks of a group', 'MOD_DECIM', 2),
+             ('EVEN', 'Even', 'Even loops: where it is painted, the loops are spaced evenly and run parallel to each other', 'ALIGN_JUSTIFY', 3),
+             ('SHELL', 'Shell', 'Proxy shell: paint a stretch of a lock, convert it — the lock takes its loops from a simple tube pulled over it', 'MESH_CYLINDER', 4))   # (GROUP_TABS 10268 of 1.0.3)
 CAP_TEXT = '\n'.join(('Close the holes at the ends of the closed locks (a ring of walls: Volume Lock, or two curves with a second surface) in a group and its sub-groups.',
                       'Seen on the walls now, built into the mesh on conversion.',
                       'The eye switches it off.'))                                                     # (7246)
@@ -38,6 +42,22 @@ DENSITY_TEXT = '\n'.join(('Density: more (or fewer) loops only where it is paint
                           'The eye switches it off.'))                                                 # (7300)
 NOT_PAINTED = 'Nothing painted yet — it does nothing. Paint with the Density Brush.'   # (7337)
 TIP_VIZ = 'The painted mask is shown on the curves: dark — weak, yellow — full.'   # (7304)
+EVEN_TEXT = '\n'.join(('Even loops: where it is painted with its brush, the loops of the locks (of a group and its sub-groups) are spaced evenly along every curve and run parallel to each other — for tidying a crooked stretch of the mesh.',
+                       'Add it to a group, set the strength, paint with the Even Loops Brush.',
+                       'Painted over a proxy shell it takes the shell\'s place there. The eye switches it off.'))   # (evenPanel 10721, evenProps 10748 of 1.0.3)
+EVEN_NOT_PAINTED = 'Nothing painted yet — it does nothing. Paint with the Even Loops Brush.'   # (evenProps 10750)
+EVEN_VIZ = 'The painted mask is shown on the curves: dark teal — weak, light green — full.'   # (evenPanel 10727)
+EVEN_STR = 'How strongly the loops are evened out where the mask is painted (and by the painted strength)'   # (evenControls 10692)
+SHELL_TEXT = '\n'.join(('Proxy shell: for a stretch of a lock whose loops come out crooked over dents, grooves or forks — a simple tube pulled over it like a stocking, the lock takes straight rings from it there.',
+                        'Add it to a group, paint the stretch with the Shell Brush, then Convert to Shell.',
+                        'The eye switches it off.'))                                                  # (shellPanel 10757 of 1.0.3)
+SHELL_EQ = "How evenly the shell's rings are spread along it: 0% closer on its bends (by Deviation, as a lock's own loops), 100% strictly even. Guide loops and welded trunks made before stay. Takes effect once the shell is converted"   # (10796)
+SHELL_FALL = 'How softly the shell lets go at the ends of the painted stretch: 0% a sharp border, 100% the shell fades in over half of the stretch from each end. Takes effect once the shell is converted'   # (10797)
+SHELL_STATE = {'baked': 'Converted — the locks take their loops from the shell (shown as a cyan stocking).',
+               'painted': 'Painting — convert it to make the shell (until then it does nothing).',
+               'weak': 'Painted too weakly — the shell covers where the mask is 50% or more: paint over it again.',
+               'none': 'Nothing painted yet — paint the stretch with the Shell Brush.'}             # (shellControls 10786)
+SHELL_PICK = 'Several proxy shells here: select one in the HairMesh Outliner (O) — its settings open here and the brush paints it.'   # (shellPanel 10765: the list of shells is the Outliner's)
 
 
 def _poll(context):
@@ -79,6 +99,7 @@ class HairMeshTopoDefaults(PropertyGroup):
     cap_def_segs: IntProperty(name='Segments', description='Rings across the bevel', default=2, min=1, max=8)
     cap_def_round: FloatProperty(name='Roundness', description='0%: a straight chamfer, 100%: a round arc', default=1.0, min=0.0, max=1.0, subtype='FACTOR')
     skin_def_open: BoolProperty(name='Also Between Open Curves', description='Edge curves of the group (used by at most one wall) get a wall to their nearest neighbor — as when two curves are picked to create a wall', default=False)
+    even_def_str: FloatProperty(name='Strength', description=EVEN_STR, default=1.0, min=0.0, max=1.0, subtype='FACTOR')   # (S.evenDefaults, evenControls 10690)
     tip_def_dens: FloatProperty(name='Density', description='Loop density where the mask is painted: ×2 twice as many loops, ×0.5 half as many (in between: by the painted strength)', default=1.5, min=0.25, max=4.0)
 
 
@@ -96,6 +117,10 @@ def tip_defaults(context):
     return {**TIP_DEFAULTS, 'dens': f32(context.scene.hairmesh_topo.tip_def_dens)}
 
 
+def even_defaults(context):
+    return {**EVEN_DEFAULTS, 'str': f32(context.scene.hairmesh_topo.even_def_str)}
+
+
 # ---------------- the sheets' controls: views on the selected item ----------------
 
 def _cap():
@@ -110,16 +135,49 @@ def _tip():
     return selected_topo(bpy.context, 'tip')
 
 
-def _setter(get_item, key, conv=lambda v: v, rebuild=True, touch=False):
+def _even():
+    return selected_topo(bpy.context, 'even')
+
+
+def shell_target(context):
+    """(root, P, the Proxy shell the Shell page and its buttons work on): the last selected shell; none selected, the one
+    shell of the targeted groups (of all, with no group targeted) when there is one (shellPanel 10763-10776)"""
+    root, P, sel = select.current(context)
+    if P is None:
+        return root, P, None
+    sl = [P.items[i] for i in sel.items if i in P.items and P.items[i].type == 'shell']
+    if sl:
+        return root, P, sl[-1]
+    lst = shell_list(P, sel)
+    return root, P, (lst[0] if len(lst) == 1 else None)
+
+
+def shell_list(P, sel):
+    """the shells of the targeted groups, else all (shellPanel 10763)"""
+    gs = TP.capTargets(P, sel.items)
+    ids = {g.id for g in gs}
+    return [k for k in P.of_type('shell') if k.parent in ids] if gs else list(P.of_type('shell'))
+
+
+def _shell():
+    return shell_target(bpy.context)
+
+
+
+
+def _setter(get_item, key, conv=lambda v: v, rebuild=True, touch: bool | str = False):
     def setter(self, v):
         root, P, k = get_item()
         if k is None:
             return
         v = conv(v)
-        if field_same(k.p.get(key, (CAP_DEFAULTS if k.type == 'cap' else TIP_DEFAULTS if k.type == 'tip' else {}).get(key)), v):
+        if field_same(k.p.get(key, {'cap': CAP_DEFAULTS, 'tip': TIP_DEFAULTS, 'even': EVEN_DEFAULTS, 'shell': SHELL_DEFAULTS}.get(k.type, {}).get(key)), v):
             return                                                  # (the same value: nothing)
         k.p = {**k.p, key: v}
-        if touch:                                                   # (a Density: the locks of its group read it, lockTip)
+        if touch == 'all':                                          # (a converted Proxy shell: its rings go to every lock inside it, of any group — S.surfDirty)
+            if getattr(k, 'baked', False):
+                live.touch(root, [c.id for c in P.curves()])
+        elif touch:                                                 # (a Density, an Even loops: the locks of its group read it, lockTip, shellSetsBuild)
             g = P.items.get(k.parent)
             if g is not None and g.type == 'group':
                 live.touch(root, [c.id for c in G.curvesIn(P, g)])
@@ -159,6 +217,12 @@ class HairMeshTopoItem(PropertyGroup):
                               get=_getter(_skin, 'bulge', 0, float), set=_setter(_skin, 'bulge', f32, rebuild=False))
     tip_dens: FloatProperty(name='Density', description='Loop density where the mask is painted: ×2 twice as many loops, ×0.5 half as many', min=0.25, max=4.0,
                             get=_getter(_tip, 'dens', 1.5, float), set=_setter(_tip, 'dens', f32, touch=True))
+    even_str: FloatProperty(name='Strength', description=EVEN_STR, default=1.0, min=0.0, max=1.0, subtype='FACTOR',
+                            get=_getter(_even, 'str', 1, float), set=_setter(_even, 'str', f32, touch=True))   # (evenControls 10690: S.surfDirty)
+    shell_eq: FloatProperty(name='Equal Spacing', description=SHELL_EQ, default=SHELL_DEFAULTS['eq'], min=0.0, max=1.0, subtype='FACTOR',
+                            get=_getter(_shell, 'eq', SHELL_DEFAULTS['eq'], float), set=_setter(_shell, 'eq', f32, touch='all'))   # (shellControls 10789: upd only when converted)
+    shell_fall: FloatProperty(name='Edge Falloff', description=SHELL_FALL, default=SHELL_DEFAULTS['fall'], min=0.0, max=1.0, subtype='FACTOR',
+                              get=_getter(_shell, 'fall', SHELL_DEFAULTS['fall'], float), set=_setter(_shell, 'fall', f32, touch='all'))
 
 
 add_unit_twins(HairMeshTopoItem, 'cap_size')
@@ -168,20 +232,6 @@ TOPO_DEF_ATTRS = frozenset(HairMeshTopoDefaults.__annotations__)
 
 
 # ---------------- operators ----------------
-
-def _finish(context, root, P, sel, report, msg, touch=None):
-    select.store(context.scene.hairmesh, sel)
-    G.panelsRendered(P, sel.items[len(sel.items) - 1] if sel.items else None)   # onSelChange
-    CM.rebuild_dirty(P)
-    session.save_project(root, P)
-    if touch:
-        live.touch(root, touch)
-    live.update(context, root)
-    select.redraw(context)
-    if msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
-
 
 def _targets_poll(cls, context, kind=None):
     if not _poll(context):
@@ -214,7 +264,7 @@ class HAIRMESH_OT_add_caps(bpy.types.Operator):
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
         sel.items = [k.id for k in made]; sel.anchors = []
-        return _finish(context, root, P, sel, self.report, msg)
+        return select.finish(context, root, P, sel, self.report, msg)
 
 
 class HAIRMESH_OT_add_skin(bpy.types.Operator):
@@ -234,7 +284,7 @@ class HAIRMESH_OT_add_skin(bpy.types.Operator):
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
         sel.items = [k.id for k in made]; sel.anchors = []
-        return _finish(context, root, P, sel, self.report, msg)
+        return select.finish(context, root, P, sel, self.report, msg)
 
 
 class HAIRMESH_OT_add_tips(bpy.types.Operator):
@@ -256,56 +306,246 @@ class HAIRMESH_OT_add_tips(bpy.types.Operator):
             return {'CANCELLED'}
         touch = [c.id for g in gs for c in G.curvesIn(P, g)]        # (S.surfDirty: the locks of the groups read it, lockTip)
         sel.items = [k.id for k in made]; sel.anchors = []
-        res = _finish(context, root, P, sel, self.report, msg, touch=touch)
+        res = select.finish(context, root, P, sel, self.report, msg, touch=touch)
         start_tip_brush(context)                                    # (7324: S.tipBrush.on = true — 4.8)
         return res
 
 
-def start_tip_brush(context):
-    """the Density brush on (tipBrushFor 7316); outside a 3D View (or with it on already) nothing — its button stays"""
+def start_tip_brush(context, kind='TIP'):
+    """the Density brush on (tipBrushFor 7316), the Even loops brush (evenBrushFor 10731); outside a 3D View (or with it
+    on already) nothing — its button stays"""
     from . import brush as BRU
-    if BRU.running('TIP') is not None or context.area is None or context.area.type != 'VIEW_3D' or bpy.app.background:
+    if BRU.running(kind) is not None or context.area is None or context.area.type != 'VIEW_3D' or bpy.app.background:
         return
     try:
-        bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind='TIP')
+        bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind=kind)
     except RuntimeError:
         pass
 
 
 def _tip_targets(context):
-    """the Density items the brush and Clear work on (tipPanel 7304, tipProps 7337): the selected ones, else all"""
+    return _mask_targets(context, 'tip')
+
+
+class HAIRMESH_OT_add_evens(bpy.types.Operator):
+    """Tidy a crooked stretch of the mesh: add Even loops to the groups of the selection (a group, or anything in it) with the strength above (a group that has one gets it, its mask stays); where its mask is painted the loops are spaced evenly and run parallel"""
+    bl_idname = 'hairmesh.add_evens'
+    bl_label = 'Add Even Loops'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _targets_poll(cls, context)
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        gs = TP.capTargets(P, sel.items)
+        made, msg = TP.addEvens(P, sel.items, even_defaults(context))   # (addEvens 10732 of 1.0.3)
+        if made is None:
+            self.report({'INFO'}, msg)
+            return {'CANCELLED'}
+        touch = [c.id for g in gs for c in G.curvesIn(P, g)]        # (S.surfDirty)
+        sel.items = [k.id for k in made]; sel.anchors = []
+        res = select.finish(context, root, P, sel, self.report, msg, touch=touch)
+        start_tip_brush(context, 'EVEN')                            # (evenBrushFor 10731)
+        return res
+
+
+def _mask_targets(context, type_):
+    """the Density / Even loops items the brush and Clear work on (tipPanel 7304, tipProps 7337, evenPanel 10727): the
+    selected ones, else all"""
     _r, P, sel = select.current(context)
     if P is None:
         return []
-    ks = [P.items[i] for i in sel.items if i in P.items and P.items[i].type == 'tip']
-    return ks or [it for it in P.items.values() if it.type == 'tip']
+    ks = [P.items[i] for i in sel.items if i in P.items and P.items[i].type == type_]
+    return ks or [it for it in P.items.values() if it.type == type_]
 
 
-class HAIRMESH_OT_clear_tip_mask(bpy.types.Operator):
-    """Remove the painted mask: the Density does nothing until painted again"""
-    bl_idname = 'hairmesh.clear_tip_mask'
-    bl_label = 'Clear Mask'
-    bl_options = {'REGISTER', 'UNDO'}
+class _ClearMask(bpy.types.Operator if TYPE_CHECKING else object):
+    """Clear Mask of a Density / an Even loops (clearTipMask 10660 of 1.0.3): the class of each sets type_. A plain base
+    for both, never one registered operator subclassing the other: with Clear Even Mask a subclass of Clear Tip Mask, the
+    Density's poll failed with a Density painted (tests/test_blender_c47.test_clear_mask_and_the_rows)"""
+    type_ = 'tip'
 
     @classmethod
     def poll(cls, context):
         if not _poll(context):
             return False
-        if not [k for k in _tip_targets(context) if k.mask]:
+        if not [k for k in _mask_targets(context, cls.type_) if k.mask]:
             cls.poll_message_set('No mask to clear')                # (7310)
             return False
         return True
 
     def execute(self, context):
         root, P, sel = select.current(context)
-        ks = [k for k in _tip_targets(context) if k.mask]           # (clearTipMask 7309)
+        ks = [k for k in _mask_targets(context, self.type_) if k.mask]   # (clearTipMask 10660: the Density's and the Even loops')
         touch = []
         for k in ks:
             k.mask = None
             g = P.items.get(k.parent)
             if g is not None:
                 touch += [c.id for c in G.curvesIn(P, g)]
-        return _finish(context, root, P, sel, self.report, f'{len(ks)} masks cleared' if len(ks) > 1 else 'Mask cleared', touch=touch)
+        return select.finish(context, root, P, sel, self.report, f'{len(ks)} masks cleared' if len(ks) > 1 else 'Mask cleared', touch=touch)
+
+
+class HAIRMESH_OT_clear_tip_mask(_ClearMask, bpy.types.Operator):
+    """Remove the painted mask: the Density does nothing until painted again"""
+    bl_idname = 'hairmesh.clear_tip_mask'
+    bl_label = 'Clear Mask'
+    bl_options = {'REGISTER', 'UNDO'}
+    type_ = 'tip'
+
+
+class HAIRMESH_OT_add_shells(bpy.types.Operator):
+    """Give straight, even rings to a stretch of a lock whose loops come out crooked over dents, grooves or forks: add a proxy shell to the groups of the selection (a group, or anything in it), paint the stretch, then Convert to Shell (a group can hold several, one per stretch)"""
+    bl_idname = 'hairmesh.add_shells'
+    bl_label = 'Add Proxy Shell'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _targets_poll(cls, context)
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        made, msg = TP.addShells(P, sel.items)                      # (addShells 10870 of 1.0.3: nothing painted, it shapes nothing yet)
+        if made is None:
+            self.report({'INFO'}, msg)
+            return {'CANCELLED'}
+        sel.items = [k.id for k in made]; sel.anchors = []
+        res = select.finish(context, root, P, sel, self.report, msg)
+        start_tip_brush(context, 'SHELL')
+        return res
+
+
+def _shell_poll(cls, context, want):
+    """the Shell page's buttons: a shell shown (shell_target), converted or not as the button wants, and why not"""
+    if not _poll(context):
+        return False
+    _r, P, k = shell_target(context)
+    if k is None:
+        cls.poll_message_set('Select a proxy shell (HairMesh Outliner, O)' if P is not None and P.of_type('shell') else 'Add a proxy shell first')
+        return False
+    baked = bool(getattr(k, 'baked', False))
+    if want == 'baked' and not baked:
+        cls.poll_message_set('Not converted yet: paint the stretch, then Convert to Shell')
+        return False
+    if want in ('painting', 'painted', 'mask') and baked:
+        cls.poll_message_set('Converted: Back to Painting first')
+        return False
+    if want == 'painted' and EF.shellPaintState(k) != 'painted':
+        cls.poll_message_set('Paint the stretch first: the shell covers where the mask is 50% or more')   # (10822: disabled until painted)
+        return False
+    if want == 'mask' and not k.mask:
+        cls.poll_message_set('No mask to clear')
+        return False
+    return True
+
+
+class HAIRMESH_OT_convert_shell(bpy.types.Operator):
+    """Make the shell over the painted stretch (mask 50% or more): the locks take their loops from it"""
+    bl_idname = 'hairmesh.convert_shell'
+    bl_label = 'Convert to Shell'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _shell_poll(cls, context, 'painted')
+
+    def execute(self, context):
+        from . import brush as BRU
+        root, P, k = shell_target(context)
+        assert P is not None and k is not None                      # (the poll: a shell shown)
+        _r, _P, sel = select.current(context)
+        k.baked = True                                              # (10823: the brush off, S.surfDirty)
+        if BRU.running('SHELL') is not None:
+            BRU.stop(context)
+        return select.finish(context, root, P, sel, self.report, 'Converted — the locks take their loops from the shell', touch=[c.id for c in P.curves()])
+
+
+class HAIRMESH_OT_shell_back(bpy.types.Operator):
+    """Turn the shell back into its painted mask to change the stretch (the shell does nothing until converted again)"""
+    bl_idname = 'hairmesh.shell_back'
+    bl_label = 'Back to Painting'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _shell_poll(cls, context, 'baked')
+
+    def execute(self, context):
+        root, P, k = shell_target(context)
+        assert P is not None and k is not None                      # (the poll: a shell shown)
+        _r, _P, sel = select.current(context)
+        k.baked = False                                             # (10813)
+        res = select.finish(context, root, P, sel, self.report, 'Back to painting — change the stretch, then Convert to Shell', touch=[c.id for c in P.curves()])
+        start_tip_brush(context, 'SHELL')
+        return res
+
+
+class HAIRMESH_OT_clear_shell_mask(bpy.types.Operator):
+    """Remove the painted stretch: nothing painted, nothing to convert"""
+    bl_idname = 'hairmesh.clear_shell_mask'
+    bl_label = 'Clear Mask'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _shell_poll(cls, context, 'mask')
+
+    def execute(self, context):
+        root, P, k = shell_target(context)
+        assert P is not None and k is not None                      # (the poll: a shell shown)
+        _r, _P, sel = select.current(context)
+        k.mask = None                                               # (10825: no S.surfDirty — a shell being painted shapes nothing)
+        return select.finish(context, root, P, sel, self.report, 'Mask cleared')
+
+
+def shell_controls(context, P, k):
+    """shellControls (10784 of 1.0.3) without the sculpting: the state, Equal Spacing and Edge Falloff, then Back to
+    Painting (converted) or the Shell Brush, Convert to Shell and Clear Mask; with the brush on, its Strength, Radius,
+    Hardness (ours, as the Density's) and Paint Through"""
+    from . import brush as BRU
+    from .tool import GAP, buttons, field, text
+    state = EF.shellPaintState(k)
+    baked = state == 'baked'
+    rows = [[text(SHELL_STATE[state], 'BLANK1' if baked else 'ERROR')]]
+    if EF.esState(P, k) == 'hidden':
+        rows.append([text(ES_WHY['hidden'], 'ERROR')])
+    rows += [[field('Equal Spacing', ('prop', 'shell_eq', '', {'active': baked}))], [field('Edge Falloff', ('prop', 'shell_fall', '', {'active': baked}))], [GAP]]   # (dimmed until converted: upd 10788 acts only then)
+    if baked:
+        rows.append([buttons(context, ('op', 'hairmesh.shell_back', 'Back to Painting', 'LOOP_BACK', {}))])
+        return rows
+    on = BRU.running('SHELL') is not None
+    rows.append([buttons(context, [('op', 'hairmesh.brush', 'Shell Brush', 'BRUSH_DATA', {'kind': 'SHELL'}, {'depress': on}),
+                                   ('op', 'hairmesh.clear_shell_mask', 'Clear Mask', 'X', {})])])
+    rows += [[GAP], [buttons(context, ('op', 'hairmesh.convert_shell', 'Convert to Shell', 'MESH_CYLINDER', {}))]]
+    if on:
+        rows += [[GAP], [field('Strength', ('prop', 'brush_shell_strength', ''))], [field('Radius', ('prop', 'brush_radius', ''))],
+                 [field('Hardness', ('prop', 'brush_hardness', ''))], [('prop', 'brush_shell_through', 'Paint Through (Hidden Walls Too)')]]
+    return rows
+
+
+class HAIRMESH_OT_clear_even_mask(_ClearMask, bpy.types.Operator):
+    """Remove the painted mask: the Even loops does nothing until painted again"""
+    bl_idname = 'hairmesh.clear_even_mask'
+    bl_label = 'Clear Mask'
+    bl_options = {'REGISTER', 'UNDO'}
+    type_ = 'even'
+
+
+def even_brush_rows(context, ks):
+    """evenBrushControls (10701 of 1.0.3): the Even loops brush on / off and Clear mask(s); with it on, its Strength,
+    Radius, Hardness (as the Density's)"""
+    from . import brush as BRU
+    from .tool import GAP, buttons, field
+    on = BRU.running('EVEN') is not None
+    rows = [[buttons(context, [('op', 'hairmesh.brush', 'Even Loops Brush', 'BRUSH_DATA', {'kind': 'EVEN'}, {'depress': on}),
+                               ('op', 'hairmesh.clear_even_mask', 'Clear Mask' if len(ks) == 1 else 'Clear All Masks', 'X', {})])]]
+    if on:
+        rows += [[GAP], [field('Strength', ('prop', 'brush_even_strength', ''))], [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))],
+                 [('prop', 'brush_even_through', 'Paint Through (Hidden Locks Too)')]]   # (ours, lot 1.3d)
+    return rows
 
 
 def tip_brush_rows(context, ks):
@@ -317,7 +557,8 @@ def tip_brush_rows(context, ks):
     rows = [[buttons(context, [('op', 'hairmesh.brush', 'Density Brush', 'BRUSH_DATA', {'kind': 'TIP'}, {'depress': on}),   # (a brush and its Clear: a family, joined)
                                ('op', 'hairmesh.clear_tip_mask', 'Clear Mask' if len(ks) == 1 else 'Clear All Masks', 'X', {})])]]
     if on:
-        rows += [[GAP], [field('Strength', ('prop', 'brush_tip_strength', ''))], [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))]]
+        rows += [[GAP], [field('Strength', ('prop', 'brush_tip_strength', ''))], [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))],
+                 [('prop', 'brush_tip_through', 'Paint Through (Hidden Locks Too)')]]   # (ours, lot 1.3d)
     return rows
 
 
@@ -353,7 +594,7 @@ class HAIRMESH_OT_convert_skin(bpy.types.Operator):
         touch = list(dict.fromkeys([*new_curves, *(c for s in made for c in (s.a, s.b))]))
         _r, _P, sel = select.current(context)
         sel.items = [s.id for s in made]; sel.anchors = []
-        return _finish(context, root, P, sel, self.report, msg, touch=touch)
+        return select.finish(context, root, P, sel, self.report, msg, touch=touch)
 
 
 class HAIRMESH_OT_set_topo_tab(bpy.types.Operator):
@@ -398,11 +639,11 @@ def modifier_tool_rows(context, room, sheet=False, label=True):
     d = context.scene.hairmesh_topo
     _r, P, sel = select.current(context)
     gs = TP.capTargets(P, sel.items) if P is not None else []
-    from .ops_profile import pages_row
+    from .ops_profile import pages_rows
     # (the parts: a family, joined, in the same three columns as Profile / Extra / Topology above them, a gap from that
     # row and a gap before their own settings: two rows of pages, not one block of six buttons with a field stuck under it)
     rows = [[('label', 'Topology', 'MESH_GRID')]] if label else []
-    rows += [[GAP], [pages_row(context, [('op', 'hairmesh.set_topo_tab', lab, icon, {'tab': k}, {'depress': d.topo_tab == k}) for k, lab, _t, icon, _n in TOPO_TABS])], [GAP]]
+    rows += [[GAP], *pages_rows(context, [('op', 'hairmesh.set_topo_tab', lab, icon, {'tab': k}, {'depress': d.topo_tab == k}) for k, lab, _t, icon, _n in TOPO_TABS]), [GAP]]
     if d.topo_tab == 'CAP':
         what = 'Cap'
         bevel = {'active': d.cap_def_size > 0}
@@ -413,6 +654,23 @@ def modifier_tool_rows(context, room, sheet=False, label=True):
     elif d.topo_tab == 'FILL':
         what = 'Fill Holes'
         new = [[('prop', 'skin_def_open', 'Also Between Open Curves')], [GAP], [buttons(context, ('op', 'hairmesh.add_skin', _add_label('Fill Holes', gs), 'ADD', {}))]]
+    elif d.topo_tab == 'SHELL':
+        what = 'Proxy Shell'
+        new = [[buttons(context, ('op', 'hairmesh.add_shells', _add_label('Proxy Shell', gs), 'ADD', {}))]]
+        if P is not None and P.of_type('shell') and not sheet:      # (shellPanel 10761-10776: the shell shown and its controls)
+            nsel = sum(1 for i in sel.items if getattr(P.items.get(i), 'type', None) == 'shell')
+            _r, _P, k = shell_target(context)
+            if nsel > 1:
+                new += [[GAP], [text(f'{nsel} proxy shells selected — select one for its settings.', 'INFO')]]
+            elif k is not None:
+                new += [[GAP], [('label', k.name, 'MESH_CYLINDER')], *shell_controls(context, P, k)]
+            elif shell_list(P, sel):
+                new += [[GAP], [text(SHELL_PICK, 'INFO')]]
+    elif d.topo_tab == 'EVEN':
+        what = 'Even Loops'
+        new = [[field('Strength', ('prop', 'even_def_str', ''))], [GAP], [buttons(context, ('op', 'hairmesh.add_evens', _add_label('Even Loops', gs), 'ADD', {}))]]
+        if P is not None and P.of_type('even') and not sheet:       # (evenPanel 10726-10728: the mask's colours, the brush)
+            new += [[GAP], [text(EVEN_VIZ, 'BLANK1')], *even_brush_rows(context, _mask_targets(context, 'even'))]
     else:
         what = 'Density'
         new = [[field('Density', ('prop', 'tip_def_dens', ''))], [GAP], [buttons(context, ('op', 'hairmesh.add_tips', _add_label('Density', gs), 'ADD', {}))]]
@@ -476,43 +734,37 @@ def tip_rows(context, P, k, room):
     return align_fields(rows)
 
 
-# an Even loops / Proxy shell item (1.0.3): applied to the loops as the file holds it; its brush, Convert to shell and
-# its sliders are not in this version, so the sheet says its values in words (nothing that looks editable) and why it
-# does nothing when it does nothing (effects.esState; the texts of shellControls 10786 and evenProps 10746)
-ES_NAMES = {'shell': 'Proxy Shell', 'even': 'Even Loops'}
-ES_NOT_EDITABLE = 'Comes from the file and is applied as saved; there is no brush or slider for it. Delete and its eye in the Outliner (O) work.'
-ES_WHY = {'no_group': 'Not in a group — it works on nothing.',
-          'hidden': 'Hidden (its eye in the Outliner, O): it shapes no loop until shown.',
-          'not_converted': 'Not converted to a shell yet — until then it does nothing.',
-          'weak': 'Painted too weakly — it covers only where the mask is 50% or more: it does nothing.',
-          'not_painted': 'Nothing painted — it does nothing.'}
-# the state in a few words, on the sheet's state line (the whole reason, ES_WHY, is the tooltip of its "i")
-ES_SHORT = {'no_group': 'Not in a group', 'hidden': 'Hidden', 'not_converted': 'Not converted', 'weak': 'Painted too weakly',
-            'not_painted': 'Nothing painted'}
-
-
-def es_rows(context, P, k, room):
-    """the sheet of an Even loops / Proxy shell (shellProps 10779, evenProps 10746 of 1.0.3): its name, group and
-    Delete, one state line (its values as words and, when it does nothing, why in a few words with the warning icon);
-    the whole reason and what can be done with it are the tooltip of the line's "i" """
-    from .tool import align_fields, buttons, cols, group_label, text, why_item
+def even_rows(context, P, k, room):
+    """the sheet of an Even loops (evenProps 10746 of 1.0.3): its group and Delete, why it works on nothing (no group),
+    the Strength (dimmed while nothing is painted, as the Density's), Nothing painted, its brush and Clear"""
+    from .tool import GAP, align_fields, buttons, field, group_label, text
     from ..core import effects as EF
-    from ..core import outliner as OL
-    from ..core.model import SHELL_DEFAULTS
-    name = ES_NAMES[k.type]
-    rows = [[('label', k.name, OL.ICONS[k.type])],
-            [buttons(context, group_label(P, k), ('op', 'hairmesh.delete_selected', f'Delete {name}', 'X', {'keep_shape': False}))]]
-    if k.type == 'shell':
-        p = {**SHELL_DEFAULTS, **(k.p or {})}
-        say = f'Equal Spacing {round(p["eq"] * 100)}%, Edge Falloff {round(p["fall"] * 100)}%' + (', with a brush deformation' if k.def_ is not None else '')
-    else:
-        say = f'Strength {round((k.p or {}).get("str", 1) * 100)}%'
-    state = EF.esState(P, k)
-    off = state != 'ok'
-    line = say + (f' · {ES_SHORT[state]}' if off else '')
-    why = f'{ES_WHY[state]} {ES_NOT_EDITABLE}' if off else ES_NOT_EDITABLE
-    rows.append([cols((None, [text(line, 'ERROR' if off else 'BLANK1')]), (1.0, [why_item(why)]))])   # (a paragraph: a shell's values may wrap)
+    g = P.items.get(k.parent)
+    rows = [[('label', k.name, 'ALIGN_JUSTIFY')], [buttons(context, group_label(P, k), ('op', 'hairmesh.delete_selected', 'Delete Even Loops', 'X', {'keep_shape': False}))]]
+    if g is None or g.type != 'group':
+        rows.append([text(ES_WHY['no_group'] + ' Move it into a group in the Outliner (O): it works on that group and its sub-groups.', 'ERROR')])   # (10748)
+    painted = EF.tipActs(k)
+    rows.append([field('Strength', ('prop', 'even_str', '', {'active': painted}))])
+    if not painted:
+        rows.append([text(EVEN_NOT_PAINTED if k.visible else ES_WHY['hidden'], 'ERROR')])
+    rows += [[GAP], *even_brush_rows(context, [k])]                # (evenProps 10751)
     return align_fields(rows)
+
+
+ES_NAMES = {'shell': 'Proxy Shell', 'even': 'Even Loops'}
+ES_WHY = {'no_group': 'Not in a group — it works on nothing.',
+          'hidden': 'Hidden (its eye in the Outliner, O): it shapes no loop until shown.'}
+
+
+def shell_rows(context, P, k, room):
+    """the sheet of a Proxy shell (shellProps 10779 of 1.0.3): its name, group and Delete, why it works on nothing (no
+    group), its controls (shell_controls)"""
+    from .tool import align_fields, buttons, group_label, text
+    g = P.items.get(k.parent)
+    rows = [[('label', k.name, 'MESH_CYLINDER')], [buttons(context, group_label(P, k), ('op', 'hairmesh.delete_selected', 'Delete Proxy Shell', 'X', {'keep_shape': False}))]]
+    if g is None or g.type != 'group':
+        rows.append([text(ES_WHY['no_group'] + ' Move it into a group in the Outliner (O): it works on that group and its sub-groups.', 'ERROR')])
+    return align_fields(rows + shell_controls(context, P, k))
 
 
 def topo_pie_items(context, P, k):
@@ -523,8 +775,18 @@ def topo_pie_items(context, P, k):
     E = ('empty',)
     from ..core import effects as EF
     east = west = E
-    if k.type in ES_NAMES:
-        return [E, E, ('op', 'hairmesh.delete_selected', f'Delete {ES_NAMES[k.type]}', 'X', {'keep_shape': False}), E, E, MENU_OP, E, gizmo_slot(context, P)]
+    if k.type == 'even':
+        box = pie_box(('prop', 'even_str', 'Strength', {'active': EF.tipActs(k)}))
+        east = ('op', 'hairmesh.brush', 'Even Loops Brush', 'BRUSH_DATA', {'kind': 'EVEN'})
+        west = ('op', 'hairmesh.clear_even_mask', 'Clear Mask', 'X', {}) if EF.tipActs(k) else E
+        return [E, east, ('op', 'hairmesh.delete_selected', 'Delete Even Loops', 'X', {'keep_shape': False}), box, E, MENU_OP, west, gizmo_slot(context, P)]
+    if k.type == 'shell':
+        baked = bool(getattr(k, 'baked', False))
+        box = pie_box(('prop', 'shell_eq', 'Equal Spacing', {'active': baked}), ('prop', 'shell_fall', 'Edge Falloff', {'active': baked}))
+        east = ('op', 'hairmesh.shell_back', 'Back to Painting', 'LOOP_BACK', {}) if baked else ('op', 'hairmesh.brush', 'Shell Brush', 'BRUSH_DATA', {'kind': 'SHELL'})
+        nw = ('op', 'hairmesh.convert_shell', 'Convert to Shell', 'MESH_CYLINDER', {}) if EF.shellPaintState(k) == 'painted' else E
+        west = ('op', 'hairmesh.clear_shell_mask', 'Clear Mask', 'X', {}) if not baked and k.mask else E
+        return [E, east, ('op', 'hairmesh.delete_selected', 'Delete Proxy Shell', 'X', {'keep_shape': False}), box, nw, MENU_OP, west, gizmo_slot(context, P)]
     if k.type == 'cap':
         root = session.find_root(context)
         acts = EF.capState(k, live.topo_found(root, k) if root is not None else None) == 'ok'
@@ -545,11 +807,12 @@ def topo_pie_items(context, P, k):
 
 def topo_sheet(context, P, it, room):
     """the sheet of a Cap / Fill holes / Density / Even loops / Proxy shell, or None for another item"""
-    return {'cap': cap_rows, 'skin': skin_rows, 'tip': tip_rows, 'shell': es_rows, 'even': es_rows}.get(getattr(it, 'type', None), lambda *_a: None)(context, P, it, room)
+    return {'cap': cap_rows, 'skin': skin_rows, 'tip': tip_rows, 'shell': shell_rows, 'even': even_rows}.get(getattr(it, 'type', None), lambda *_a: None)(context, P, it, room)
 
 
 CLASSES = (HairMeshTopoDefaults, HairMeshTopoItem, HAIRMESH_OT_add_caps, HAIRMESH_OT_add_skin, HAIRMESH_OT_add_tips, HAIRMESH_OT_clear_tip_mask, HAIRMESH_OT_convert_skin,
-           HAIRMESH_OT_set_topo_tab)
+           HAIRMESH_OT_set_topo_tab, HAIRMESH_OT_add_evens, HAIRMESH_OT_clear_even_mask, HAIRMESH_OT_add_shells, HAIRMESH_OT_convert_shell,
+           HAIRMESH_OT_shell_back, HAIRMESH_OT_clear_shell_mask)
 
 
 def register():

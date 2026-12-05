@@ -20,17 +20,17 @@ has its `view`; only a `rib` without one (a file) reads it. Toasts come back as 
 import hashlib
 import json
 import math
+from math import hypot
 from array import array
 from typing import cast
 
-from . import fdlibm
 from .brush import brushWeight
 from .curves import markAnchorsDirty
 from .density import MASK_N
 from .edit import curvesWith, deleteItem, makeCurve, newAnchor, newCurveLook
 from .geom import pointOnCurve
 from .headobj import float32
-from .js import NAN, clamp, index_of, js_hypot, js_max, js_min, js_or, js_round, nullish, truthy
+from .js import NAN, clamp, index_of, js_max, js_min, js_or, js_round, nullish, truthy
 from .mat4 import Quat, applyQuaternion
 from .model import Anchor, HandleOverride
 from .tube import degToRad, maskAt
@@ -152,7 +152,7 @@ def ribRoot(ends, T0):
     for a in ends:
         d = a.pos.clone().sub(mid)
         prof.append({'x': d.dot(A0), 'y': d.dot(B0), 't': d.dot(T0) if T0 is not None else 0})
-    w0 = ends[0].pos.distanceTo(ends[1].pos) / 2 if len(ends) == 2 else js_max(1e-6, *[js_hypot(q['x'], q['y']) for q in prof])
+    w0 = ends[0].pos.distanceTo(ends[1].pos) / 2 if len(ends) == 2 else js_max(1e-6, *[hypot(q['x'], q['y']) for q in prof])
     return RibRoot(mid, A0, B0, prof, w0)
 
 
@@ -160,7 +160,7 @@ def ringOrder(lst, T0):
     # port of ringOrder (hair-modeler.clean.html:6829): the anchors of a volume branch in order around their centre
     # (seen along the trunk) — the ring the walls go round (a stable sort, as Array.sort)
     r = ribRoot(lst, T0)
-    o = [(a, fdlibm.atan2(r.prof[i]['y'], r.prof[i]['x'])) for i, a in enumerate(lst)]
+    o = [(a, math.atan2(r.prof[i]['y'], r.prof[i]['x'])) for i, a in enumerate(lst)]
     return [a for a, _ang in sorted(o, key=lambda e: e[1])]
 
 
@@ -256,9 +256,9 @@ def ribFrame(P, c, cam_dir=None):
         return out
     w = curve(AW); r = curve(AR)
     sg = nullish(c.rib.get('smooth'), 0.4) * 0.12 * tot
-    if sg > tot * 1e-4:
+    if sg > tot * 1e-4 and math.isfinite(sg):                       # (an infinity of the file: no smoothing, as a NaN already)
         two = 2 * sg * sg
-        exp = fdlibm.exp
+        exp = math.exp
 
         def gauss2(V, U):
             # the original's gauss (5900) run on V and U at once: the same weights, each computed once — and once for
@@ -341,7 +341,7 @@ def ribRings(F):
         return None
     out = []
     for f in F:
-        B = V3().crossVectors(f.T, f.A).normalize(); k = f.w / R.w0; fade = fdlibm.exp(-_sq(f.s / 0.1))
+        B = V3().crossVectors(f.T, f.A).normalize(); k = f.w / R.w0; fade = math.exp(-_sq(f.s / 0.1))
         out.append([f.p.clone().addScaledVector(f.A, q['x'] * k).addScaledVector(B, q['y'] * k).addScaledVector(f.T, q['t'] * fade) for q in R.prof])
     return out
 
@@ -456,7 +456,7 @@ def paintRib(P, sel_items, sel_anchors, m, op, amt, brush, R, hard, screen):
                 s = screen(Pt)
                 if s is None or s[2] > 1:
                     continue
-                d = js_hypot(s[0] - m[0], s[1] - m[1])
+                d = hypot(s[0] - m[0], s[1] - m[1])
                 if d >= R:
                     continue
                 # weights saved shorter than MASK_N: past their end W[k] is undefined — NaN in the arithmetic, the
@@ -694,8 +694,8 @@ def _trunk(P, cv, x):
 
 
 def ribVolumeConvert(P, c):
-    """port of ribVolumeConvert (hair-modeler.clean.html:7034): a curve along every root anchor's line — it starts on that
-    anchor and goes on back along the anchor's own curve to its root (a common trunk); walls round the ring (closed); a
+    """port of ribVolumeConvert (hair-modeler.clean.html:7034): a curve along every root anchor's line — it runs through
+    that anchor and, before it, back along the anchor's own curve to its root (a common trunk); walls round the ring (closed); a
     pointed tip — one shared anchor. Returns (the curves made, the message)."""
     F = c.ribF; R = c.ribRings; ends = ribEnds(P, c)
     if F is None or not R or not ends:
@@ -767,7 +767,9 @@ def ribExtConvert(P, c):
 def ribConvert(P, c, cam_dir=None):
     """port of ribConvert (hair-modeler.clean.html:7157): ✔ Convert — two curves along the edges (anchors where the middle
     curve has them; a few more on a short curve), a flat wall between them; a pointed tip — one shared end anchor;
-    started from two anchors — the edge curves start on them. The middle curve goes. A volume branch and an extruded
+    started from two anchors — each edge curve runs through its anchor and, before it, back along that anchor's own
+    curve to its root (a common trunk: the edge curve starts at the trunk's root, on the anchor only when the anchor
+    is its curve's first). The middle curve goes. A volume branch and an extruded
     lock go their own ways. Returns (the curves made — the selection after —, the message). The caller selects them
     (S.asel = [], S.sel = them) and saves."""
     if c.ribDirty or c.ribF is None:
@@ -786,8 +788,8 @@ def ribConvert(P, c, cam_dir=None):
         cv.anchors = [newAnchor(P, F[i].p.clone().addScaledVector(F[i].A, s * F[i].w)) for i in idx]
     if F[N - 1].w <= P.S.scale * 1e-4:
         t = newAnchor(P, F[N - 1].p); L.anchors[len(L.anchors) - 1] = t; R.anchors[len(R.anchors) - 1] = t
-    # started from two anchors: each edge curve starts there and goes on back along that anchor's curve to its root — the
-    # same anchors (a common trunk, a Y where the lock leaves it)
+    # started from two anchors: each edge curve takes its anchor in the place of its first point and, before it, the
+    # anchors of that anchor's curve back to its root — the same anchors (a common trunk, a Y where the lock leaves it)
     if ends:
         for cv, x in ((L, ends[0]), (R, ends[1])):
             cv.anchors[0] = x

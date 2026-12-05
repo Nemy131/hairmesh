@@ -137,19 +137,8 @@ def select_group_in(context, P, gid):
 
 
 def _finish(context, root, P, sel=None, report=None, msg=None, full=False, touch=None):
-    if sel is not None:
-        select.store(context.scene.hairmesh, sel)
-    session.save_project(root, P)                                   # the original's commit(): one undo step
-    sync_collections(context, root, P)
-    if full:
-        live.invalidate_rows(root)                                  # S.surfDirty where nobody can name the locks
-    elif touch:
-        live.touch(root, touch)                                     # S.surfDirty, limited to the locks of these curves (16/10/2026)
-    live.update(context, root)                                      # the preview inside the operator's own undo step
-    select.redraw(context)
-    if report is not None and msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
+    """select.commit, with the collections of the groups brought up to date right after the save"""
+    return select.commit(context, root, P, sel, report, msg, full, touch, after_save=lambda: sync_collections(context, root, P))
 
 
 def _poll(context):
@@ -267,6 +256,24 @@ WITH_WALLS_DESC = ('Move curves and their connected walls together: a moved curv
                    'goes too (or is already in that group), a moved wall takes its two curves. Off: only the selected items move')
 
 
+def move_into(op, P, ids, group, with_walls):
+    """The items `ids` moved into the group with the id `group` (-1: the root level), the walls and the curves that
+    belong together going along when `with_walls` (U3, ours). Returns (the group's id or None for the root, the items
+    moved), or None after reporting through `op` why nothing moved: no such group, or what groups.moveItems refuses."""
+    gid = group if group >= 0 else None
+    if gid is not None and (gid not in P.items or P.items[gid].type != 'group'):
+        op.report({'ERROR'}, f'No group {group} in the project')
+        return None
+    zone = 'into' if gid is not None else 'root'
+    if with_walls:
+        ids = G.itemsToMoveTogether(P, ids, gid, zone)
+    moved, msg = G.moveItems(P, ids, gid, zone)
+    if msg:
+        op.report({'WARNING'}, msg)
+        return None
+    return gid, moved
+
+
 class HAIRMESH_OT_move_to_group(bpy.types.Operator):
     """Move the selected curves and walls into this group (-1: the root level), as the outliner's drag does; curves and the walls between them go together"""
     bl_idname = 'hairmesh.move_to_group'
@@ -286,17 +293,10 @@ class HAIRMESH_OT_move_to_group(bpy.types.Operator):
         if not ids:
             self.report({'INFO'}, 'Select curves, walls or groups first')
             return {'CANCELLED'}
-        gid = self.group if self.group >= 0 else None
-        if gid is not None and (gid not in P.items or P.items[gid].type != 'group'):
-            self.report({'ERROR'}, f'No group {self.group} in the project')
+        got = move_into(self, P, ids, self.group, self.with_walls)
+        if got is None:
             return {'CANCELLED'}
-        zone = 'into' if gid is not None else 'root'
-        if self.with_walls:
-            ids = G.itemsToMoveTogether(P, ids, gid, zone)          # U3 (16/10/2026, ours): the walls and curves that belong together
-        moved, msg = G.moveItems(P, ids, gid, zone)
-        if msg:
-            self.report({'WARNING'}, msg)
-            return {'CANCELLED'}
+        gid, moved = got
         if not moved:                                               # (the target itself, the head: moveItems drops them)
             self.report({'INFO'}, 'Nothing to move')
             return {'CANCELLED'}
@@ -474,7 +474,7 @@ class HAIRMESH_OT_detach_group(bpy.types.Operator):
         G.panelsRendered(P, g.id)
         root_, P_, sel = select.current(context)
         sel.anchors = []                                            # S.asel = []
-        msg = f'{g.name}: {shared} shared anchor{"" if shared == 1 else "s"} detached' + (f", {att} end{'' if att == 1 else 's'} let go of another group's connector" if att else '')
+        msg = f'{g.name}: {shared} shared anchor{"" if shared == 1 else "s"} detached' + (f", {att} end{'' if att == 1 else 's'} let go of a curve of another group" if att else '')
         return _finish(context, root, P, sel, self.report, msg, touch=[c.id for c in G.curvesIn(P, g)])
 
 
@@ -909,7 +909,7 @@ def tick_items(P):
 
 
 class HAIRMESH_OT_apply_symmetry(bpy.types.Operator):
-    """Turn the mirrored copy into real, editable curves and walls: a group "<name> mirror" right after this one; the group's Symmetry goes off"""
+    """Turn the mirrored copy into real, editable curves and walls: a group "<name> mirror" right after this one; the group's Symmetry goes off. Groups whose curves hold its ends and still mirror live are applied too, after a confirmation"""
     bl_idname = 'hairmesh.apply_symmetry'
     bl_label = 'Apply Symmetry'
     bl_options = {'REGISTER', 'UNDO'}
@@ -929,13 +929,28 @@ class HAIRMESH_OT_apply_symmetry(bpy.types.Operator):
             return False
         return True
 
+    def invoke(self, context, event):
+        # ours (the owner's rule, 03/12: no end is ever held on a live mirror image): when the group's ends hang on
+        # curves of groups that still mirror live, ask first — confirmed, the execute applies them all in one undo step
+        from ..core import symmetry as SYM
+        _root, P, sel = select.current(context)
+        g = select.selected_group(P, sel) if P is not None else None
+        ask = SYM.togetherText(P, g) if g is not None else None
+        if ask is None:
+            return self.execute(context)
+        title, message, confirm = ask
+        return context.window_manager.invoke_confirm(self, event, title=title, message=message, confirm_text=confirm)
+
     def execute(self, context):
         from ..core import scene as SC, symmetry as SYM
         root, P, sel = select.current(context)
         g = select.selected_group(P, sel)
+        if self.options.is_repeat_last and (why := SYM.repeatRefusal(P, g)) is not None:
+            self.report({'INFO'}, why)                              # (Repeat Last skips the invoke and its confirmation: only the button applies the holders too)
+            return {'CANCELLED'}
         SC.settle(P)                                                # (the frame first: a disc's hits, as between two clicks)
-        mg, msg = SYM.applySymmetry(P, g)
-        if mg is None:
+        mgs, msg = SYM.applyTogether(P, g)                          # (with the groups holding its ends that still mirror live: the confirmation of the invoke)
+        if not mgs:
             return {'CANCELLED'}
         session.save_project(root, P)
         live.touch(root, [c.id for c in P.curves()])                # (curves().forEach(c => c.dirty = true), 9898)
@@ -947,7 +962,7 @@ class HAIRMESH_OT_apply_symmetry(bpy.types.Operator):
 
 SNAP_NONE = 'Nothing to snap: select the anchors to put on the mirror plane'
 SNAP_ON = 'Nothing to snap: the selected anchors already lie on the mirror plane'
-SNAP_ATT = 'Nothing to snap: the selected anchors are attached to a crown connector and follow it'
+SNAP_ATT = 'Nothing to snap: the selected anchors are attached to a curve and follow it'
 
 
 class HAIRMESH_OT_snap_mirror_plane(bpy.types.Operator):
@@ -999,7 +1014,7 @@ class HAIRMESH_OT_snap_mirror_plane(bpy.types.Operator):
         if len(free) > n:
             rest.append(f'{len(free) - n} kept off it by what they follow')
         if len(anchors) > len(free):
-            rest.append(f'{len(anchors) - len(free)} attached to a crown connector, left there')
+            rest.append(f'{len(anchors) - len(free)} attached to a curve, left there')
         self.report({'INFO'}, f'{n} anchor{"" if n == 1 else "s"} on the mirror plane {where}' + (f' ({"; ".join(rest)})' if rest else ''))
         return {'FINISHED'}
 

@@ -71,6 +71,16 @@ def _leave_pencil(self, context):
         from . import ops_guides
         if ops_guides.pencil is not None:
             ops_guides.cancel_pencil()
+    if self.subtool != 'DRAW':
+        from .ops_draw import end_clear
+        end_clear()                                                 # (the Draw's highlight of where an end joins: lot 1.4c, phase 2b)
+    _redraw(self, context)
+
+
+def _draw_mode_changed(self, context):
+    """the Draw's mode changed: the highlight of where an end joins goes (Lock's hover lights nothing); then the redraw"""
+    from .ops_draw import end_clear
+    end_clear()
     _redraw(self, context)
 
 
@@ -504,6 +514,40 @@ def _set_xray(self, v):
     session.save_project(root, P); select.redraw(bpy.context)
 
 
+def _view_flag(key):
+    """the Display switch `key` of the project's settings.view (#tglAnchors / #tglCurves, 15748-15749 of 1.0.3): kept in
+    the file and the project's text, never an undo step of its own in the original (viewChanged 15829)"""
+    def get(self):
+        _r, P, _s = _current()
+        return P is None or P.settings.view.get(key) is not False
+
+    def set(self, v):
+        from . import select, session
+        root, P, _s = _current()
+        if P is None or (P.settings.view.get(key) is not False) == bool(v):
+            return
+        P.settings.view[key] = bool(v); P.rev += 1
+        session.save_project(root, P); select.redraw(bpy.context)
+    return get, set
+
+
+def _view_opacity(key):
+    """the Display opacity `key` of settings.view (#opAnchors / #opCurves, 15750-15751: 0.05 to 1)"""
+    def get(self):
+        _r, P, _s = _current()
+        return float(P.settings.view.get(key, 1.0)) if P is not None else 1.0
+
+    def set(self, v):
+        from . import select, session
+        root, P, _s = _current()
+        v = f32(v)
+        if P is None or P.settings.view.get(key) == v:
+            return
+        P.settings.view[key] = v                                    # (draw-time only: P.rev stays, no batch is rebuilt)
+        session.save_project(root, P); select.redraw(bpy.context)
+    return get, set
+
+
 def _get_guide_opacity(self):
     _r, P, _s = _current()
     return float(P.settings.guideOpacity) if P is not None and P.settings.guideOpacity is not None else 1.0
@@ -594,11 +638,16 @@ class HairMeshSceneProps(PropertyGroup):
     # ours (the Freehand of the Draw page): ops_draw, core/freehand.py
     draw_mode: EnumProperty(name='Mode', description='Set how the Draw sub-tool makes a curve', items=(
         ('ANCHORS', 'Anchors', 'Place the anchors one click at a time', 0), ('FREEHAND', 'Freehand', 'Drag a stroke: it becomes one curve when the button is released', 1),
-        ('LOCK', 'Lock', 'Draw a flat lock: the curve is its middle line, the circle at the cursor its width', 2)), default='ANCHORS', update=_redraw)   # (1.0.2: S.drawMode 'lock', 11364; the redraw arms the width circle: brush._arm)
+        ('LOCK', 'Lock', 'Draw a flat lock: the curve is its middle line, the circle at the cursor its width', 2)), default='ANCHORS', update=_draw_mode_changed)   # (1.0.2: S.drawMode 'lock', 11364; the redraw arms the width circle: brush._arm)
     draw_project: EnumProperty(name='Project On', description='Set what a stroke lands on', items=(
         ('SURFACE', 'Surface', 'Land on what is nearest to the camera, the head or a mesh: add a layer over the hair', 0), ('HEAD', 'Head', 'Land on the head alone, through the meshes over it: draw close to the skull', 1)), default='SURFACE')
     draw_distance: FloatProperty(name='Distance from Head', description='Lift the finished curve off the surface it was drawn on, as a share of the model size (0: on the surface). The default is what a click of Anchors lifts', min=0.0, soft_max=10.0, max=100.0, default=1.2, precision=2, subtype='PERCENTAGE')
     draw_simplify: FloatProperty(name='Simplify', description='Follow the stroke with fewer anchors, for a smoother curve (0: the closest fit)', min=0.0, max=1.0, default=0.0, subtype='FACTOR')
+    # lot 1.4b, item 6 (the owner's request of 23/11): how many anchors a stroke makes, as Blender's Resample Curve asks
+    draw_simplify_mode: EnumProperty(name='Simplify', description='Set how a stroke picks its anchors', items=(
+        ('TOLERANCE', 'By Tolerance', 'Place anchors where the stroke bends, more of them where it bends more (Simplify sets how closely they follow it)', 0),
+        ('COUNT', 'By Count', 'Spread a set number of anchors evenly along the stroke: the same count for a short or a long stroke, so a long one gets them far apart and a sharp turn between two anchors is rounded off', 1)), default='TOLERANCE')
+    draw_count: IntProperty(name='Anchors', description='Set how many anchors a stroke makes, spread evenly along it', min=2, soft_max=50, max=500, default=8)
     crown_sym: BoolProperty(name='Symmetric', description="New crowns are symmetric across the head's center (X): either side drives the other", default=True)   # (4.3: S.crownSym, 8963)
     rows: CollectionProperty(type=HairMeshRow, name='Outliner Rows')
     xrows: CollectionProperty(type=HairMeshExtraRow, name='Extra Rows')
@@ -609,7 +658,7 @@ class HairMeshSceneProps(PropertyGroup):
     # 3.8b: the anchor gizmo (the original's tools E / R / T, W, X / Y / Z: 4404-4708); the axes named as Blender shows them
     gizmo_mode: EnumProperty(name='Gizmo', description='The gizmo on the selected anchors (Select sub-tool)', items=(
         ('NONE', 'Off', 'No gizmo on the selected anchors'), ('TRANSLATE', 'Move', 'Arrows: move the selected anchors'),
-        ('ROTATE', 'Rotate', 'Rings: turn the selected anchors about the last one'), ('SCALE', 'Scale', 'Boxes: scale the selected anchors about the last one')), default='NONE', update=_redraw)
+        ('ROTATE', 'Rotate', 'Rings: turn the selected anchors about their median point'), ('SCALE', 'Scale', 'Boxes: scale the selected anchors about their median point')), default='NONE', update=_redraw)
     gizmo_space: EnumProperty(name='Gizmo Axes', items=(('WORLD', 'World', 'The axes of the world'), ('LOCAL', 'Local', "The axes of the last anchor's curve and its groups")), default='WORLD', update=_redraw)
     gizmo_lock_x: BoolProperty(name='Lock X', description='The gizmo never moves the anchors along X (its X handles hide)', default=False, update=_redraw)
     gizmo_lock_y: BoolProperty(name='Lock Y', description='The gizmo never moves the anchors along Y (its Y handles hide)', default=False, update=_redraw)
@@ -624,7 +673,7 @@ class HairMeshSceneProps(PropertyGroup):
     wall_b2flip: BoolProperty(name='Second: Bulge to the Other Side', description='The second surface bulges to the other side', get=_wall_prop('b2flip', 'bool')[0], set=_wall_prop('b2flip', 'bool')[1])
     # the active group (3.6): the group panel of the original (8640-8690) over the active collection's group
     group_name: StringProperty(name='Name', description='The group name (its collection follows the model)', get=_get_group_name, set=_set_group_name)
-    group_color: FloatVectorProperty(name='Marker Color', default=(0x4a / 255.0, 0x7f / 255.0, 0xd6 / 255.0), description='The color of the curves and meshes of the group. The topmost colored group above an item covers the colors below it: then the sheet says "Color from" that group and this swatch, locked, shows that group’s color (the group’s own comes back when that one is cleared). Clear Color (or a right click) takes the color away', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, get=_get_group_color, set=_set_group_color)
+    group_color: FloatVectorProperty(name='Marker Color', default=(0x4a / 255.0, 0x7f / 255.0, 0xd6 / 255.0), description='The color of the group: its curves and its live walls show it, and its converted meshes too in Viewport Shading > Color > Object (their materials are not changed). The topmost colored group above an item covers the colors below it: then the sheet says "Color from" that group and this swatch, locked, shows that group’s color (the group’s own comes back when that one is cleared). Clear Color (or a right click) takes the color away', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, get=_get_group_color, set=_set_group_color)
     group_visible: BoolProperty(name='Visible', description='Show the group: its curves, anchors and live walls (the eye and the monitor of the collection itself belong to Blender and are not kept in step, since disabling the active collection would make it inactive)', get=_group_flag('visible')[0], set=_group_flag('visible')[1])
     group_guides: EnumProperty(name='Curves & Anchors', description='Auto: curves and anchors are shown only while working with something inside this group', items=GUIDE_MODE_ITEMS, get=_group_enum('guides')[0], set=_group_enum('guides')[1])
     group_container: BoolProperty(name='Container', description='Sub-groups inside are converted each on its own (never merged with each other)', get=_group_flag('container')[0], set=_group_flag('container')[1])
@@ -634,6 +683,10 @@ class HairMeshSceneProps(PropertyGroup):
     group_ticked: BoolProperty(name='Convert This Group', description='Ticked for conversion: the Conversion sliders edit it and Convert makes its mesh', get=_group_flag('ticked')[0], set=_group_flag('ticked')[1])
     # the project's view settings kept in the file (settings.xray, 11318): the curves and anchors drawn through the head
     settings_xray: FloatProperty(name='X-Ray', description='How much the curves and anchors show through the head and the walls (0: hidden behind them)', min=0.0, max=1.0, subtype='FACTOR', get=_get_xray, set=_set_xray)
+    settings_show_anchors: BoolProperty(name='Anchors', description='Show every anchor; hidden, the selected ones too, and none can be clicked', get=_view_flag('showAnchors')[0], set=_view_flag('showAnchors')[1])
+    settings_show_curves: BoolProperty(name='Curves', description='Show every curve; hidden, the selected ones too, and no curve or guide line can be clicked', get=_view_flag('showCurves')[0], set=_view_flag('showCurves')[1])
+    settings_anchor_opacity: FloatProperty(name='Anchor Opacity', description='How much the anchors show in the viewport', min=0.05, max=1.0, step=5, precision=2, subtype='FACTOR', get=_view_opacity('anchorOpacity')[0], set=_view_opacity('anchorOpacity')[1])
+    settings_curve_opacity: FloatProperty(name='Curve Opacity', description='How much the curves show in the viewport', min=0.05, max=1.0, step=5, precision=2, subtype='FACTOR', get=_view_opacity('curveOpacity')[0], set=_view_opacity('curveOpacity')[1])
     settings_guide_opacity: FloatProperty(name='Guide Opacity', description='How much the guide lines show in the viewport', min=0.05, max=1.0, step=5, precision=2, subtype='FACTOR', get=_get_guide_opacity, set=_set_guide_opacity)
 
 

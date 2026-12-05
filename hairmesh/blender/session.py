@@ -25,6 +25,7 @@ set (_set_text). The cache key is Python's hash of the text (0.1 ms) instead of 
 panels call get_project dozens of times per redraw."""
 import copy
 import json
+import random
 
 import bpy
 
@@ -37,12 +38,43 @@ TEXT_PREFIX = 'hairmesh/'
 TEXT_REFS = (('hairmesh_text', 'hairmesh_text_ref'), ('hairmesh_head_text', 'hairmesh_head_text_ref'), ('hairmesh_meshes_text', 'hairmesh_meshes_text_ref'))
 _cache = {}                                                         # root object name -> (text name, sha1 of its content, Project)
 _uid = {}                                                           # project text name -> the highest UID a model of it reached in this session (the review of 4.2 ∥ 4.5)
+ISO_MARK = 'hairmesh_iso_shown'                                     # on a root: iso_key of the isolation its objects show (written by the isolate itself; an undo, a redo or a load brings back the objects of their step)
+_iso = {}                                                           # project text name -> the isolation (P.iso, core/isolate.py) of this session: a state of the view, never in the text nor in an undo step (ops_isolate.py)
 _frame = {}                                                         # project text name -> the frame (S) of its last model in this session, for a model read again whose cache entry was dropped
 
 
 def _uid_key(root):
     """the project's text names its UID (a root copied by Blender's Shift+D shares the text, and so the counter)"""
     return root.get('hairmesh_text') or root.name
+
+
+def keep_iso(root, proj):
+    """remember `proj`'s isolation (or its end) for every model read again from the text (an undo, a redo)"""
+    k = _uid_key(root)
+    if proj.iso is None:
+        _iso.pop(k, None)
+    else:
+        _iso[k] = proj.iso
+
+
+def iso_now(root):
+    """the isolation of this session for the root's project, or None"""
+    return _iso.get(_uid_key(root))
+
+
+_ISO_RUN = f'{random.getrandbits(48):012x}'                         # (this session's: a mark saved by another session is never one of ours)
+_iso_tok = {}                                                       # id(the isolation's dict) -> (the dict, its number): one name per isolation of this session
+
+
+def iso_key(iso):
+    """the name of an isolation ('' for none): one per isolation started in this session — the same while its keep
+    grows (addItem 844 adds what is made while isolated: the objects show it too), another for the next one"""
+    if iso is None:
+        return ''
+    e = _iso_tok.get(id(iso))
+    if e is None or e[0] is not iso:
+        e = _iso_tok[id(iso)] = (iso, len(_iso_tok) + 1)
+    return f'{_ISO_RUN}:{e[1]}'
 
 
 def keep_uid(root, proj):
@@ -335,6 +367,7 @@ def _parse(root, txt, text, h):
     if proj.head is None and kept is not None:
         proj.S = copy.deepcopy(kept)
     _rejoin_meshes(root, proj)
+    proj.iso = _iso.get(_uid_key(root))                             # (lot 1.3b: the isolation is the view's, not the step's: it stays through an undo)
     try:
         proj.conv = json.loads(root.get('hairmesh_conv') or 'null')
     except ValueError:
@@ -374,7 +407,7 @@ def sync(root, proj):
 def forget(root_name=None):
     """Drops the cache (all of it, or one root's): tests and file reloads."""
     if root_name is None:
-        _cache.clear(); _state.clear(); _current.clear(); _saved.clear(); _mesh_written.clear(); _uid.clear(); _frame.clear()
+        _cache.clear(); _state.clear(); _current.clear(); _saved.clear(); _mesh_written.clear(); _uid.clear(); _frame.clear(); _iso.clear(); _iso_tok.clear()
     else:
         _cache.pop(root_name, None); _state.pop(root_name, None); _saved.pop(root_name, None); _mesh_written.pop(root_name, None)
         for k in [k for k, v in _current.items() if v == root_name]:
@@ -390,6 +423,40 @@ def forget_model(root_name):
         k = c[0]                                                    # (the text's name: _uid_key of that root)
         _uid[k] = max(_uid.get(k, 0), c[2].uid)                     # (ids spent in memory only stay spent: a refused cut, a Convert stopped)
         _frame[k] = copy.deepcopy(c[2].S)                       # (and the frame stays the session's: _parse)
+
+
+def snapshot(root):
+    """ours (lot 1.4c): what save_project writes, as it is now — the texts of the project and of the converted meshes,
+    the pending conversion and the meshes' tokens on the root — for restore() to put back (the outliner's rows follow)"""
+    txt = _text(root, 'hairmesh_text'); mt = _text(root, 'hairmesh_meshes_text')
+    return (root.name, txt.as_string() if txt is not None else None, mt.as_string() if mt is not None else None,
+            root.get('hairmesh_conv'), root.get('hairmesh_mesh_tokens'))
+
+
+def restore(root, snap):
+    """the stored model put back as snapshot() found it (a modal that failed after it saved leaves the scene as its Esc
+    would: lot 1.4c, the owner's decision of 27/11); the cached model is dropped, the next get_project reads it again.
+    True when something was put back"""
+    if snap is None or snap[0] != root.name:
+        return False
+    _name, text, mtext, conv, tokens = snap
+    back = False
+    for key, content in (('hairmesh_text', text), ('hairmesh_meshes_text', mtext)):
+        txt = _text(root, key)
+        if txt is not None and content is not None and txt.as_string() != content:
+            _set_text(txt, content); back = True
+    for key, v in (('hairmesh_conv', conv), ('hairmesh_mesh_tokens', tokens)):
+        if root.get(key) != v:
+            if v is None:
+                del root[key]
+            else:
+                root[key] = v
+            back = True
+    if back:
+        forget_model(root.name)
+        _mesh_written.pop(root.name, None)
+        _sync_rows(get_project(root))                                # (the outliner's rows, as save_project leaves them)
+    return back
 
 
 _saved = {}                                                         # root name -> (the .hairmesh path, the cache key of the text as last saved / opened, or None: changed)

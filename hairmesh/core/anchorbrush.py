@@ -8,16 +8,16 @@ View (blender/brush.py: the session, the circle, the undo step per stroke). Line
 reference/hair-modeler.clean.html, 1.0.1.
 
 Bits: the formulas keep the original's order of operations (docs/js-para-python.md). What is ours only leaves work out,
-and never a result: a squared distance rules out an anchor far from the circle before js_hypot; `through` answers
+and never a result: a squared distance rules out an anchor far from the circle before hypot; `through` answers
 curvesWith for the whole stroke (no item changes in one) and `dirty` is the fixed capture's markAnchorsDirty."""
 from dataclasses import dataclass, field
 
 from .brush import brushWeight
 from .edit import isRingAnchor, isVisible, planeHit
-from .fdlibm import tan
+from math import hypot, tan
 from .groups import activeGroups, guidesShown, looseCurveIds, shownCurves, visibleCurves
 from .guides import discRings
-from .js import js_hypot, js_max
+from .js import js_max
 from .rows import surfaceComponents
 from .vec3 import V3, Vec3
 
@@ -158,7 +158,7 @@ def brushCenter3D(P, view, m, R, anchors, shown, near_px=NEAR_PX):
         samples = (s for c in P.curves() if c.id in shown for s in c.samples)
     for s in samples:
         q = screen(s.p)
-        if q is None or q[2] > 1 or js_hypot(q[0] - x, q[1] - y) > near_px:
+        if q is None or q[2] > 1 or hypot(q[0] - x, q[1] - y) > near_px:
             continue
         d = s.p.distanceTo(cam)
         if d < bd:
@@ -166,7 +166,7 @@ def brushCenter3D(P, view, m, R, anchors, shown, near_px=NEAR_PX):
     if best is None:
         for a in anchors:
             q = screen(a.pos)
-            if q is None or q[2] > 1 or js_hypot(q[0] - x, q[1] - y) > R:
+            if q is None or q[2] > 1 or hypot(q[0] - x, q[1] - y) > R:
                 continue
             d = a.pos.distanceTo(cam)
             if d < bd:
@@ -187,7 +187,7 @@ def brushCapture(P, view, m, R, hard, mode, anchors, shown, scale, near_px=NEAR_
             dx = s[0] - x; dy = s[1] - y
             if dx * dx + dy * dy > far:
                 continue
-            d = js_hypot(dx, dy)
+            d = hypot(dx, dy)
             if d < R and s[2] < 1:
                 out.append((a, brushWeight(d, R, hard)))
         return out
@@ -308,7 +308,7 @@ def moveStroke(P, view, m, st):
                 a.pos.copy(start).addScaledVector(h.sub(hit0), w)
     else:
         # the longer the stroke, the stronger: Ctrl fatter, Ctrl+Alt thinner
-        st.dist += js_hypot(m[0] - st.last[0], m[1] - st.last[1]) / st.px; st.last = m
+        st.dist += hypot(m[0] - st.last[0], m[1] - st.last[1]) / st.px; st.last = m
         s = 1 + st.dist / STROKE_PX if st.sign > 0 else js_max(0, 1 - st.dist / STROKE_PX)
         for a, w, start, cen in st.cap:
             a.pos.copy(cen).addScaledVector(start.clone().sub(cen), 1 + (s - 1) * w)

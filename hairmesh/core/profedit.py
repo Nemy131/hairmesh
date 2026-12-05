@@ -11,8 +11,9 @@ For a modifier's three profiles (tubeProps 7160-7188) a point added in one goes 
 same place on that edge and into the ones before it glued to its neighbour (insertAt), and a point deleted goes from
 all three."""
 import math
+from math import hypot
 
-from .js import clamp, js_hypot, js_round
+from .js import clamp, js_round
 from .tube import gluedRun
 
 FRAME_W, FRAME_H = 238, 188                                         # (6825)
@@ -43,7 +44,7 @@ def nearest(pts, sx, sy, W=FRAME_W, H=FRAME_H):
     bi = -1; bd = PICK_PX
     for i, q in enumerate(pts):
         x, y = to_screen(q, W, H)
-        d = js_hypot(x - sx, y - sy)
+        d = hypot(x - sx, y - sy)
         if d < bd:
             bd = d; bi = i
     return bi
@@ -71,7 +72,7 @@ def move(pts, group, sx, sy, shift, ctrl, glue=True, W=FRAME_W, H=FRAME_H, skip=
             if k in group or k in skip:
                 continue
             kx, ky = to_screen(pts[k], W, H)
-            if js_hypot(kx - x, ky - y) < GLUE_PX:
+            if hypot(kx - x, ky - y) < GLUE_PX:
                 q = list(pts[k]); break
     for i in group:
         pts[i] = list(q)
@@ -88,7 +89,7 @@ def insert_at(pts, sx, sy, shift, W=FRAME_W, H=FRAME_H):
         ax, ay = to_screen(pts[i], W, H); bx, by = to_screen(pts[(i + 1) % n], W, H)
         vx = bx - ax; vy = by - ay; l2 = vx * vx + vy * vy
         t = clamp(((sx - ax) * vx + (sy - ay) * vy) / l2, 0, 1) if l2 > 0 else 0
-        d = js_hypot(ax + vx * t - sx, ay + vy * t - sy)
+        d = hypot(ax + vx * t - sx, ay + vy * t - sy)
         if d < bd:
             bd = d; bi = i; bt = t
     return bi, bt, snap(to_profile(sx, sy, W, H), shift)

@@ -29,6 +29,7 @@ from . import prefs
 
 OWNER = prefs.PACKAGE                                               # replaced at register() by what Blender used
 NOTICE = 'HairMesh is hidden in this workspace (Filter Add-ons): clicks and keys are off'
+KEYS_NOTICE = 'HairMesh keys are off (Preferences > Add-ons > HairMesh > Tool Shortcuts): clicks and keys do nothing'   # (the tool header with the select click and the D off: keymaps.tool_keys_off)
 
 
 def register():

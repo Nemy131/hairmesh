@@ -24,8 +24,8 @@ import bpy
 
 from ..core import conversion as CONV, edges as ED, edit, groups as G
 from ..core.selection import Selection
-from . import draw as drawmod, live, owner, pick, select, session, slow
-from .ops_draw import NAV_EVENTS
+from . import live, owner, pick, select, session, slow
+from .drag import DragModal
 from .ops_select import View
 
 KEYS = ((('Release',), 'Deselect the Edges in the Box'), (('Esc',), 'Cancel'))
@@ -181,11 +181,12 @@ def press(op, context, v, x, y, ctrl, shift, double=False):
     return {'FINISHED'} if changed or hm.edge_sel != before else {'CANCELLED'}
 
 
-class HAIRMESH_OT_edge_click(bpy.types.Operator):
+class HAIRMESH_OT_edge_click(DragModal, bpy.types.Operator):
     """Pick an edge of a converted mesh (twice: its edge loop). Shift adds, Ctrl takes off, Ctrl + drag takes off a box, Ctrl + Shift adds the shortest path from the last picked edge"""
     bl_idname = 'hairmesh.edge_click'
     bl_label = 'HairMesh Pick Edge'
     bl_options = {'REGISTER', 'UNDO'}
+    OVERLAY = 'box'
 
     @classmethod
     def poll(cls, context):
@@ -200,41 +201,16 @@ class HAIRMESH_OT_edge_click(bpy.types.Operator):
         x, y = event.mouse_region_x, event.mouse_region_y
         double = event.value == 'DOUBLE_CLICK'
         if event.ctrl and not event.shift:                          # (5800: a click deselects an edge, a drag every edge in the box)
-            self.view = v; self.x0 = x; self.y0 = y; self.double = double
-            drawmod.overlay = ('box', x, y, x, y)
-            context.window_manager.modal_handler_add(self)
-            live.header(context.area, 'HairMesh Edges', KEYS)
-            return {'RUNNING_MODAL'}
+            self.view = v; self.double = double
+            return self.drag_begin(context, event, 'HairMesh Edges', KEYS)
         got = press(self, context, v, x, y, event.ctrl, event.shift, double)
         return {'INTERFACE'} if double and 'CANCELLED' in got else got   # (ours even when it changes nothing, and no undo step: keymaps.DOUBLE_PRESS)
 
-    def _end(self, context):
-        drawmod.overlay = None
-        live.header(context.area, None)
-        if context.area is not None:
-            context.area.tag_redraw()
-
-    def cancel(self, context):
-        self._end(context)                                          # (the window closed, a file loaded: the box goes)
-
-    def modal(self, context, event):
-        x, y = event.mouse_region_x, event.mouse_region_y
-        if event.type == 'MOUSEMOVE':
-            drawmod.overlay = ('box', self.x0, self.y0, x, y)
-            context.area.tag_redraw()
-            return {'RUNNING_MODAL'}
-        if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-            self._end(context)
-            v = View.of(context) or self.view                       # (the wheel passes through: the view of the release)
-            if hypot(x - self.x0, y - self.y0) <= v.px(CLICK_PX):
-                return press(self, context, v, x, y, True, False, self.double)   # (6044)
-            return self._box(context, v, min(x, self.x0), min(y, self.y0), max(x, self.x0), max(y, self.y0))
-        if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
-            self._end(context)
-            return {'CANCELLED'}
-        if event.type in NAV_EVENTS:
-            return {'PASS_THROUGH'}
-        return {'RUNNING_MODAL'}
+    def _release(self, context, x, y):
+        v = View.of(context) or self.view                           # (the wheel passes through: the view of the release)
+        if hypot(x - self.x0, y - self.y0) <= v.px(CLICK_PX):
+            return press(self, context, v, x, y, True, False, self.double)   # (6044)
+        return self._box(context, v, min(x, self.x0), min(y, self.y0), max(x, self.x0), max(y, self.y0))
 
     def _box(self, context, v, x0, y0, x1, y1):
         hm = context.scene.hairmesh; P = v.P

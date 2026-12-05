@@ -19,6 +19,8 @@ selected wall. A wall is an item of the selection like a curve (S.sel); Backspac
 
 Every operator has a form that needs no viewport (the selection), ends with session.save_project (one undo step) and
 live.update (the preview rebuilt inside the same undo step)."""
+from typing import TYPE_CHECKING, Any, Callable
+
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty
 
@@ -28,17 +30,7 @@ from ..core.surfaces import hasTwin, wallCrownRoot
 from . import live, owner, select, session, wording
 
 
-def _finish(context, root, P, sel=None, report=None, msg=None, full=False):
-    if sel is not None:
-        select.store(context.scene.hairmesh, sel)
-    session.save_project(root, P)                                   # the original's commit(): one undo step
-    if full:
-        live.invalidate_rows(root)                                  # S.surfDirty: the row tables are built again
-    live.update(context, root)                                      # the preview inside the operator's own undo step
-    select.redraw(context)
-    if report is not None and msg:
-        report({'INFO'}, msg)
-    return {'FINISHED'}
+_finish = select.commit                                             # (the original's commit(): one undo step, the preview inside it)
 
 
 def _poll(context):
@@ -59,17 +51,94 @@ class HAIRMESH_OT_create_walls(bpy.types.Operator):
         return _poll(context)
 
     def execute(self, context):
-        root, P, sel = select.current(context)
-        cs = select.curves_of(P, sel)
-        if len(cs) < 2:
-            self.report({'INFO'}, 'Select two or more curves first')
+        return make_walls(context, self.closed, self.exact, self.report)
+
+
+def make_walls(context, closed, exact, report):
+    """the walls between the selected curves (createSurfaces), the new walls selected, one undo step: Create Walls and
+    the F / Alt+F keys"""
+    root, P, sel = select.current(context)
+    cs = select.curves_of(P, sel)
+    if len(cs) < 2:
+        report({'INFO'}, 'Select two or more curves first')
+        return {'CANCELLED'}
+    CM.rebuild_dirty(P)
+    made, msg = WL.createSurfaces(P, cs, closed, exact)
+    if not made:
+        report({'INFO'}, msg)
+        return {'CANCELLED'}
+    return _finish(context, root, P, Selection([s.id for s in made], []), report, msg or f'{len(made)} wall{"s" if len(made) > 1 else ""} created')
+
+
+def wall_key_choice(context, closed):
+    """what F (Alt+F: `closed`) does with the selection now (walls.keyChoice): a key of CREATE, 'pie' or ('why', text)"""
+    _root, P, sel = select.current(context)
+    if P is None:
+        return ('why', 'No HairMesh project in this scene')
+    cs = [c for c in select.curves_of(P, sel) if not c.ring]
+    return WL.keyChoice(wall_choices(P, cs) if len(cs) >= 2 else [], len(cs), closed)
+
+
+def open_pie():
+    """the context pie (Shift + right click), from a key"""
+    bpy.ops.hairmesh.pie('INVOKE_DEFAULT')
+
+
+class _WallKey:
+    """F / Alt+F (ours, lot 1.4c, phase 2b, the owner's request: making walls is the most repeated action): the walls
+    menu's choice at once, without the pie — F: two curves a wall, three or more open walls in selection order (the
+    menu's first choice: between two trunks, exactly these curves); Alt+F: a Volume Lock. Curves crossing in an X open the
+    context pie (two ways out). Something of the HairMesh selected that makes no wall (one curve, anchors): the status
+    bar says why, and the key stays ours; nothing of the HairMesh selected: the poll fails and the key goes on to
+    Blender (another add-on's F, as when F was the Frame Selection; question 4 of the stop of phase 2b, B). In a brush's
+    sub-tool the brush's session hears F first (its size)."""
+    if TYPE_CHECKING:
+        report: Callable[..., Any]
+    closed = False
+
+    @classmethod
+    def poll(cls, context):
+        if not _poll(context):
+            return False
+        if not select.has_any(context.scene.hairmesh):              # (nothing of the HairMesh selected: the key is Blender's)
+            cls.poll_message_set(WL.WALL_KEY_NEED)                  # (cls is the operator: the mixin is never registered alone)
+            return False
+        from . import brush
+        return brush.running() is None                              # (a brush's session: F is its size)
+
+    def invoke(self, context, event):
+        ch = wall_key_choice(context, self.closed)
+        if ch == 'pie':
+            open_pie()                                              # (the X: around it or through it, the pie's Walls / Lock)
             return {'CANCELLED'}
-        CM.rebuild_dirty(P)
-        made, msg = WL.createSurfaces(P, cs, self.closed, self.exact)
-        if not made:
-            self.report({'INFO'}, msg)
+        return self.execute(context)
+
+    def execute(self, context):
+        ch = wall_key_choice(context, self.closed)
+        if isinstance(ch, tuple):
+            self.report({'INFO'}, ch[1])
             return {'CANCELLED'}
-        return _finish(context, root, P, Selection([s.id for s in made], []), self.report, msg or f'{len(made)} wall{"s" if len(made) > 1 else ""} created')
+        if ch == 'pie':
+            self.report({'INFO'}, WL.X_KEY)
+            return {'CANCELLED'}
+        _idname, _icon, props = CREATE[ch]
+        return make_walls(context, bool(props.get('closed')), bool(props.get('exact')), self.report)
+
+
+class HAIRMESH_OT_wall_key(_WallKey, bpy.types.Operator):
+    """Create a wall between the selected curves (F): two curves a wall, more open walls in selection order; curves crossing in an X open the pie"""
+    bl_idname = 'hairmesh.wall_key'
+    bl_label = 'Create HairMesh Wall'
+    bl_options = {'REGISTER', 'UNDO'}
+    closed = False
+
+
+class HAIRMESH_OT_volume_key(_WallKey, bpy.types.Operator):
+    """Create a Volume Lock from the selected curves (Alt+F): walls in selection order, the last back to the first"""
+    bl_idname = 'hairmesh.volume_key'
+    bl_label = 'Create HairMesh Volume Lock'
+    bl_options = {'REGISTER', 'UNDO'}
+    closed = True
 
 
 class HAIRMESH_OT_x_path_walls(bpy.types.Operator):
@@ -520,7 +589,7 @@ class HAIRMESH_OT_recalc_glued_locks(bpy.types.Operator):
         return {'FINISHED'} if changed else {'CANCELLED'}
 
 
-_CLASSES = (HAIRMESH_OT_unite_locks, HAIRMESH_OT_recalc_glued_locks, HAIRMESH_OT_create_walls, HAIRMESH_OT_x_path_walls, HAIRMESH_OT_fill_hole, HAIRMESH_OT_average_curve, HAIRMESH_OT_segments_to_curves,
+_CLASSES = (HAIRMESH_OT_wall_key, HAIRMESH_OT_volume_key, HAIRMESH_OT_unite_locks, HAIRMESH_OT_recalc_glued_locks, HAIRMESH_OT_create_walls, HAIRMESH_OT_x_path_walls, HAIRMESH_OT_fill_hole, HAIRMESH_OT_average_curve, HAIRMESH_OT_segments_to_curves,
             HAIRMESH_OT_select_wall, HAIRMESH_OT_select_wall_curves, HAIRMESH_OT_select_lock_curves)
 
 

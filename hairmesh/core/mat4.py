@@ -8,7 +8,8 @@ Elements are column-major lists, as three's `elements`. Pure Python, no bpy."""
 from math import sqrt
 from sys import float_info
 
-from . import fdlibm
+from .js import js_cos, js_sin
+
 
 EPSILON = float_info.epsilon                                        # Number.EPSILON (2 ** -52)
 
@@ -31,8 +32,8 @@ class Quat:
         return [self.x, self.y, self.z, self.w]
 
     def setFromAxisAngle(self, axis, angle):
-        half = angle / 2; s = fdlibm.sin(half)
-        self.x = axis.x * s; self.y = axis.y * s; self.z = axis.z * s; self.w = fdlibm.cos(half)
+        half = angle / 2; s = js_sin(half)                          # (an angle a file may hold: NaN for an infinity, never an exception)
+        self.x = axis.x * s; self.y = axis.y * s; self.z = axis.z * s; self.w = js_cos(half)
         return self
 
     def setFromUnitVectors(self, vFrom, vTo):

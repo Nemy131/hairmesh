@@ -22,13 +22,14 @@ the caller; the functions return what the caller needs for them. Ids and names c
 as in the original, so the parity scripts of the harness (tools/js-harness/lib/script.mjs: weld, join, unweld, split,
 merge, curveBetween, curveThrough, rotateJunction, optimize) give the same project file on both sides."""
 import math
+from math import hypot
 
 from . import model as M
 from .curves import bez, curveHandles, markAnchorsDirty, sampleCurve
-from .edit import addItem, curvesWith, deleteItem, isRingAnchor, makeCurve, newAnchor, newCurveLook, pickHead, removeAnchorFromCurve
+from .edit import addItem, autoHandles, curvesWith, deleteItem, isRingAnchor, makeCurve, newAnchor, newCurveLook, pickHead, removeAnchorFromCurve
 from .geom import polyLen
 from .hairmesh_io import defaultStep
-from .js import at, clamp, index_of, js_hypot, js_max, truthy
+from .js import at, clamp, index_of, js_max, truthy
 from .raycast import Ray
 from .rowbase import convOf
 from .vec3 import V3
@@ -43,13 +44,14 @@ def sharesCurve(P, a, b):
     return any(a in c.anchors and b in c.anchors for c in P.curves())
 
 
-def findWeldCandidate(P, a, anchor_list, screen):
+def findWeldCandidate(P, a, anchor_list, screen, radius=WELD_PX):
     """port of findWeldCandidate (hair-modeler.clean.html:7321). `anchor_list` is S.anchorList (edit.anchorList),
     `screen(pos)` the projector (toScreen: (x, y[, z]) or None when the point is behind the camera, where the
     original's toScreen would still give a number; such anchors cannot be candidates here). The nearest other anchor
     within 14 px that shares no curve with `a`, or None. (The filters run only for an anchor near enough to win —
     the same best, they only skip — lot 4.7b item 5: sharesCurve walks every curve, for every shown anchor, on every
-    move of a drag.) 1.0.2: a flat lock's anchors never weld, nor do others onto them (6346-6351; `rib = {}` counts)."""
+    move of a drag.) 1.0.2: a flat lock's anchors never weld, nor do others onto them (6346-6351; `rib = {}` counts).
+    `radius`: the reach in screen px (ours: the viewport passes WELD_PX at its Resolution Scale, View.px)."""
     if isRingAnchor(P, a):
         return None
     # a flat lock's anchors never weld (nor do others onto them) — attaching to the crown's connector still works (checkAttach)
@@ -59,14 +61,14 @@ def findWeldCandidate(P, a, anchor_list, screen):
     sa = screen(a.pos)
     if sa is None:
         return None
-    best = None; bd = WELD_PX
+    best = None; bd = radius
     for b in anchor_list:
         if b is a:
             continue
         sb = screen(b.pos)
         if sb is None:
             continue
-        d = js_hypot(sa[0] - sb[0], sa[1] - sb[1])
+        d = hypot(sa[0] - sb[0], sa[1] - sb[1])
         if d < bd and not sharesCurve(P, a, b) and not isRingAnchor(P, b) and b.id not in rib_set:
             bd = d; best = b
     return best
@@ -157,14 +159,7 @@ def extendYBranches(P, J):
 
 def recalcSilent(P, cs):
     # port of recalcSilent (hair-modeler.clean.html:7273): handles recalculated without the undo step / toast
-    lst = list(dict.fromkeys(a for c in cs if c is not None for a in c.anchors)); ids = {a.id for a in lst}
-    for c in P.curves():
-        for iid in list(c.ovr.keys()):
-            if iid in ids:
-                del c.ovr[iid]
-    for a in lst:
-        a.smooth = 1
-    markAnchorsDirty(P, lst)
+    autoHandles(P, list(dict.fromkeys(a for c in cs if c is not None for a in c.anchors)))
 
 
 def weld(P, a, b, before=None):
@@ -235,6 +230,8 @@ def joinCurves(P, a, b):
                 deleteItem(P, t.id)
             else:
                 t.src = ce.id; t.dirty = True
+    from .attach import unmark
+    unmark(P, [cs.id, ce.id])                                       # (ours, lot 1.4c: see attach.unmark)
     deleteItem(P, cs.id)
     _dropDuplicateWalls(P)
     recalcSilent(P, [ce])                                           # a clean curve through the joint
