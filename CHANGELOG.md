@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0+fork.3 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 and +fork.2 (below and in their own sections) and the one in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- With **several walls selected**, the sliders of the wall sheet's Shape block (**Width Segments**, **Bulge**,
+  **Segment Offset**, **Spread from Center**) change all of them, in one undo step (before, only the last selected
+  wall changed). The sheet shows the value of the last selected wall and says "N walls selected: Width Segments, Bulge, Offset and Spread apply to all",
+  with "(values differ, shown: the last wall)" when the walls do not all have the same values; the next change then
+  sets every wall to the new value. Anything that is not a wall in the selection is left alone, one wall behaves as
+  before. The same holds for the pie's Bulge and Width Segments. The Second Surface checkbox and sliders, the bulge fades and
+  Bulge to the Other Side still act on the last wall only.
+
 ## 1.2.0+fork.2 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: 1.2.0+fork.1 with one more addition. It installs over HairMesh 1.2.0 (same id).

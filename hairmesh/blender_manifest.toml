@@ -2,10 +2,10 @@ schema_version = "1.0.0"
 
 id = "hairmesh"
 # Fork (Nemy131/hairmesh): an unofficial build of HairMesh 1.2.0 with the slide along an anchor's own curve (Ctrl),
-# deletes that follow a symmetric crown's pairs and 3ds Max's brush keys (Ctrl+Shift / Shift+Alt + drag). The id
-# stays "hairmesh" so that it replaces an installed 1.2.0; the "+fork.2" build metadata, the name, the tagline and the
+# deletes that follow a symmetric crown's pairs and 3ds Max's brush keys (Ctrl+Shift / Shift+Alt + drag) and wall sliders that reach every selected wall. The id
+# stays "hairmesh" so that it replaces an installed 1.2.0; the "+fork.3" build metadata, the name, the tagline and the
 # maintainer say it is not the official version (TRADEMARKS.md).
-version = "1.2.0+fork.2"
+version = "1.2.0+fork.3"
 name = "HairMesh (Unofficial Fork)"
 tagline = "Unofficial fork of HairMesh 1.2.0 with small editing additions"
 maintainer = "Nemy131 (unofficial fork; HairMesh by Riel)"

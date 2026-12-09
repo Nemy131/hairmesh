@@ -127,6 +127,19 @@ def _wall(key):
     return (root, P, sf, sf.p.get(key)) if sf is not None else (None, None, None, None)
 
 
+# fork (1.2.0+fork.2): the Shape sliders below change every selected wall, not only the last one (Clean already did)
+MULTI_WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge')
+
+
+def selected_walls(P, sel, last):
+    """fork: the walls a Shape slider reaches: every selected wall (the shown one, `last`, included, once), in selection order"""
+    from . import select
+    walls = select.walls_of(P, sel)
+    if last is not None and last not in walls:
+        walls.append(last)
+    return walls
+
+
 def _wall_prop(key, kind, default=0.0):
     def get(self):
         _root, _P, sf, v = _wall(key)
@@ -148,6 +161,14 @@ def _wall_prop(key, kind, default=0.0):
             return
         touch = None
         if kind == 'int1':
+            walls = selected_walls(P, _current()[2], sf) if key in MULTI_WALL_KEYS else [sf]
+            if len(walls) > 1:                                      # fork: all selected walls; those that show the value already (a missing one shows 0) are left alone
+                todo = [w for w in walls if max(0, int(w.p.get(key) or 0) - 1) != int(v)]
+                if not todo:
+                    return
+                for w in todo:
+                    WL.setWallProp(P, w, key, int(v) + 1)
+                return _after_slide(root)
             if int(v) + 1 == sf.p.get(key):
                 return
             WL.setWallProp(P, sf, key, int(v) + 1)
@@ -164,6 +185,14 @@ def _wall_prop(key, kind, default=0.0):
             WL.setClean(P, walls, bool(v)); touch = [c for w in walls for c in (w.a, w.b)]   # the loops of these locks go straight across (surfDirty, 8793)
         else:
             from ..core import effects as E
+            walls = selected_walls(P, _current()[2], sf) if key in MULTI_WALL_KEYS else [sf]
+            if len(walls) > 1:                                      # fork: all selected walls; compared exactly (the sheet's "values differ" does too), a missing value is 0
+                todo = [w for w in walls if float(w.p.get(key) or 0) != f32(v)]
+                if not todo:
+                    return
+                for w in todo:
+                    WL.setWallProp(P, w, key, f32(v))
+                return _after_slide(root)
             if field_same(sf.p.get(key), f32(v)):
                 return
             acts = key not in ('bfade', 'jfade') or E.fadeActs(P, sf, key)
