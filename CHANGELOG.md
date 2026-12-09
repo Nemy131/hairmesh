@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0+fork.1 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0. It installs over HairMesh 1.2.0 (same id).
+
+- **Brush radius and hardness as in 3ds Max**: hold **Ctrl+Shift** and drag with the left button to change the radius,
+  **Shift+Alt** and drag for the hardness (3ds Max's Paint Deformation keys). Drag up for bigger or harder, down for
+  smaller or softer; the circle stays where you pressed, the release keeps the value, Esc or the right button puts it
+  back, and nothing is painted. In every brush that has a radius (the anchor Brush, the Extras' Mask / Thickness / Twist,
+  Density, Even Loops, Shell, Extrude / Offset / Glue), and Ctrl+Shift + left drag sets the width in Draw > Lock. The
+  keys of before stay: [ ] and F (radius), Shift+F (hardness), Ctrl + right drag (both).
+- The **Shell brush's lasso erase** moved from Shift+Ctrl + drag to **Shift+Ctrl+Alt** + drag (Shift+Ctrl + drag is the
+  radius now). Shift + drag still paints inside a lasso.
+- With Emulate 3 Button Mouse on, Blender may take the Alt + left drag keys as the middle button: Shift+F still sets
+  the hardness.
+
 ## 1.2.0
 
 Keys that changed (all of them can still be changed in Edit > Preferences > Add-ons > HairMesh):
