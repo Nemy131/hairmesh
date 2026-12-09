@@ -76,9 +76,9 @@ check('대칭 크라운 만든 직후 모든 짝이 거울상', w0 < 1e-6 and no
 got = inner_paired(P, k)
 check('짝이 있는 크라운 커브 내부 앵커 찾음', got is not None)
 c, a, b = got
-add = CT.symDeletePartners(P, [a])
-check('짝 앵커가 함께 삭제 대상', [x.id for x in add] == [b.id], f'{[x.id for x in add]} vs {b.id}')
-check('짝을 둘 다 고르면 더할 것 없음', CT.symDeletePartners(P, [a, b]) == [])
+add, held = CT.symDeletePartners(P, [a])
+check('짝 앵커가 함께 삭제 대상', [x.id for x in add] == [b.id] and not held, f'{[x.id for x in add]} vs {b.id}, held {[x.id for x in held]}')
+check('짝을 둘 다 고르면 더할 것 없음', CT.symDeletePartners(P, [a, b]) == ([], []))
 edit.deleteAnchors(P, [a] + add, False)
 rebuild_dirty(P)
 w1, h1 = mirrored_ok(P, k)
@@ -99,7 +99,7 @@ check('삭제 후에도 남은 짝은 이동이 따라감', abs(y.pos.y - x.pos.
 # ---- keep shape ----
 P, k = fresh()
 c, a, b = inner_paired(P, k)
-edit.deleteAnchors(P, [a] + CT.symDeletePartners(P, [a]), True)
+edit.deleteAnchors(P, [a] + CT.symDeletePartners(P, [a])[0], True)
 rebuild_dirty(P)
 w2, h2 = mirrored_ok(P, k)
 mc = next(r['c'] for r in crownCurves(P, k) if r['c'] is not c and any(pm_ in {z.id for z in r['c'].anchors} for pm_ in [pair_map(k).get(z.id) for z in c.anchors] if pm_))
@@ -113,12 +113,52 @@ P, k = fresh()
 mid = set(k.p['sym']['mid'])
 part = P.items[k.part]
 ma = next((x for r in crownCurves(P, k) for x in r['c'].anchors if x.id in mid and x not in part.anchors), None) or part.anchors[0]
-check('가운데(대칭면) 앵커는 짝 없음', CT.symDeletePartners(P, [ma]) == [], str(ma.id))
+check('가운데(대칭면) 앵커는 짝 없음', CT.symDeletePartners(P, [ma]) == ([], []), str(ma.id))
+
+# ---- the lower connector: a pair that roots locks of other groups is held, one only the crown uses goes ----
+def outside(P, k):
+    mine = {k.low, k.part} | {r['c'].id for r in crownCurves(P, k)}
+    return {c.id: [a.id for a in c.anchors] for c in P.curves() if c.id not in mine}
+
+
+P, k = fresh()
+low = P.items[k.low]
+pm = pair_map(k)
+mine = {k.low, k.part} | {r['c'].id for r in crownCurves(P, k)}
+
+
+def users(a):
+    return [c for c in edit.curvesWith(P, a) if c.id not in mine]
+
+
+A = {a.id: a for a in low.anchors}
+case_held = next((a for a in low.anchors if a.id in pm and pm[a.id] in A and users(A[pm[a.id]])), None)
+case_free = next((a for a in low.anchors if a.id in pm and pm[a.id] in A and not users(A[pm[a.id]])), None)
+check('연결선 앵커 두 경우를 찾음(짝이 락 뿌리 / 아님)', case_held is not None and case_free is not None, f'{case_held and case_held.id} {case_free and case_free.id}')
+add, held = CT.symDeletePartners(P, [case_held])
+check('짝이 다른 그룹 락의 뿌리면 남김', add == [] and [x.id for x in held] == [pm[case_held.id]], f'add {[x.id for x in add]} held {[x.id for x in held]}')
+before = outside(P, k)
+sel_out = {c.id for c in edit.curvesWith(P, case_held) if c.id not in mine}
+edit.deleteAnchors(P, [case_held] + add, False)
+after = outside(P, k)
+changed = sorted(i for i in before if before[i] != after.get(i) and i not in sel_out)
+check('짝을 남기면 반대쪽 락 커브는 그대로', not changed, str(changed[:5]))
+P, k = fresh()
+A = {a.id: a for c in P.curves() for a in c.anchors}
+fa = A[case_free.id]
+add, held = CT.symDeletePartners(P, [fa])
+check('짝이 크라운에만 쓰이면 함께 삭제', [x.id for x in add] == [pm[fa.id]] and not held, f'add {[x.id for x in add]} held {[x.id for x in held]}')
+before = outside(P, k)
+sel_out = {c.id for c in edit.curvesWith(P, fa) if c.id not in mine}
+edit.deleteAnchors(P, [fa] + add, False)
+after = outside(P, k)
+changed = sorted(i for i in before if before[i] != after.get(i) and i not in sel_out)
+check('그때도 고르지 않은 크라운 밖 커브는 그대로', not changed and not in_curves(P, pm[fa.id]), str(changed[:5]))
 
 # ---- a crown that is not symmetric: nothing added ----
 P, k = fresh(sym=False)
 cc = crownCurves(P, k)[0]['c']
-check('대칭이 아닌 크라운은 짝 없음', CT.symDeletePartners(P, cc.anchors[1:-1]) == [] and CT.symDeletePartnerCurves(P, [cc.id]) == [])
+check('대칭이 아닌 크라운은 짝 없음', CT.symDeletePartners(P, cc.anchors[1:-1]) == ([], []) and CT.symDeletePartnerCurves(P, [cc.id]) == [])
 
 # ---- a crown curve: its mirror goes too ----
 P, k = fresh()

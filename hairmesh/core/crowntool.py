@@ -545,16 +545,22 @@ def _symCrowns(P):
 def symDeletePartners(P, anchors):
     """Fork (Nemy131/hairmesh): the anchors a delete takes along on a symmetric crown — the pair of each anchor given
     (crownSymSync's pairs: either side drives the other, so a delete too; the original's deleteAnchors, 6268, leaves
-    the pair, which then has no mirror). The middle ones have none. Returns the pairs to add, not given, in order."""
+    the pair, which then has no mirror). The middle ones have none. A pair that a curve outside the crown also uses
+    (the root of a lock on the other side, on the lower connector) is held: deleting it would cut locks the user did
+    not select. Returns (the pairs to add, not given, in order; the pairs held)."""
     given = {a.id for a in anchors}
-    out = []; seen = set()
+    out = []; held = []; seen = set()
     for k, pm, _mid in _symCrowns(P):
-        A = {a.id: a for c in P.curves() if c.parent == k.parent or c.id in (k.low, k.part) for a in c.anchors}
+        mine = {k.low, k.part} | {r['c'].id for r in crownCurves(P, k)}
+        A = {a.id: a for c in P.curves() if c.id in mine for a in c.anchors}
         for a in anchors:
             o = pm.get(a.id)
-            if o is not None and o not in given and o not in seen and o in A:
-                seen.add(o); out.append(A[o])
-    return out
+            if o is None or o in given or o in seen or o not in A:
+                continue
+            seen.add(o)
+            b = A[o]
+            (held if any(c.id not in mine for c in edit.curvesWith(P, b)) else out).append(b)
+    return out, held
 
 
 def symDeletePartnerCurves(P, ids):

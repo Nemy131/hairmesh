@@ -1028,7 +1028,7 @@ def delete_selection(op, context, keep_shape=False):
     gone = []
     pairs = []
     if anchors:
-        pairs = CT.symDeletePartners(P, anchors)                    # (fork: a symmetric crown's pairs go too, either side drives the other)
+        pairs, held = CT.symDeletePartners(P, anchors)              # (fork: a symmetric crown's pairs go too, either side drives the other)
         anchors = anchors + pairs
         ids = {a.id for a in anchors}
         had = {c.id: (c.name, sum(1 for x in c.anchors if x.id not in ids)) for a in anchors for c in edit.curvesWith(P, a) if not c.ring}
@@ -1039,6 +1039,8 @@ def delete_selection(op, context, keep_shape=False):
         sel = Selection(touched, [])                                # the edited curves stay selected (4798)
         n = len(anchors) - len(pairs)
         msg = f'HairMesh: {n} anchor{"s" if n > 1 else ""} deleted' + (f', and {len(pairs)} on the other side of the symmetric crown' if pairs else '')
+        if held:
+            msg += f'; {len(held)} on the other side kept: locks of other groups are rooted there'
         # (lot 1.2a, the owner's decision 15: the original's rule stays — a curve whose every segment left runs along
         # other curves is deleted, 7254; after Separate Zones at an X that is the whole source curve — and now it says so)
         gone = [name for iid, (name, left) in had.items() if iid not in P.items and left >= 2]
@@ -1083,9 +1085,12 @@ def delete_question(P, sel):
     """X's question (4.4): "Delete 3 anchors?", "Delete Curve 12?", "Delete 4 items?" """
     anchors = select.anchors_of(P, sel)
     if anchors:
-        return f'Delete {len(anchors)} anchor{"s" if len(anchors) > 1 else ""}?'
+        more = len(CT.symDeletePartners(P, anchors)[0])             # (fork: the symmetric crown's pairs said too)
+        return f'Delete {len(anchors)} anchor{"s" if len(anchors) > 1 else ""}' + (f' and {more} on the other side of the crown' if more else '') + '?'
     items = [P.items[i] for i in sel.items if i in P.items]
-    return f'Delete {items[0].name}?' if len(items) == 1 else f'Delete {len(items)} items?'
+    more = len(CT.symDeletePartnerCurves(P, sel.items))
+    tail = f' and {more} mirrored crown curve{"s" if more > 1 else ""}' if more else ''
+    return f'Delete {items[0].name}{tail}?' if len(items) == 1 else f'Delete {len(items)} items{tail}?'
 
 
 class _ContextualDelete:

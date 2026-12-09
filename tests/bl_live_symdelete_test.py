@@ -423,21 +423,53 @@ def gen_main():
             yield from gen_case('새로 켠 Symmetry: 커브 삭제', [cand['curve']], [], 'BACKSPACE')
 
 
-def crown_state(P, k):
-    """(pairs with one anchor left on the curves, the anchors with no pair, worst mirror error of the pairs left)"""
+
+def crown_state(P, k, held=()):
+    """(pairs with one anchor left on the curves — but those whose kept anchor is in `held` —, the anchors with no
+    pair, worst mirror error of the pairs left)"""
     CT = m('core.crowntool')
     A = {a.id: a for c in P.curves() for a in c.anchors}
     sy = k.p.get('sym') or {}
-    half = [(x, y) for x, y in sy.get('pairs') or [] if (x in A) != (y in A)]
+    half = [(x, y) for x, y in sy.get('pairs') or [] if (x in A) != (y in A) and not (x in held or y in held)]
     cx = P.S.center.x
     worst = max([abs(A[x].pos.x + A[y].pos.x - 2 * cx) + abs(A[x].pos.y - A[y].pos.y) + abs(A[x].pos.z - A[y].pos.z)
                  for x, y in sy.get('pairs') or [] if x in A and y in A] or [0.0])
     return half, [a.id for a in CT._unpaired(P, k, sy)], worst
 
 
-def gen_crown_case(label, items, anchors, how='BACKSPACE'):
+def crown_owned(P, k):
+    return {k.low, k.part} | {r['c'].id for r in m('core.crown').crownCurves(P, k)}
+
+
+def snapshot(P):
+    """every curve's anchor ids, and the crown's pairs: what an undo must give back"""
+    k = P.crowns()[0]
+    return {c.id: [a.id for a in c.anchors] for c in P.curves()}, [list(p) for p in (k.p.get('sym') or {}).get('pairs') or []]
+
+
+def gen_crown_case(label, items, anchors, how='BACKSPACE', expect_held=0):
+    """select, delete, check: the selection and its pairs gone (but the pairs held: roots of locks of other groups),
+    no curve outside the crown touched but those the selected anchors were in, the pairs left mirrored; undo gives
+    the state back"""
+    CT = m('core.crowntool'); edit = m('core.edit')
     root, P = project_state()
     k = P.crowns()[0]
+    on = {a.id for c in P.curves() for a in c.anchors}
+    present = all(a in on for a in anchors) and all(i in P.items for i in items)
+    half0, unp0, _w = crown_state(P, k)
+    if not check(f'[{label}] 삭제 전: 대상이 있고 짝이 온전함', present and not half0 and not unp0, f'half {half0[:3]} unpaired {unp0[:3]}'):
+        return
+    A = {a.id: a for c in P.curves() for a in c.anchors}
+    sel_anchors = [A[i] for i in anchors]
+    add, held = CT.symDeletePartners(P, sel_anchors) if anchors else ([], [])
+    mates = CT.symDeletePartnerCurves(P, items) if not anchors else []
+    check(f'[{label}] 반대쪽 짝 판정', len(held) == expect_held and (add or held or mates), f'add {[x.id for x in add]} held {[x.id for x in held]} curves {mates}')
+    owned = crown_owned(P, k)
+    touched_out = {c.id for a in sel_anchors + add for c in edit.curvesWith(P, a)}
+    # (a service curve (junc) left orphan in the file is dropped by any delete of items, dropOrphanServiceCurves: the
+    # original's, not compared)
+    before = {c.id: [a.id for a in c.anchors] for c in P.curves() if c.id not in owned and c.id not in touched_out and not c.junc}
+    snap0 = snapshot(P)
     with ov():
         bpy.ops.ed.undo_push(message=f'symdelete: before {label}')
     select_store(items, anchors)
@@ -458,12 +490,23 @@ def gen_crown_case(label, items, anchors, how='BACKSPACE'):
     on = {a.id for c in P.curves() for a in c.anchors}
     gone = all(a not in on for a in anchors) if anchors else all(i not in P.items for i in items)
     check(f'[{label}] 선택한 것이 삭제됨', gone)
-    half, unp, worst = crown_state(P, k)
-    check(f'[{label}] 반대쪽 짝도 삭제됨(한쪽만 남은 짝 없음)', not half, f'half {half[:4]}')
-    check(f'[{label}] 짝 없는 앵커 없음, 남은 짝은 거울상', not unp and worst < 1e-3, f'unpaired {unp[:4]}, worst {worst:.3g}')
+    if anchors:
+        check(f'[{label}] 짝 앵커도 삭제됨', all(x.id not in on for x in add), str([x.id for x in add]))
+        check(f'[{label}] 남긴 짝은 그대로 있음', all(x.id in on for x in held), str([x.id for x in held]))
+    else:
+        check(f'[{label}] 거울 크라운 커브도 삭제됨', all(i not in P.items for i in mates), str(mates))
+    after = {c.id: [a.id for a in c.anchors] for c in P.curves()}
+    changed = sorted(i for i in before if before[i] != after.get(i))
+    check(f'[{label}] 고르지 않은 크라운 밖 커브는 그대로', not changed, str(changed[:5]))
+    half, unp, worst = crown_state(P, k, {x.id for x in held})
+    unp = [i for i in unp if i not in {x.id for x in held}]         # (a pair held is one with no mirror now: said in the status bar)
+    check(f'[{label}] 한쪽만 남은 짝 없음(남긴 것 빼고)', not half, f'half {half[:4]}')
+    check(f'[{label}] 짝 없는 크라운 커브 앵커 없음, 남은 짝은 거울상', not unp and worst < 1e-3, f'unpaired {unp[:4]}, worst {worst:.3g}')
     shot(f'{label}_after')
     undo_back()
     yield from redraw()
+    root, P = project_state()
+    check(f'[{label}] Undo로 그대로 돌아옴', snapshot(P) == snap0)
 
 
 def gen_crown():
@@ -482,7 +525,7 @@ def gen_crown():
         return
     half, unp, worst = crown_state(P, k)
     check('대칭 직후 짝이 모두 거울상', not half and not unp and worst < 1e-3, f'{half[:3]} {unp[:3]} {worst:.3g}')
-    CR = m('core.crown')
+    CR = m('core.crown'); edit = m('core.edit')
     pm = {}
     for x, y in sy['pairs']:
         pm[x] = y; pm[y] = x
@@ -493,10 +536,20 @@ def gen_crown():
     c, a = inner
     yield from gen_crown_case('크라운: 내부 앵커', [c.id], [a.id])
     yield from gen_crown_case('크라운: 내부 앵커 Keep Shape', [c.id], [a.id], 'KEEP')
+    # the lower connector: a point whose pair roots locks of other groups (held), and one whose pair only the crown uses
+    owned = crown_owned(P, k)
     low = P.items[k.low]
-    la = next((x for x in low.anchors if x.id in pm and abs(x.pos.x - P.S.center.x) > 1 and len(m('core.edit').curvesWith(P, x)) == 1), None)
-    if la is not None:
-        yield from gen_crown_case('크라운: 아래 연결선 앵커', [low.id], [la.id])
+    A = {x.id: x for x in low.anchors}
+
+    def outside_users(x):
+        return [h for h in edit.curvesWith(P, x) if h.id not in owned]
+    lh = next((x for x in low.anchors if x.id in pm and pm[x.id] in A and outside_users(A[pm[x.id]])), None)
+    lf = next((x for x in low.anchors if x.id in pm and pm[x.id] in A and not outside_users(A[pm[x.id]])), None)
+    check('연결선 앵커 두 경우를 찾음', lh is not None and lf is not None, f'{lh and lh.id} {lf and lf.id}')
+    if lh is not None:
+        yield from gen_crown_case('크라운: 연결선 앵커(짝이 락 뿌리, 남김)', [low.id], [lh.id], expect_held=1)
+    if lf is not None:
+        yield from gen_crown_case('크라운: 연결선 앵커(짝도 삭제)', [low.id], [lf.id])
     yield from gen_crown_case('크라운: 크라운 커브 삭제', [c.id], [])
 
 
