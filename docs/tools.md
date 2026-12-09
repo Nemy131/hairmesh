@@ -150,7 +150,8 @@ To join two strokes with a wall, select both, then **Walls / Lock** in the Shift
 ### Lock mode
 
 Draws a flat lock: a flat ribbon of hair. The curve you draw is its middle line, and the circle at the cursor is its
-width. The page shows **Width** and **Starts**, which says how the next lock starts:
+width: **[** and **]**, **F**, **Ctrl+Shift + left drag** up / down (as in 3ds Max) or **Ctrl + right drag** change it.
+The page shows **Width** and **Starts**, which says how the next lock starts:
 
 - **Free**: with no anchors selected, a lock of its own;
 - **Between 2 Anchors**: with two anchors of other curves selected, a lock between them;
@@ -221,6 +222,12 @@ For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
 - **Shift:** smooth. **Ctrl:** inflate the lock. **Ctrl+Alt:** shrink it.
 - **Mode**: **Screen** moves everything inside the circle; **Surface** moves only the hair nearest the touched point.
 - **[** and **]** or **F** change the radius, **Shift+F** the hardness, **Ctrl + right drag** both.
+- As in 3ds Max: **Ctrl+Shift + left drag** changes the radius and **Shift+Alt + left drag** the hardness. Drag up for
+  bigger or harder, down for smaller or softer; the circle stays where you pressed, and releasing the button keeps the
+  value (**Esc** or the right button puts it back). Nothing is painted. The same keys work in every brush (the Extras',
+  Density, Even Loops, Shell, Extrude / Offset / Glue), and Ctrl+Shift + left drag sets the width in Draw > Lock.
+  With **Emulate 3 Button Mouse** on (Preferences > Input), Blender may take Alt + left drag as the middle button, so
+  Shift+Alt + left drag (and the Shell's Shift+Ctrl+Alt lasso erase) may not reach the brush: use Shift+F then.
 
 With curves or a NURBS disc selected, only their anchors move. **Esc** goes back to Select.
 
@@ -286,7 +293,8 @@ and **Invert** turns every weight to 100% minus itself.
 
 The brush button paints the active Extra (Mask, Thickness or Twist). With it on, the page shows **Mode**, the strength,
 **Radius** and **Hardness**. LMB paints, **Shift** smooths, and **Ctrl** / **Ctrl+Alt** erase or invert depending on
-the Extra (see [Shortcuts](shortcuts.md)). The paint shows on the live mesh in Solid view.
+the Extra (see [Shortcuts](shortcuts.md)). The radius and hardness keys are the Brush's (see [Brush](#brush)), Ctrl+Shift
+/ Shift+Alt + left drag included. The paint shows on the live mesh in Solid view.
 
 The brush stays on until you press **Esc**, click its button again, or change the page, tab or sub-tool.
 
@@ -318,9 +326,9 @@ teal (weak) to light green (full).
 ### Shell brush
 
 A Proxy Shell item has the **Shell Brush**: LMB paints the walls of the stretch the shell covers, **Ctrl** erases,
-**Shift** + drag draws a lasso and paints every wall inside it when you release, **Shift + Ctrl** + drag erases inside
-the lasso. **Paint Through (Hidden Walls Too)** paints the walls hidden from the view as well. The painted stretch
-shows in magenta. **Convert to Shell** (it needs a mask of 50% or more) makes the shell: the lock takes its loops from
+**Shift** + drag draws a lasso and paints every wall inside it when you release, **Shift + Ctrl + Alt** + drag erases
+inside the lasso (Shift + Ctrl + drag alone changes the radius, as in 3ds Max). **Paint Through (Hidden Walls Too)**
+paints the walls hidden from the view as well. The painted stretch shows in magenta. **Convert to Shell** (it needs a mask of 50% or more) makes the shell: the lock takes its loops from
 a simple tube pulled over that stretch, shown as a cyan stocking. **Back to Painting** turns it back into its mask.
 
 ## The HairMesh Menu (D)
