@@ -14,6 +14,9 @@ press's operation) and the painting functions of the core; here: the circle (gpu
   F / Shift+F  the radius / the hardness by dragging (Blender's paint modes: the circle stays, LMB or Enter keeps it,
       RMB or Esc puts it back)
   Ctrl + RMB drag  right = bigger, up = harder (5774, 5932-5933)
+  Shift+Ctrl / Shift+Alt + LMB drag  fork: 3ds Max's brush keys (core/brush.py maxDragKey): up = bigger / harder, the
+      circle stays where the button went down, the release keeps it, RMB or Esc puts it back. The Shell's lasso erasing
+      moved to Shift+Ctrl+Alt + drag; the Lock width (Draw > Lock) takes Shift+Ctrl + drag too
   Esc  ends the brush (as its toggle button); Shift+RMB is the pie; navigation and every other key pass through
 
 The keys exist only while the session runs (D4.4: outside it `[` `]` are Blender's / MACHIN3tools', F the
@@ -52,24 +55,28 @@ HINTS = {
     'TWIST': 'LMB paints the twist (green clockwise, pink counterclockwise), Ctrl the other way, Ctrl+Alt erases, Shift smooths',
     'TIP': 'LMB paints where the density works, Ctrl erases, Shift smooths',
     'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
-    'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + drag erases inside it',
+    'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + Alt + drag erases inside it',
     'ANCHOR': 'LMB drags the anchors under the circle, Shift smooths, Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors'}
 UNDO = {'ANCHOR': 'HairMesh Brush'}
 MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
 MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
-KEYS_HINT = '[ ] or F radius · Shift+F hardness · Ctrl + right drag both · Esc ends'
+KEYS_HINT = '[ ] or F radius · Shift+F hardness · Ctrl+Shift + left drag up / down radius · Shift+Alt + left drag up / down hardness · Ctrl + right drag both · Esc ends'
 PAINT_KEYS = {'MASK': ((('LMB',), 'Paint the Mask'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
               'THICK': ((('LMB',), 'Paint the Intensity'), (('Ctrl',), 'Inverted'), (('Ctrl', 'Alt'), 'Erase'), (('Shift',), 'Smooth')),
               'TWIST': ((('LMB',), 'Paint the Twist'), (('Ctrl',), 'The Other Way'), (('Ctrl', 'Alt'), 'Erase'), (('Shift',), 'Smooth')),
               'TIP': ((('LMB',), 'Paint the Density'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
               'EVEN': ((('LMB',), 'Paint Even Loops'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
-              'SHELL': ((('LMB',), 'Paint the Stretch'), (('Ctrl',), 'Erase'), (('Shift', 'LMB Drag'), 'Lasso'), (('Shift', 'Ctrl', 'LMB Drag'), 'Lasso Erase')),
+              'SHELL': ((('LMB',), 'Paint the Stretch'), (('Ctrl',), 'Erase'), (('Shift', 'LMB Drag'), 'Lasso'), (('Shift', 'Ctrl', 'Alt', 'LMB Drag'), 'Lasso Erase')),
               'ANCHOR': ((('LMB',), 'Drag the Anchors'), (('Shift',), 'Smooth'), (('Ctrl',), 'Inflate'), (('Ctrl', 'Alt'), 'Shrink'))}
-BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hardness'), (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))
+BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hardness'), (('Ctrl', 'Shift', 'LMB Drag'), 'Radius'), (('Shift', 'Alt', 'LMB Drag'), 'Hardness'),
+              (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))
 RADIAL_KEYS = ((('Ctrl',), 'Snap'), (('Shift',), 'Precision'), (('LMB', 'Enter'), 'Keep It'), (('RMB', 'Esc'), 'Put It Back'))
+MAX_DRAG_KEYS = ((('LMB',), 'Release: Keep It'), (('RMB', 'Esc'), 'Put It Back'))   # (fork: 3ds Max's Shift+Ctrl / Shift+Alt + LMB drag)
 ADJUST_KEYS = {'radius': ((('Move',), 'Set the Radius'), *RADIAL_KEYS),
                'hardness': ((('Move',), 'Set the Hardness'), *RADIAL_KEYS),
-               'drag': ((('Move',), 'Set Radius and Hardness'), (('RMB',), 'Release: Keep Them'), (('Esc',), 'Put Them Back'))}
+               'drag': ((('Move',), 'Set Radius and Hardness'), (('RMB',), 'Release: Keep Them'), (('Esc',), 'Put Them Back')),
+               'max_radius': ((('Move',), 'Up / Down: Set the Radius'), *MAX_DRAG_KEYS),
+               'max_hardness': ((('Move',), 'Up / Down: Set the Hardness'), *MAX_DRAG_KEYS)}
 # 1.1f: the ribbons' brushes (paintRib 6951) and the Draw's Lock width (S.ribR)
 RIB_KIND_OF = {'EXT': 'ext', 'OFF': 'off', 'GLUE': 'glue'}
 RIB_NAMES = {'EXT': 'Extrude', 'OFF': 'Offset', 'GLUE': 'Glue'}
@@ -80,17 +87,18 @@ PAINT_KEYS.update({'RIB_EXT': ((('LMB',), 'Extrude'), (('Ctrl',), 'Erase'), (('S
                    'RIB_OFF': ((('LMB',), 'Move the Edge In'), (('Ctrl',), 'Out'), (('Ctrl', 'Alt'), 'Erase'), (('Shift',), 'Smooth')),
                    'RIB_GLUE': ((('LMB',), 'Glue the Top'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth'))})
 UNDO.update({'RIB': 'HairMesh Flat Lock Brush'})
-LOCK_KEYS = ((('[', ']'), 'Width'), (('F',), 'Width'), (('Ctrl', 'RMB Drag'), 'Width'))
+LOCK_KEYS = ((('[', ']'), 'Width'), (('F',), 'Width'), (('Ctrl', 'Shift', 'LMB Drag'), 'Width'), (('Ctrl', 'RMB Drag'), 'Width'))
 LOCK_IDLE_KEYS = ((('LMB',), 'Start a Lock'), *LOCK_KEYS, (('Esc',), 'Back to Select'))
 ADJUST_KEYS.update({'lock_radial': ((('Move',), 'Set the Width'), *RADIAL_KEYS),
-                    'lock_drag': ((('Move',), 'Set the Width'), (('RMB',), 'Release: Keep It'), (('Esc',), 'Put It Back'))})
+                    'lock_drag': ((('Move',), 'Set the Width'), (('RMB',), 'Release: Keep It'), (('Esc',), 'Put It Back')),
+                    'lock_max': ((('Move',), 'Up / Down: Set the Width'), *MAX_DRAG_KEYS)})
 
 
 class HairMeshBrushProps(PropertyGroup):
     """The brush's settings (S.brushR, S.brushHard, S.maskBrush, S.tipBrush): on the WindowManager — no undo step
     for a radius, kept for the session (the original keeps them in S, not in the file)"""
-    brush_radius: IntProperty(name='Radius', description='The brush circle in pixels ([ / ] or F in the viewport)', min=BR.R_MIN, max=BR.R_MAX, soft_max=400, default=BR.BRUSH_R)
-    brush_hardness: FloatProperty(name='Hardness', description='The share of the radius painting at full strength (Shift+F in the viewport); softer outside', min=0.0, max=1.0, default=BR.BRUSH_HARD, subtype='FACTOR')
+    brush_radius: IntProperty(name='Radius', description='The brush circle in pixels ([ / ], F or Ctrl+Shift + left drag up / down in the viewport)', min=BR.R_MIN, max=BR.R_MAX, soft_max=400, default=BR.BRUSH_R)
+    brush_hardness: FloatProperty(name='Hardness', description='The share of the radius painting at full strength (Shift+F or Shift+Alt + left drag up / down in the viewport); softer outside', min=0.0, max=1.0, default=BR.BRUSH_HARD, subtype='FACTOR')
     brush_weight_kind: EnumProperty(name='Paints', items=[(k, NAMES[k], f'The {NAMES[k]} weights of the modifiers', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK')
     brush_weight_mode: EnumProperty(name='Mode', items=(('ADD', 'Add', 'Every stroke adds up', 0), ('ABS', 'Absolute', 'The weight is set to the brush value', 1)), default='ADD')
     brush_mask_strength: FloatProperty(name='Strength', description='How much a stroke paints the mask (100%: masked)', min=0.0, max=1.0, default=1.0, subtype='FACTOR')
@@ -108,7 +116,7 @@ class HairMeshBrushProps(PropertyGroup):
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
     # brushes (S.ribBrush, 5935: the section painted, Strength for Extrude and Glue, Intensity for Offset)
-    lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, on the screen: the circle at the cursor ([ / ], F or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
+    lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
     brush_rib_kind: EnumProperty(name='Paints', items=(('EXT', 'Extrude', 'Push the ribbon out (orange)', 0), ('OFF', 'Offset', 'Move the extruded edges in or out (orange / blue)', 1), ('GLUE', 'Glue', 'Close the top face of the extrusion (green)', 2)), default='EXT')
     brush_rib_strength: FloatProperty(name='Strength', description='Set how much one stroke paints', min=0.05, max=1.0, default=1.0, subtype='FACTOR')
     brush_rib_intensity: FloatProperty(name='Intensity', description='Set how much one stroke paints', min=0.05, max=1.0, default=0.5, subtype='FACTOR')
@@ -375,7 +383,7 @@ def through_hint(context, kind):
 
 
 class HAIRMESH_OT_brush(bpy.types.Operator):
-    """Paint with the brush in the viewport (the button again, or Esc, ends it): LMB paints, Shift smooths, Ctrl erases (thickness / twist: Ctrl inverts, Ctrl+Alt erases); [ ] or F the radius, Shift+F the hardness, Ctrl + right drag both"""
+    """Paint with the brush in the viewport (the button again, or Esc, ends it): LMB paints, Shift smooths, Ctrl erases (thickness / twist: Ctrl inverts, Ctrl+Alt erases); [ ] or F the radius, Shift+F the hardness, Ctrl+Shift / Shift+Alt + left drag up / down the radius / the hardness, Ctrl + right drag both"""
     bl_idname = 'hairmesh.brush'
     bl_label = 'Brush'
     bl_options = {'REGISTER'}                                       # (each stroke pushes its own undo step: _end_stroke)
@@ -396,7 +404,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
 
             return why or f'Paint the {name} weights of the selected flat locks: ' + RIB_HINTS[properties.rib] + '. ' + KEYS_HINT
         if properties.kind == 'LOCK':
-            return 'Show the width of the next point of a flat lock at the cursor: [ ] or F set it, Ctrl + right drag too'
+            return 'Show the width of the next point of a flat lock at the cursor: [ ] or F set it, Ctrl+Shift + left drag up / down or Ctrl + right drag too'
         if properties.kind == 'ANCHOR':
             return 'Shape the curves with the Brush: ' + HINTS['ANCHOR'] + '. ' + KEYS_HINT
         if properties.kind == 'TIP':
@@ -615,6 +623,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             if v in {'PRESS', 'DOUBLE_CLICK'}:
                 if over_ui(context, event) or event.oskey:
                     return {'PASS_THROUGH'}
+                what = BR.maxDragKey(event.shift, event.ctrl, event.alt, event.oskey)
+                if what is not None and self.stroke is None:        # (fork: 3ds Max's Shift+Ctrl / Shift+Alt + drag, no stroke; a stroke left
+                                                                    # without its release — the button let go outside the window — is replaced as before)
+                    return self._max_drag(context, event, what)
                 follow_active(context)                              # (Ctrl+Z may have brought another Extra back)
                 if not self.can_press(event):
                     return {'PASS_THROUGH'}                         # (Alt alone: Blender's — the original's navigation)
@@ -663,9 +675,35 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             self._pointer(context, False)                           # (a pie or a menu may open: Blender gives the modal no event until it closes)
         return {'PASS_THROUGH'}                                     # (navigation, Shift+RMB's pie, Ctrl+Z, every other key)
 
+    def _max_drag(self, context, event, what):
+        """fork: a Shift+Ctrl (radius) or Shift+Alt (hardness) left press, as 3ds Max's brushes: the circle stays where
+        the button went down, the drag up / down sets the value, the release keeps it"""
+        bp = props(context); x, y = event.mouse_region_x, event.mouse_region_y
+        self.mouse = (x, y)
+        self.adjust = {'what': 'max_' + what, 'centre': (x, y), 'y0': y, 'r0': bp.brush_radius, 'h0': bp.brush_hardness}
+        self.adjust_header(context)
+        context.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
     def _adjust(self, context, event):
         bp = props(context); a = self.adjust; t, v = event.type, event.value
         x, y = event.mouse_region_x, event.mouse_region_y
+        if a['what'] in ('max_radius', 'max_hardness'):            # (fork: the vertical way alone, up = bigger / harder)
+            if t in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'):
+                dy = (y - a['y0']) / self.ui
+                if a['what'] == 'max_radius':
+                    bp.brush_radius = BR.maxRadius(a['r0'], dy)
+                else:
+                    bp.brush_hardness = BR.maxHardness(a['h0'], dy)
+                self.adjust_header(context)
+                context.area.tag_redraw()
+            elif t == 'LEFTMOUSE' and v in ('RELEASE', 'PRESS', 'DOUBLE_CLICK'):   # (the release keeps it; a press too: the release lost outside the window)
+                self.adjust = None; self.header(context); select.redraw(context)
+                context.area.tag_redraw()
+            elif (t == 'RIGHTMOUSE' and v == 'PRESS') or (t == 'ESC' and v == 'PRESS'):
+                bp.brush_radius = a['r0']; bp.brush_hardness = a['h0']; self.adjust = None; self.header(context)
+                context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         if a['what'] == 'drag':
             if t == 'MOUSEMOVE':
                 r, h = BR.adjust(a['r0'], a['h0'], (x - a['x0']) / self.ui, -(y - a['y0']))   # (the original's y grows downwards; the radius in its own pixels)
@@ -704,8 +742,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             if m != self.mouse:
                 self.mouse = m; context.area.tag_redraw()
             return {'PASS_THROUGH'}                                 # (the clicks place the points; the pointer: _modal, pointer.follow)
-        if over_ui(context, event):
-            return {'PASS_THROUGH'}
+        if over_ui(context, event) or (t == 'LEFTMOUSE' and self.over_popup(context, event)):
+            return {'PASS_THROUGH'}                                 # (fork: Shift+Ctrl + LMB over the D's pop-up is the pop-up's)
         bp = props(context)
         what = LD.lock_key(t, v, event.shift, event.ctrl, event.alt, event.oskey)
         if what in ('smaller', 'bigger'):
@@ -716,6 +754,11 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if what == 'radial':
             self.mouse = self.mouse or (x, y)
             self.adjust = {'what': 'lock_radial', 'centre': self.mouse, 'x': x, 'dx': 0.0, 'w0': bp.lock_width}
+            self.adjust_header(context); context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
+        if what == 'max_drag':                                      # (fork: 3ds Max's Shift+Ctrl + LMB drag, up = wider)
+            self.mouse = (x, y)
+            self.adjust = {'what': 'lock_max', 'centre': (x, y), 'y0': y, 'w0': bp.lock_width}
             self.adjust_header(context); context.area.tag_redraw()
             return {'RUNNING_MODAL'}
         if what == 'drag':                                          # (7561: Ctrl+RMB with the Lock mode on — its width)
@@ -729,6 +772,17 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         bp = props(context); a = self.adjust; t, v = event.type, event.value
         assert a is not None                                        # (_lock_modal calls it while an adjustment runs)
         x = event.mouse_region_x
+        if a['what'] == 'lock_max':                                 # (fork: Shift+Ctrl + LMB drag, the vertical way alone)
+            if t in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'):
+                bp.lock_width = LD.max_dragged(a['w0'], (event.mouse_region_y - a['y0']) / self.ui)
+                self.adjust_header(context); context.area.tag_redraw()
+            elif t == 'LEFTMOUSE' and v in ('RELEASE', 'PRESS', 'DOUBLE_CLICK'):   # (the release keeps it; a press too: the release lost outside the window)
+                self.adjust = None; self.header(context); select.redraw(context)
+                context.area.tag_redraw()
+            elif (t == 'RIGHTMOUSE' and v == 'PRESS') or (t == 'ESC' and v == 'PRESS'):
+                bp.lock_width = a['w0']; self.adjust = None; self.header(context)
+                context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         if a['what'] == 'lock_drag':
             if t == 'MOUSEMOVE':
                 bp.lock_width = LD.dragged(a['w0'], (x - a['x0']) / self.ui)   # (7731: right = wider; the width in its own pixels)
@@ -755,6 +809,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return BR.weightPress('thick' if props().brush_rib_kind == 'OFF' else 'mask', event.ctrl, event.alt)   # (7551: Alt is navigation, Ctrl+Alt erases an Offset)
         if self.kind == 'ANCHOR':
             return AB.anchorOp(event.shift, event.ctrl, event.alt) is not None   # (Ctrl+Alt shrinks; Alt alone is Blender's)
+        if self.kind == 'SHELL':
+            return BR.shellPress(event.shift, event.ctrl, event.alt)   # (fork: Shift+Ctrl+Alt, the lasso erasing)
         if self.kind in MASK_KINDS:
             return not event.alt
         return BR.weightPress(WEIGHT_OF[props().brush_weight_kind], event.ctrl, event.alt)
@@ -1153,6 +1209,7 @@ ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer 
                          'Ctrl + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
                          'With curves or a NURBS disc selected, only their anchors.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
+                         'Ctrl + Shift + LMB drag up / down: the radius. Shift + Alt + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
 
 
@@ -1412,12 +1469,12 @@ def draw_circle():
     if op.kind != 'LOCK':                                           # (the Lock's circle is its width alone: no hardness, 7998)
         polyline2d(ctx.region, circle_points(x, y, max(2.0, r * bp.brush_hardness)), (1.0, 1.0, 1.0, 0.35), w)   # (the inner circle: full strength, 6155)
     what = op.adjust['what'] if op.adjust is not None else None
-    if what == 'radius':
+    if what in ('radius', 'max_radius'):
         polyline2d(ctx.region, circle_points(x, y, op.adjust['r0'] * op.ui), (1.0, 1.0, 1.0, 0.5), max(1.0, w / 2))   # (Blender's thin ring: where the value started)
-    elif what == 'lock_radial':
+    elif what in ('lock_radial', 'lock_max'):
         assert op.adjust is not None                                # (what came from it)
         polyline2d(ctx.region, circle_points(x, y, LD.half(op.adjust['w0']) * op.ui), (1.0, 1.0, 1.0, 0.5), max(1.0, w / 2))
-    elif what == 'hardness':
+    elif what in ('hardness', 'max_hardness'):
         import blf
         text = f'{round(bp.brush_hardness * 100)}%'
         blf.size(0, 18 * op.ui); blf.color(0, 1.0, 1.0, 1.0, 0.95)
