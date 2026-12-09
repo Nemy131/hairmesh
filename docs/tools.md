@@ -201,6 +201,15 @@ For the hair around the whorl and the parting. Press **5**.
 
 - Click on the head where the whorl should be, or click **Create Crown**.
 - **Symmetric (New Crowns)** mirrors new crowns across the head's center.
+- (Fork:) **Click Creates** chooses what a click on the head makes: **Crown** (the reference crown, as above) or
+  **Dome**. A dome is a small dome of curves standing out of the head at the clicked point, turned to the head there —
+  for the side of the head, where the reference crown runs through it. It has one anchor at the top, **Curves** (8)
+  curves from it down to a closed rim lying on the head, each with an anchor in the middle. **Radius** is a share of
+  the model size, **Height** is in radii (1 = half a sphere), **Walls** makes a wall between each curve and the next
+  all the way round. **Symmetric (New Domes)** turns the Symmetry of the dome's group on, unless the dome reaches the
+  head's middle. The dome is a group "Dome N" of ordinary curves, not a crown: edit it as any curves; a lock's end
+  attaches to its rim. Its curves and walls are kept out of the head; in a hollow (beside the eye, under the chin) the
+  message says when part of it is still inside. **Create Crown** always makes the reference crown.
 - Drag a lock curve's end onto a connector to open the Attach pie: **Attach to the Connector** (the item names the
   connector) or **Don't Attach**. **Ctrl+drag** slides an attached anchor; **Ctrl+click** detaches it. The anchor pie
   has the same as **Detach from the Connector** for an anchor attached to a connector.

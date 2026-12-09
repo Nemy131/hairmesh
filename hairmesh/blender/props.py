@@ -677,7 +677,15 @@ class HairMeshSceneProps(PropertyGroup):
         ('TOLERANCE', 'By Tolerance', 'Place anchors where the stroke bends, more of them where it bends more (Simplify sets how closely they follow it)', 0),
         ('COUNT', 'By Count', 'Spread a set number of anchors evenly along the stroke: the same count for a short or a long stroke, so a long one gets them far apart and a sharp turn between two anchors is rounded off', 1)), default='TOLERANCE')
     draw_count: IntProperty(name='Anchors', description='Set how many anchors a stroke makes, spread evenly along it', min=2, soft_max=50, max=500, default=8)
-    crown_sym: BoolProperty(name='Symmetric', description="New crowns are symmetric across the head's center (X): either side drives the other", default=True)   # (4.3: S.crownSym, 8963)
+    crown_sym: BoolProperty(name='Symmetric', description="New crowns are symmetric across the head's center (X): either side drives the other. A new dome off the head's middle gets its group's Symmetry instead: its mirror shows on the other side", default=True)   # (4.3: S.crownSym, 8963; Fork: the dome's part)
+    # Fork (Nemy131/hairmesh): the Crown page's Dome (core/crowndome.py) — what a click makes, and the dome's size
+    crown_click: EnumProperty(name='Click Creates', description='What a click on the head makes in the Crown sub-tool', items=(
+        ('CROWN', 'Crown', 'The reference crown with its whorl on the clicked point (as it is on the top of the head: not turned to the head there)', 0),
+        ('DOME', 'Dome', 'A dome of curves standing out of the head at the clicked point, turned to the head there: a top anchor, curves from it down to a closed rim that lies on the head. A group of plain curves, not a crown', 1)), default='CROWN')
+    dome_radius: FloatProperty(name='Radius', description="The dome's radius, as a share of the model size", min=1.0, soft_max=25.0, max=50.0, default=8.0, precision=1, subtype='PERCENTAGE')
+    dome_height: FloatProperty(name='Height', description="How far the dome's top stands off the head, in radii (1: half a sphere)", min=0.1, soft_max=2.0, max=4.0, default=1.0, precision=2)
+    dome_curves: IntProperty(name='Curves', description='How many curves run from the top of the dome down to its rim, evenly spread', min=4, max=16, default=8)
+    dome_walls: BoolProperty(name='Walls', description='Make a wall between each curve of the dome and the next, all the way round (a closed lock with its tip at the top): the dome shows as a surface and converts to a mesh', default=True)
     rows: CollectionProperty(type=HairMeshRow, name='Outliner Rows')
     xrows: CollectionProperty(type=HairMeshExtraRow, name='Extra Rows')
     item_name: StringProperty(name='Name', description='The name of the selected item (the last one selected: a group, a curve, a wall...): type here to rename it', get=_get_item_name, set=_set_item_name)

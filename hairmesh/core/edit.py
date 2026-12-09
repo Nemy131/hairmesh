@@ -623,12 +623,20 @@ def insertOnSegment(P, c, seg, a):
     # port of insertOnSegment (hair-modeler.clean.html:7280). A new anchor on segment seg of curve c. When other
     # curves are welded along that very segment (both of its anchors are shared and neighbours there too, a Y-trunk),
     # the anchor goes into all of them, so they stay joined.
+    # Fork (Nemy131/hairmesh): the last stretch of a closed curve, from its last anchor back to its first, takes an
+    # anchor too — the original finds no anchor after the last and puts the new one into no curve (a dome's rim,
+    # crowndome; a loop of Edges to Curves).
     p = at(c.anchors, seg); q = at(c.anchors, seg + 1)
+    if q is None and c.closed and not c.ring and seg == len(c.anchors) - 1:   # (a disc's ring keeps its 6 anchors)
+        q = c.anchors[0]
     for h in P.curves():
         A = h.anchors; i = index_of(A, p); j = index_of(A, q)
-        if i < 0 or j < 0 or abs(i - j) != 1:
+        if i < 0 or j < 0:
             continue
-        A.insert(max(i, j), a)
+        if abs(i - j) == 1:
+            A.insert(max(i, j), a)
+        elif h.closed and not h.ring and len(A) > 2 and {i, j} == {0, len(A) - 1}:   # (Fork: neighbours across the closed curve's seam — after its last anchor)
+            A.append(a)
     P.gen += 1; P.rev += 1
 
 

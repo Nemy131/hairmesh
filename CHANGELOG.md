@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.0+fork.4 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.3 (below, in their own sections) and the ones in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Crown sub-tool: Dome.** The Crown page has **Click Creates: Crown / Dome**. With **Dome**, a click on the head makes
+  a small dome of curves there, standing out of the head and turned to the head at that place (the reference crown is
+  never turned, so on the side of the head it ran through the head): one anchor at the top, **Curves** (8, 4 to 16)
+  curves from it down to a closed rim that lies on the head, each with one anchor in the middle. 17 anchors for 8
+  curves, in a new group "Dome N". **Radius** (8 % of the model size) and **Height** (1 = half a sphere) set its size,
+  **Walls** (on) makes a wall between each curve and the next, all the way round, so the dome shows as a surface and
+  converts to a mesh. **Symmetric (New Domes)** turns the Symmetry of the dome's group on (its mirror shows on the
+  other side), unless the dome reaches the head's middle (its mirror would overlap it; the message says so).
+  **Repeat Last** makes the same dome again at the same place.
+  A dome is a group of ordinary curves, not a crown: drag its anchors, attach lock ends to its rim, use the group's
+  Symmetry and Apply Symmetry as on any curve. Where a curve or a wall of a new dome would run inside the head, its
+  anchors are raised out (checked at the curves' samples and across the walls, along the dome's axis); in a hollow or
+  under an overhang (beside the eye, under the chin) where that is not enough, the message says so. With fewer than 7 curves the walls get 2 width segments, so that
+  the rim stays open when converted. **Create Crown** and a click with **Click Creates: Crown** make what they made
+  before.
+  Known limits: **Recalculate Handles** on a dome's curve puts the automatic handles back, which bend its end along the
+  rim (undo it); with a wall of the dome deleted, its mesh rows are an ordinary lock's again and may start a little
+  beside a rim anchor; the mirror shown by the group's Symmetry is not checked against the other side of the head;
+  the walls are checked along lines close to the mesh they make, not on that mesh itself; deleting a rim anchor with
+  Keep Shape next to the rim's first and last anchors fits the two sides of that seam apart (as for an open end).
+- **Closed curves** (a dome's rim, a loop made by Edges to Curves): **Apply Symmetry** and **Duplicate** keep the copy
+  closed (it came out open, its last stretch gone), and a right click on the last stretch of a closed curve (from its
+  last anchor back to the first) puts the anchor in (it was made but left out of the curve; a disc's rings excepted).
+
 ## 1.2.0+fork.3 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 and +fork.2 (below and in their own sections) and the one in this entry. It installs over HairMesh 1.2.0 (same id).

@@ -204,7 +204,8 @@ def _applyOne(P, g, later, pending, made=None):
       Roundness, Smoothing and `para` (1.0.1), its anchors mirrored about S.center[axis] — an anchor within
       S.scale * 1e-4 of the plane is the same anchor (shared, a weld across the plane) —, each new anchor with the
       smoothness and the cross-section `sec` (1.0.1) of its source; the handle overrides mirrored (the axis component
-      negated). Not copied: closed, ring, junc, conn, Even out (asm / asrc), the anchors' pass / att. Ours (lot 1.4c,
+      negated). Not copied: closed (Fork, Nemy131/hairmesh: copied now, except on a disc's ring), ring, junc, conn,
+      Even out (asm / asrc), the anchors' pass / att. Ours (lot 1.4c,
       the owner's rules of 02/12): every copy is marked as the mirror of its curve (mirOf); an end attached to a curve
       (a.att) is never shared across the plane nor taken for another curve's anchor — its copy gets an anchor of its
       own, attached by attach.mirroredAtt (on the curve's copy, the curve itself lying in the plane, the copy marked as
@@ -317,6 +318,8 @@ def _applyOne(P, g, later, pending, made=None):
             n.fair = cv.fair
         if cv.para:
             n.para = True                                           # 1.0.1 (9882)
+        if cv.closed and not cv.ring:
+            n.closed = True                                         # Fork (Nemy131/hairmesh): a closed curve's mirror is closed too — the original leaves it open, its last stretch back to the first anchor gone (a dome's rim, crowndome; a loop of Edges to Curves)
         n.anchors = [cpA(a) for a in cv.anchors]
         n.mirOf = (cv.id, ax)                                       # (ours, lot 1.4c: "the mirror of curve X", read by attach.partner)
         for aid, o in cv.ovr.items():
