@@ -210,7 +210,7 @@ class HAIRMESH_PT_project(bpy.types.Panel):
     bl_order = 4                                                    # after Options (1a of the manual test of the lot ux5)
 
     def draw_header(self, context):
-        self.layout.label(text='', **icons.icon_kw(tool.LOGO))     # the hair-in-a-ring logo
+        self.layout.label(text='', **icons.icon_kw(tool.LOGO))     # Fork (Nemy131/hairmesh): built-in icon, not the original logo (TRADEMARKS.md)
 
     def draw(self, context):
         layout = self.layout

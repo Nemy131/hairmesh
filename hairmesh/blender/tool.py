@@ -230,7 +230,7 @@ class HAIRMESH_WT_tool(bpy.types.WorkSpaceTool):
     bl_label = keymaps.TOOL_LABEL
     bl_description = ('Model stylized hair: draw curves on the head, weld them, stretch walls between them and convert the locks '
                       'into quad meshes (Shift+Alt+H toggles the tool)')
-    bl_icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons', 'hairmesh')   # icons/hairmesh.dat (tools/make_icon.py, traced from docs/img/icon-source.png)
+    bl_icon = 'ops.curve.draw'                                       # Fork (Nemy131/hairmesh): Blender's own Draw-curve tool icon; a distributed fork does not use the original logo (TRADEMARKS.md)
     bl_widget = 'HAIRMESH_GGT_anchors'                               # 3.8b: the anchor gizmo (ops_gizmo.py)
     bl_keymap = keymaps.tool_keymap()
 
@@ -447,7 +447,7 @@ class HAIRMESH_OT_open_modifiers(bpy.types.Operator):
 # (surfaceMenuItems 9367) in the long form.
 
 LIVE_ICON = 'SHADING_SOLID'                                         # Live Preview (G8: MOD_LATTICE is the wall's)
-LOGO = icons.PREFIX + 'hairmesh'                                    # the hair-in-a-ring image icon (icons.py); draw_item resolves it to icon_value
+LOGO = 'OUTLINER_OB_CURVES'                                         # Fork (Nemy131/hairmesh): a built-in icon instead of the original logo image (TRADEMARKS.md); icons.icon_kw turns it into {'icon': ...}
 MENU_OP = ('op', 'wm.call_panel', 'HairMesh Menu', LOGO, dict(POPUP_PROPS))   # the pop-up, from a pie slot
 MODIFIERS_OP = ('op', 'hairmesh.open_modifiers', 'Modifiers', 'MODIFIER', {})   # the pop-up on its Modifiers tab (key 6, the Q pie)
 WALLS_MENU = ('menu', 'HAIRMESH_MT_walls', 'Walls / Lock', 'MOD_LATTICE')

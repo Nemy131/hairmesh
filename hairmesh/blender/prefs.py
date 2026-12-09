@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Riel
 """Add-on preferences: the credit to the original's author, the shortcuts, editable in place (the user's copies in
 wm.keyconfigs.user, drawn with rna_keymap_ui like HardOps does), two switches to turn them off, and a button back to
-the defaults, and Enable Updates (blender/updates.py)."""
+the defaults, and the Updates notice (blender/updates.py). Fork (Nemy131/hairmesh): that box has no Enable Updates button
+(the original's one registered the original repository and could overwrite this fork); it says where new builds are."""
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringProperty
 from bpy.types import AddonPreferences
