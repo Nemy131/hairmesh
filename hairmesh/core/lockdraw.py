@@ -45,6 +45,12 @@ def dragged(w0, dx):
     return width_of(half(w0) + dx)
 
 
+def max_dragged(w0, dy_up):
+    """fork: the width after a Shift+Ctrl + LMB drag dy_up px upwards of the press (3ds Max's brush size): the half
+    width grows a pixel for a pixel"""
+    return width_of(half(w0) + dy_up)
+
+
 def radial(w0, dx, snap=False):
     """F (ours, Blender's radial control as the brush's radius): the half width grows a pixel for a pixel of the
     pointer's way to the right; Ctrl snaps it"""
@@ -56,7 +62,10 @@ def radial(w0, dx, snap=False):
 
 def lock_key(t, v, shift, ctrl, alt, oskey=False):
     """what a key of the Lock mode does with no width change under way: 'smaller' | 'bigger' | 'radial' | 'drag' |
-    None (not one of them: the event goes on, to the drawing or to Blender). t, v: Blender's event type and value"""
+    'max_drag' (fork: Shift+Ctrl + LMB drag, up = wider; a double click too) | None (not one of them: the event goes on,
+    to the drawing or to Blender). t, v: Blender's event type and value"""
+    if t == 'LEFTMOUSE' and v == 'DOUBLE_CLICK' and ctrl and shift and not alt and not oskey:
+        return 'max_drag'                                           # (fork: a second press soon after the first comes as a double click)
     if v != 'PRESS' or alt or oskey:
         return None
     if t in ('LEFT_BRACKET', 'RIGHT_BRACKET') and not shift and not ctrl:
@@ -65,6 +74,8 @@ def lock_key(t, v, shift, ctrl, alt, oskey=False):
         return 'radial'
     if t == 'RIGHTMOUSE' and ctrl and not shift:
         return 'drag'
+    if t == 'LEFTMOUSE' and ctrl and shift:                         # (fork: 3ds Max's Shift+Ctrl + drag, the brush size)
+        return 'max_drag'
     return None
 
 

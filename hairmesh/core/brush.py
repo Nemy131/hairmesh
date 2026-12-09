@@ -49,6 +49,32 @@ def adjust(r0, h0, dx, dy_down):
     return clamp(r0 + dx, R_MIN, R_MAX), clamp(h0 - dy_down / 200, 0, 1)
 
 
+# ---- fork (Nemy131/hairmesh): 3ds Max's brush keys ----
+# Max's Paint Deformation rollout: "press and hold Shift+Ctrl + the left mouse button, and then drag" sets the Brush Size,
+# Shift+Alt the Brush Strength (here the hardness). The drag is vertical, up = bigger / harder (the owner's choice; Max's
+# ribbon Shift tool drags vertically too); the circle stays where the button went down, the release keeps the value,
+# Esc or the right button puts it back. A left press with Ctrl+Shift+Alt is neither (the Shell brush's lasso erase).
+MAX_HARD_PX = 200                                                   # px of the vertical drag from hardness 0 to 1 (the Ctrl + RMB drag's 200)
+
+
+def maxDragKey(shift, ctrl, alt, oskey=False):
+    """fork: what a left press starts instead of a stroke: 'radius' (Shift+Ctrl), 'hardness' (Shift+Alt) or None (a
+    stroke, or the press is not the brush's)"""
+    if oskey or not shift or ctrl == alt:
+        return None
+    return 'radius' if ctrl else 'hardness'
+
+
+def maxRadius(r0, dy_up):
+    """fork: the radius after a Shift+Ctrl drag dy_up px upwards of the press (at 100 %): a pixel of radius a pixel"""
+    return int(round(clamp(r0 + dy_up, R_MIN, R_MAX)))
+
+
+def maxHardness(h0, dy_up):
+    """fork: the hardness after a Shift+Alt drag dy_up px upwards of the press"""
+    return clamp(h0 + dy_up / MAX_HARD_PX, 0, 1)
+
+
 def weightOp(kind, shift, ctrl, alt):
     """the weight brush's press (5765): 'smooth' | 'erase' | 'invert' | 'paint'"""
     if shift:
@@ -65,10 +91,17 @@ def tipOp(shift, ctrl):
 
 def shellOp(shift, ctrl):
     """the Proxy shell brush's press (8531-8538 of 1.0.3): Shift — a lasso painting the walls inside it, Shift+Ctrl — a
-    lasso erasing (instead of smoothing); Ctrl erases; else it paints"""
+    lasso erasing (instead of smoothing); Ctrl erases; else it paints. Fork: Shift+Ctrl alone sets the radius
+    (maxDragKey), so the lasso erasing is Shift+Ctrl+Alt (shellPress)"""
     if shift:
         return 'lasso_erase' if ctrl else 'lasso'
     return 'erase' if ctrl else 'paint'
+
+
+def shellPress(shift, ctrl, alt):
+    """fork: whether a press of the Shell brush paints at all: Alt is the navigation, except with Shift+Ctrl (the lasso
+    erasing, which Shift+Ctrl alone left to the radius)"""
+    return not alt or (shift and ctrl)
 
 
 def weightPress(kind, ctrl, alt):

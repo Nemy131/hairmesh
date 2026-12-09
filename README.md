@@ -1,7 +1,7 @@
 # HairMesh
 
-> **Unofficial fork** (github.com/Nemy131/hairmesh) of HairMesh 1.2.0 by Riel, with one addition: Ctrl slides an
-> anchor along its own curve (see [CHANGELOG.md](CHANGELOG.md)). Not an official release; please report its problems
+> **Unofficial fork** (github.com/Nemy131/hairmesh) of HairMesh 1.2.0 by Riel, with two additions: Max-style brush
+> keys, and Ctrl slides an anchor along its own curve (see [CHANGELOG.md](CHANGELOG.md)). Not an official release; please report its problems
 > here, not upstream.
 
 ![HairMesh: stylized hair in Blender](docs/img/cover.png)
