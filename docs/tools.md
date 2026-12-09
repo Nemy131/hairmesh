@@ -210,6 +210,9 @@ between the crown curves, shaped like its neighbors.
 
 **Symmetric** (the sheet and the pie) opens a pie at the pointer to choose which half is copied onto the other:
 **Left (+X) → Right (−X)** or **Right (−X) → Left (+X)**. After that, moving an anchor on either side moves its pair.
+(Fork:) Deleting does too: an anchor's pair, a crown curve's mirror curve and the same end of the mirror of an end
+attached to a connector go with it. A point of the lower connector whose pair roots locks of other groups keeps that
+pair; the status bar says so.
 With the symmetry on, the button is **Symmetry Off** in the pie, and **Mirror Again** (in the sheet) copies one half onto
 the other once more, for curves you added on one side.
 
