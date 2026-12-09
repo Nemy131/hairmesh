@@ -7,6 +7,8 @@ detaches, the Attach pie after a release near a connector).
 
   Crown       a click on the head puts the whorl there (createCrown); Create fits a crown on the head's top; an anchor
               is dragged as in Select. New crowns are Symmetric when the D says so (Scene.hairmesh.crown_sym).
+  Dome        Fork (Nemy131/hairmesh): with "Click Creates: Dome" (Scene.hairmesh.crown_click) the click makes a dome of
+              plain curves standing out of the head there instead (core/crowndome.py: make_dome).
   The crown   Rings, Whorl (WindowManager properties through deferred.py), + Crown Curve, Symmetric (the side pie,
               askCrownSym 11409), Mirror Again; the parting line, the lower connector and the crown curves are clicked
               in Select (curves) or picked from the pie (Shift + RMB: a selection no click gives at once).
@@ -17,10 +19,10 @@ D4.8) and on every move of a drag (live.schedule). Every operator has a form tha
 from math import hypot
 
 import bpy
-from bpy.props import EnumProperty, FloatVectorProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty
 from bpy.types import PropertyGroup
 
-from ..core import crowntool as CT, curves as CM, edit
+from ..core import crowndome as CD, crowntool as CT, curves as CM, edit
 from ..core.crown import crownCurves
 from ..core.selection import Selection
 from ..core.vec3 import V3
@@ -29,9 +31,13 @@ from .ops_draw import NAV_EVENTS
 from .ops_select import PICK_ANCHOR_PX, View
 
 KEYS = ((('LMB',), 'Release on the Head: Create the Crown'), (('Esc',), 'Cancel'))
+DOME_KEYS = ((('LMB',), 'Release on the Head: Create the Dome'), (('Esc',), 'Cancel'))   # (Fork: Click Creates: Dome)
 CLICK_PX = 5                                                        # crownPlace: a drag longer than this places nothing (6038)
 HELP = '\n'.join(('Click on the head where the whorl (the back end of the parting) should be: a crown is built there from the reference.',
                   'Create: fit it on the top of the head.',
+                  # Fork (Nemy131/hairmesh): the dome
+                  'Click Creates > Dome: the click builds a dome of curves standing out of the head there instead, turned to the head at that point (use it on the side or the back of the head). '
+                  'Radius, Height and Curves set its size; Walls fills it with walls. It is a group of plain curves, not a crown.',
                   'Crown curves run from the lower connector to the parting line (both ends attached).',
                   "Drag a lock curve's end onto a connector (they all show while an end is dragged, a green dot where it would attach): the Attach pie.",
                   'Ctrl + drag: slide an attached anchor along its connector. Ctrl + click: detach it (also in the anchor pie).',
@@ -83,16 +89,47 @@ def make_crown(context, root, P, target, normal, report):
     return finish(context, root, P, sel, report, msg, touch=crown_curve_ids(P, k))
 
 
+def dome_settings(hm):
+    """Fork (Nemy131/hairmesh): the Crown page's dome settings, as hairmesh.crown_tool's properties name them"""
+    return {'dome_radius': hm.dome_radius, 'dome_height': hm.dome_height, 'dome_curves': hm.dome_curves, 'dome_walls': hm.dome_walls, 'dome_sym': hm.crown_sym}
+
+
+def make_dome(context, root, P, target, normal, report, settings=None):
+    """Fork (Nemy131/hairmesh): the click of "Click Creates: Dome" — crowndome.createDome with the Crown page's Radius,
+    Height, Curves and Walls (or `settings`, dome_settings' keys: Repeat Last's); Symmetric (New Domes) is the group's
+    Symmetry. One undo step, as make_crown"""
+    hm = context.scene.hairmesh
+    o = settings or dome_settings(hm)
+    sel = select.load(hm).prune(P)
+    CM.rebuild_dirty(P)
+    g, msg = CD.createDome(P, sel, target, normal, radius=CD.domeRadius(P, o['dome_radius'] / 100.0), height=o['dome_height'], count=o['dome_curves'],
+                           sym=o['dome_sym'], walls=o['dome_walls'], head_shown=pick.head_visible(root))
+    from . import ops_groups
+    select.store(hm, sel)
+    CM.rebuild_dirty(P)
+    # (a new group: its collection is made right after the save, as the group operators do — the live object of its
+    # walls is linked into it inside the same undo step)
+    return select.commit(context, root, P, None, report, msg, touch=[c.id for c in P.curves() if c.parent == g.id],
+                         after_save=lambda: ops_groups.sync_collections(context, root, P))
+
+
 # ---------------- the sub-tool's click (crownPlace, 5842 / 6037-6040) ----------------
 
 class HAIRMESH_OT_crown_tool(bpy.types.Operator):
-    """Click on the head where the whorl (the back end of the parting) should be to build a crown there; an anchor is dragged as in Select"""
+    """Click on the head where the whorl (the back end of the parting) should be to build a crown there — or, with Click Creates: Dome, a dome of curves standing out of the head there; an anchor is dragged as in Select"""
     bl_idname = 'hairmesh.crown_tool'
     bl_label = 'HairMesh Crown'
     bl_options = {'REGISTER', 'UNDO'}
 
     point: FloatVectorProperty(name='Point', description="Non-modal form: the clicked point on the head, in the model's space (the original's axes: Y up)", size=3, options={'HIDDEN', 'SKIP_SAVE'})
     normal: FloatVectorProperty(name='Normal', description="Non-modal form: the head's face normal there (model space)", size=3, default=(0.0, 1.0, 0.0), options={'HIDDEN', 'SKIP_SAVE'})
+    dome: BoolProperty(name='Dome', description="Non-modal form: make a dome there (the Crown page's Radius, Height, Curves and Walls) instead of a crown", default=False, options={'HIDDEN', 'SKIP_SAVE'})   # (Fork: the click reads Click Creates)
+    # (Fork: the dome's settings, written by the click so that Repeat Last makes the same dome; unset: the Crown page's)
+    dome_radius: FloatProperty(name='Radius', options={'HIDDEN', 'SKIP_SAVE'})
+    dome_height: FloatProperty(name='Height', options={'HIDDEN', 'SKIP_SAVE'})
+    dome_curves: IntProperty(name='Curves', options={'HIDDEN', 'SKIP_SAVE'})
+    dome_walls: BoolProperty(name='Walls', options={'HIDDEN', 'SKIP_SAVE'})
+    dome_sym: BoolProperty(name='Symmetric', options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
@@ -109,7 +146,8 @@ class HAIRMESH_OT_crown_tool(bpy.types.Operator):
             return {'PASS_THROUGH'}                                 # (an anchor is hairmesh.select's, which Blender tries after this item: keymaps.TOOL_ITEMS)
         self.view = v; self.x0, self.y0 = event.mouse_region_x, event.mouse_region_y
         context.window_manager.modal_handler_add(self)
-        live.header(context.area, 'HairMesh Crown: Place Whorl', KEYS)
+        dome = hm.crown_click == 'DOME'                             # (Fork: Click Creates)
+        live.header(context.area, 'HairMesh Crown: Place Dome' if dome else 'HairMesh Crown: Place Whorl', DOME_KEYS if dome else KEYS)
         return {'RUNNING_MODAL'}
 
     def _end(self, context):
@@ -131,6 +169,13 @@ class HAIRMESH_OT_crown_tool(bpy.types.Operator):
             if hit is None:
                 self.report({'INFO'}, CT.CLICK_HEAD)
                 return {'CANCELLED'}
+            if context.scene.hairmesh.crown_click == 'DOME':        # (Fork: Click Creates: Dome)
+                # (the hit kept on the operator: Repeat Last makes a dome there again, not a crown at the origin)
+                self.point = hit['point'].toArray(); self.normal = hit['normal'].clone().normalize().toArray(); self.dome = True
+                o = dome_settings(context.scene.hairmesh)
+                for k, val in o.items():
+                    setattr(self, k, val)
+                return make_dome(context, root, P, hit['point'].clone(), hit['normal'].clone().normalize(), self.report, o)
             return make_crown(context, root, P, hit['point'].clone(), hit['normal'].clone().normalize(), self.report)
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
             self._end(context)
@@ -141,6 +186,13 @@ class HAIRMESH_OT_crown_tool(bpy.types.Operator):
 
     def execute(self, context):
         root, P, _sel = select.current(context)
+        if self.dome:                                               # (Fork)
+            nrm = V3(*self.normal)
+            o = dome_settings(context.scene.hairmesh)
+            for k in o:                                             # (set by the click, or by a script: kept; else the Crown page's)
+                if self.properties.is_property_set(k):
+                    o[k] = getattr(self, k)
+            return make_dome(context, root, P, V3(*self.point), nrm.normalize() if nrm.lengthSq() > 1e-18 else V3(0, 1, 0), self.report, o)
         return make_crown(context, root, P, V3(*self.point), V3(*self.normal), self.report)
 
 
@@ -431,12 +483,19 @@ def crown_rows(context, P, k, room):
 
 
 def crown_tool_rows(context, room):
-    """the Crown's tool panel (renderToolPanel 8960-8968) as rows: Symmetric (for new crowns), Create, then the selected
-    crown's sheet; its help (HELP) is the "?" of the D's tab column (item 9 of the lot after 4.8: tool.how_to)"""
-    from .tool import buttons
-    rows = [[('prop', 'crown_sym', 'Symmetric (New Crowns)')],     # (a checkbox with its text: a boolean of a sheet is no wide button)
-            [buttons(context, ('op', 'hairmesh.crown_create', 'Create Crown', 'ADD', {}))]]
-    return rows
+    """the Crown's tool panel (renderToolPanel 8960-8968) as rows: (Fork) Click Creates, Symmetric (for new crowns or
+    domes), (Fork) with Dome the dome's Radius, Height, Curves and Walls, Create, then the selected crown's sheet; its
+    help (HELP) is the "?" of the D's tab column (item 9 of the lot after 4.8: tool.how_to)"""
+    from .tool import align_fields, buttons, enum, field, fitted
+    dome = context.scene.hairmesh.crown_click == 'DOME'
+    # Fork (Nemy131/hairmesh): Click Creates (Crown / Dome) and, for a dome, its Radius, Height, Curves and Walls
+    rows = [[fitted(context, 'Click Creates', enum('crown_click', ''))],
+            [('prop', 'crown_sym', 'Symmetric (New Domes)' if dome else 'Symmetric (New Crowns)')]]   # (a checkbox with its text: a boolean of a sheet is no wide button)
+    if dome:
+        rows += [[field('Radius', ('prop', 'dome_radius', ''))], [field('Height', ('prop', 'dome_height', ''))],
+                 [field('Curves', ('prop', 'dome_curves', ''))], [('prop', 'dome_walls', 'Walls')]]
+    rows.append([buttons(context, ('op', 'hairmesh.crown_create', 'Create Crown', 'ADD', {}))])
+    return align_fields(rows)
 
 
 def crown_pie_items(context, P, k):
