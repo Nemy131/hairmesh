@@ -2205,7 +2205,12 @@ def wall_rows(context, P, sf, room=ROOM):
     label = ('label', w['label'][1] + more_curves(len(select.curves_of(P, sel))), w['label'][2])
     g = group_label(P, sf)
     where = ('label', f'{g[1].removeprefix("Group: ")} ({w["drivers"][1]})', g[2])
-    return align_fields([[label], *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
+    walls = select.walls_of(P, sel)                                 # fork: several walls selected — the Shape sliders reach all of them
+    many = []
+    if len(walls) > 1:
+        differ = any(x.p.get(k) != walls[0].p.get(k) for x in walls for k in ('segs', 'bulge', 'segOff', 'segSpread'))
+        many = [[('label', f'{len(walls)} walls selected: Shape applies to all' + (' (values differ, shown: the last wall)' if differ else ''), 'MOD_LATTICE')]]
+    return align_fields([[label], *many, *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
 
 
 def pair(a, b, width=ROOM):
