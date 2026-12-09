@@ -9,7 +9,8 @@ This is not an official HairMesh release: a fork of 1.2.0 with the additions bel
   wall changed). The sheet shows the value of the last selected wall and says "N walls selected: Shape applies to all",
   with "(values differ, shown: the last wall)" when the walls do not all have the same values; the next change then
   sets every wall to the new value. Anything that is not a wall in the selection is left alone, one wall behaves as
-  before. The Second Surface sliders, the bulge fades and Bulge to the Other Side still act on the last wall only.
+  before. The same holds for the pie's Bulge and Width Segments. The Second Surface checkbox and sliders, the bulge fades and
+  Bulge to the Other Side still act on the last wall only.
 
 ## 1.2.0+fork.1 (unofficial fork, github.com/Nemy131/hairmesh)
 

@@ -2208,8 +2208,10 @@ def wall_rows(context, P, sf, room=ROOM):
     walls = select.walls_of(P, sel)                                 # fork: several walls selected — the Shape sliders reach all of them
     many = []
     if len(walls) > 1:
-        differ = any(x.p.get(k) != walls[0].p.get(k) for x in walls for k in ('segs', 'bulge', 'segOff', 'segSpread'))
-        many = [[('label', f'{len(walls)} walls selected: Shape applies to all' + (' (values differ, shown: the last wall)' if differ else ''), 'MOD_LATTICE')]]
+        nseg = int(sf.p.get('segs') or 0)
+        shown = ['segs', 'bulge'] + (['segOff'] if nseg > 1 else []) + (['segSpread'] if nseg > 2 else [])   # (only the sliders on the sheet; a missing value reads as the slider's 0)
+        differ = any(not coords.field_same(float(x.p.get(k) or 0), float(sf.p.get(k) or 0)) for x in walls for k in shown)
+        many = [[('label', f'{len(walls)} walls selected: Width Segments, Bulge, Offset and Spread apply to all' + (' (values differ, shown: the last wall)' if differ else ''), 'MOD_LATTICE')]]
     return align_fields([[label], *many, *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
 
 

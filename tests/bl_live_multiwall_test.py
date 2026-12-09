@@ -163,7 +163,7 @@ def gen_main():
     root, P = project_state()
     W = walls_of(P)
     log('walls', len(W))
-    if not check('벽이 3개 이상', len(W) >= 4):
+    if not check('벽이 4개 이상(3개 선택 + 선택 안 한 1개)', len(W) >= 4):
         return
     ids = [w.id for w in W[:3]]
     other = W[3].id                                                 # (not selected: must stay as it is)

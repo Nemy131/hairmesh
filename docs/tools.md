@@ -396,7 +396,8 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   *(Fork, 1.2.0+fork.2:)* with several walls selected the sheet shows the last selected wall, under a line "N walls
   selected: Shape applies to all"; **Width Segments**, **Bulge**, **Segment Offset** and **Spread from Center** then
   set all of them at once (one undo step). If their values differ the line says so, and the next change sets every
-  wall to the new value. The Second Surface sliders and the bulge fades still act on the last wall only.
+  wall to the new value. The same holds for the pie's Bulge and Width Segments. The Second Surface checkbox and
+  sliders, the bulge fades and Bulge to the Other Side still act on the last wall only.
 - **A group:** see below.
 
 #### Group sheet
