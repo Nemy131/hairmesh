@@ -149,6 +149,12 @@ A crown builds the hair around the whorl and the parting. Press **5** for the Cr
 With a crown selected, the Shift+RMB pie selects its **Parting Line**, **Lower Connector** or **Crown Curves**, adds a
 **+ Crown Curve**, switches symmetry, and sets **Rings** (0 takes the value from the loop step).
 
+(Fork:) On the side of the head, set **Click Creates** to **Dome** and click: a small dome of curves is made there,
+standing out of the head (a top anchor, 8 curves down to a closed rim on the head). Set **Radius**, **Height** and
+**Curves** before the click; **Walls** makes its surface. Drag its anchors to shape it, and drag lock ends onto its rim
+to attach them. With **Symmetric (New Domes)** on, the other side of the head shows its mirror (the group's Symmetry)
+— unless the dome reaches the head's middle, where the message says it has no Symmetry.
+
 ## Symmetric hair
 
 Model one side and let the group mirror it. The mirror plane goes through the head center.

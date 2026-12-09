@@ -2205,7 +2205,14 @@ def wall_rows(context, P, sf, room=ROOM):
     label = ('label', w['label'][1] + more_curves(len(select.curves_of(P, sel))), w['label'][2])
     g = group_label(P, sf)
     where = ('label', f'{g[1].removeprefix("Group: ")} ({w["drivers"][1]})', g[2])
-    return align_fields([[label], *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
+    walls = select.walls_of(P, sel)                                 # fork: several walls selected — the Shape sliders reach all of them
+    many = []
+    if len(walls) > 1:
+        nseg = max(int(x.p.get('segs') or 0) for x in walls)        # (the sheet shows Offset / Spread when any of the walls has the segments for them: ops_walls.wall_actions)
+        shown = ['segs', 'bulge'] + (['segOff'] if nseg > 1 else []) + (['segSpread'] if nseg > 2 else [])   # (only the sliders on the sheet; a missing value reads as the slider's 0)
+        differ = any(float(x.p.get(k) or 0) != float(sf.p.get(k) or 0) for x in walls for k in shown)
+        many = [[('label', f'{len(walls)} walls selected: Width Segments, Bulge, Offset and Spread apply to all' + (' (values differ, shown: the last wall)' if differ else ''), 'MOD_LATTICE')]]
+    return align_fields([[label], *many, *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
 
 
 def pair(a, b, width=ROOM):

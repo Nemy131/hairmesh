@@ -221,6 +221,8 @@ def duplicateSelection(P, sel_items, sel_anchors):
                 n.junc = True
             if it.para:
                 n.para = True
+            if it.closed:
+                n.closed = True                                     # Fork (Nemy131/hairmesh): the copy of a closed curve is closed too (the original leaves it open; a disc's rings never come here)
             if truthy(it.rib):                                      # (12577) a flat lock: its settings on the copied anchors; free of the two anchors
                 rib: dict[str, Any] = js_json_copy(it.rib); rib['ends'] = None
                 kc: dict[str, Any] = {}; rib['k'] = kc; n.rib = rib          # JSON.parse(JSON.stringify(it.rib))

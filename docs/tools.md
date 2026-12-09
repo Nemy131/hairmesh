@@ -201,6 +201,15 @@ For the hair around the whorl and the parting. Press **5**.
 
 - Click on the head where the whorl should be, or click **Create Crown**.
 - **Symmetric (New Crowns)** mirrors new crowns across the head's center.
+- (Fork:) **Click Creates** chooses what a click on the head makes: **Crown** (the reference crown, as above) or
+  **Dome**. A dome is a small dome of curves standing out of the head at the clicked point, turned to the head there —
+  for the side of the head, where the reference crown runs through it. It has one anchor at the top, **Curves** (8)
+  curves from it down to a closed rim lying on the head, each with an anchor in the middle. **Radius** is a share of
+  the model size, **Height** is in radii (1 = half a sphere), **Walls** makes a wall between each curve and the next
+  all the way round. **Symmetric (New Domes)** turns the Symmetry of the dome's group on, unless the dome reaches the
+  head's middle. The dome is a group "Dome N" of ordinary curves, not a crown: edit it as any curves; a lock's end
+  attaches to its rim. Its curves and walls are kept out of the head; in a hollow (beside the eye, under the chin) the
+  message says when part of it is still inside. **Create Crown** always makes the reference crown.
 - Drag a lock curve's end onto a connector to open the Attach pie: **Attach to the Connector** (the item names the
   connector) or **Don't Attach**. **Ctrl+drag** slides an attached anchor; **Ctrl+click** detaches it. The anchor pie
   has the same as **Detach from the Connector** for an anchor attached to a connector.
@@ -211,6 +220,9 @@ between the crown curves, shaped like its neighbors.
 
 **Symmetric** (the sheet and the pie) opens a pie at the pointer to choose which half is copied onto the other:
 **Left (+X) → Right (−X)** or **Right (−X) → Left (+X)**. After that, moving an anchor on either side moves its pair.
+(Fork:) Deleting does too: an anchor's pair, a crown curve's mirror curve and the same end of the mirror of an end
+attached to a connector go with it. A point of the lower connector whose pair roots locks of other groups keeps that
+pair; the status bar says so.
 With the symmetry on, the button is **Symmetry Off** in the pie, and **Mirror Again** (in the sheet) copies one half onto
 the other once more, for curves you added on one side.
 
@@ -398,6 +410,11 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   the selection has locks that run into each other, and **Shape**: **Bulge**, **Width Segments**, **Segment Offset**,
   **Spread from Center**, **Bulge to the Other Side**, **Clean Topology**, **Second Surface** and, with width segments,
   **Segments to Curves**. See [Workflow](workflow.md#walls).
+  *(Fork, 1.2.0+fork.2:)* with several walls selected the sheet shows the last selected wall, under a line "N walls
+  selected: Width Segments, Bulge, Offset and Spread apply to all"; **Width Segments**, **Bulge**, **Segment Offset** and **Spread from Center** then
+  set all of them at once (one undo step). If their values differ the line says so, and the next change sets every
+  wall to the new value. The same holds for the pie's Bulge and Width Segments. The Second Surface checkbox and
+  sliders, the bulge fades and Bulge to the Other Side still act on the last wall only.
 - **A group:** see below.
 
 #### Group sheet
