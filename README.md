@@ -1,8 +1,8 @@
 # HairMesh
 
-> **Unofficial fork** (github.com/Nemy131/hairmesh) of HairMesh 1.2.0 by Riel, with two additions: Ctrl slides an
-> anchor along its own curve, and deleting on a symmetric crown deletes the pair on the other side too (see
-> [CHANGELOG.md](CHANGELOG.md)). Not an official release; please report its problems
+> **Unofficial fork** (github.com/Nemy131/hairmesh) of HairMesh 1.2.0 by Riel, with three additions: Ctrl slides an
+> anchor along its own curve, deleting on a symmetric crown deletes the pair on the other side too, and the brushes
+> take 3ds Max's keys for their radius and hardness (Ctrl+Shift / Shift+Alt + drag; see [CHANGELOG.md](CHANGELOG.md)). Not an official release; please report its problems
 > here, not upstream.
 
 ![HairMesh: stylized hair in Blender](docs/img/cover.png)
