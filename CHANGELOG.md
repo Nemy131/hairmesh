@@ -14,6 +14,25 @@ This is not an official HairMesh release: a fork of 1.2.0. It installs over Hair
   radius now). Shift + drag still paints inside a lasso.
 - With Emulate 3 Button Mouse on, Blender may take the Alt + left drag keys as the middle button: Shift+F still sets
   the hardness.
+- Hold **Ctrl** while dragging one anchor (Select, or right-click Insert Anchor) to slide it along its own curve. It
+  stays between the anchors before and after it, and the curve keeps its shape as it was when Ctrl went down: the
+  segment on the side the anchor moves into is that segment cut exactly where the anchor lands, the other one (now
+  spanning the anchor's old place) is fitted to the two it replaces, and the handles nearby become frozen handles, as
+  with Delete, Keep Shape. An end anchor slides inward only, along its last segment (the curve gets shorter; it goes no
+  farther out than where it was). Let go of Ctrl and the drag goes on freely from there; Esc puts everything back; one
+  undo step. Released while sliding, the anchor neither welds nor attaches. A Ctrl already held when the drag starts
+  (Ctrl+click toggles the selection) does nothing until it is let go and pressed again.
+- The same with the **Move gizmo** on one anchor: Ctrl while dragging the move handles (the gizmo's Ctrl only ever
+  acted on Scale). Shift wins there when both are held (in Select, Shift wins only once it has caught a curve). Unlike
+  Select, letting go of Ctrl puts the anchor back under the gizmo, as letting go of Shift always did. Adjust Last
+  Operation has an Own Curve option for it, set only when Ctrl is still down at the release; it replays the last Ctrl
+  stretch only (an end detached before it, or a Shift slide before it, is not replayed).
+- Not for an end attached to another curve (it already slides along that curve), the points of a NURBS disc, junction
+  and edge curves, the curves of a crown or an anchor next to a crown connector's end, the root of a lock started
+  from anchors, a curve passing the same anchor twice, anchors on top of each other, or an anchor where curves leave
+  in more than one direction besides its own curve. Where a curve leaves the others at the anchor toward one anchor,
+  it stays smooth through it (or keeps its kink, if it had one on purpose). On an anchor with Smooth at 0 (a sharp
+  corner) the shape is kept only approximately.
 
 ## 1.2.0
 

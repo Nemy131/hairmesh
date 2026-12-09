@@ -36,7 +36,7 @@ from math import ceil, hypot
 import bpy
 from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty
 
-from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, weld as W
+from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, ownslide as OS, weld as W
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, live, modal_keys, owner, pick, pointer, select, session, slow
@@ -52,8 +52,11 @@ CIRCLE_STEP_PX = 5                                                  # the wheel 
 DRAG_HEADER = 'HairMesh: Moving Anchor(s)'
 FOLLOW_HEADER = 'HairMesh: Following the Head'
 NO_HEAD_HEADER = 'HairMesh: Moving Anchor(s), No Head Shown'
-DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Alt',), 'Follow Head Surface'), (('Esc',), 'Cancel'))
-NO_HEAD_KEYS = (DRAG_KEYS[0], DRAG_KEYS[2])                         # (Alt has no head to follow)
+DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Ctrl',), 'Slide Along Its Own Curve'), (('Alt',), 'Follow Head Surface'), (('Esc',), 'Cancel'))   # (fork: Ctrl)
+NO_HEAD_KEYS = (DRAG_KEYS[0], DRAG_KEYS[1], DRAG_KEYS[3])           # (Alt has no head to follow)
+OWN_HEADER = 'HairMesh: Sliding Along Its Own Curve'                # fork: Ctrl while dragging one anchor (core/ownslide.py)
+OWN_NONE = 'HairMesh: This Anchor Cannot Slide Along Its Own Curve'
+OWN_SWITCH_PX = 6                                                   # fork: another curve through the anchor takes over when nearer by this (as snap_drag_to_curve)
 SLIDE_KEYS = ((('LMB Drag',), 'Slide Along the Connector'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))
 SLIDE_KEYS_CURVE = ((('LMB Drag',), 'Slide Along the Curve'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))   # (lot 1.4c: an end attached to any curve)
 SMOOTH_KEYS = ((('B + LMB Drag',), 'Smoothness'), (('B',), 'Release: Confirm'))
@@ -204,19 +207,28 @@ class _AnchorDragMixin:
                             and edit.head_trimesh(P) is not None)
         self.nearest = None                                         # (lot 4.7b item 6: the head's BVH at the first Alt)
         self.head_ok = P.head is not None and P.head.visible and head_visible(v.root)
+        self.own = None; self.own_snaps = []                        # fork: the slide along its own curve (Ctrl) and what Esc puts back of it
+        self.own_armed = not event.ctrl                             # (fork: a Ctrl held at the press is the click's — toggle, unweld —: let go first)
         context.window_manager.modal_handler_add(self)
         live.header(context.area, DRAG_HEADER, DRAG_KEYS if self.head_ok else NO_HEAD_KEYS)
         return {'RUNNING_MODAL'}
 
-    def _drag_move(self, context, event, alt=None):
+    def _drag_move(self, context, event, alt=None, ctrl=None):
         v = self.view; P = v.P; d = self.drag; ray = v.ray(event)
         alt = event.alt if alt is None else alt
+        ctrl = event.ctrl if ctrl is None else ctrl
         if alt and getattr(self, 'nearest', None) is None and getattr(self, 'head_ok', False):
             self.nearest = pick.head_nearest(P)
+        if not ctrl:                                                # (fork: before Shift's slide, which returns early)
+            if getattr(self, 'own_no', False):
+                live.header(context.area, DRAG_HEADER)              # (the refusal's notice goes with the Ctrl)
+            self.own_no = False; self.own_armed = True              # (refused while Ctrl stays down: asked again at the next Ctrl)
         if event.shift and len(d.list) == 1:
             r = pick.snap_drag_to_curve(P, d.list[0], v.project, event.mouse_region_x, event.mouse_region_y, d.snap, self.occluded)
             if r is not None:
                 c, point = r
+                if getattr(self, 'own', None) is not None:
+                    self._own_off(context, ray)                     # (fork: Shift wins over Ctrl)
                 if c.id != d.snap:
                     live.header(context.area, f'HairMesh: Sliding Along {c.name}')
                     drawmod.snap_curve = c.id
@@ -227,6 +239,12 @@ class _AnchorDragMixin:
         if d.snap is not None:                                      # Shift released: free again from here, no jump
             edit.dragSnapRelease(d, ray); drawmod.snap_curve = None
             live.header(context.area, DRAG_HEADER)
+        # fork: Ctrl, read during the drag (a Ctrl + click is the selection's), slides the one anchor along its own curve,
+        # the curve keeping its shape (core/ownslide.py); let go: free again from there, the shape kept
+        if ctrl and len(d.list) == 1 and getattr(self, 'own_armed', True) and not getattr(self, 'own_no', False) and self._own_move(context, event):
+            return
+        if getattr(self, 'own', None) is not None:
+            self._own_off(context, ray)
         # lot 4.7b item 6 (ours, the owner's request): Alt, read during the drag (an Alt + click is Blender's), slides the
         # anchors over the head, each keeping the distance it had when Alt went down; let go: free again from there
         follow = alt and getattr(self, 'nearest', None) is not None
@@ -254,15 +272,89 @@ class _AnchorDragMixin:
         edit.dragAnchors(P, d, ray)
         self._after_move(context)
 
-    def _after_move(self, context, weld=True):
-        from .ops_gizmo import attach_preview, slide_held
+    def _after_move(self, context, weld=True, attach=True):
+        from .ops_gizmo import attach_drag_end, attach_preview, end_preview_clear, slide_held
         if self.drag.snap is None:
             slide_held(self.view, self.view.P, self.drag.list)      # (an attached end slides along its curve, or comes off)
         if weld:
             self._find_weld(context)
-        attach_preview(self.view, self.view.P, self.drag.list)      # (4.4: every crown's connectors, the curve under the end and the Attach dot)
+        if attach:
+            attach_preview(self.view, self.view.P, self.drag.list)  # (4.4: every crown's connectors, the curve under the end and the Attach dot)
+        else:
+            end_preview_clear(); attach_drag_end()                  # (fork: sliding along its own curve, the release neither attaches nor welds: no hint)
         live.schedule(self.view.root.name)                          # the live walls follow, at most every 0.25 s (D4)
         context.area.tag_redraw()
+
+    # ---- fork: sliding the anchor along its own curve (Ctrl) ----
+    def _ctrl_key(self, context, event):
+        """Ctrl pressed or let go during the drag: pressed, the slide starts at once; let go while sliding, free again
+        from there. Let go with nothing slid (the Ctrl of a Ctrl+click, let go before the button): no move at all, the
+        next Ctrl slides."""
+        if event.value == 'PRESS':
+            if getattr(self, 'own_armed', True):
+                self._drag_move(context, event, ctrl=True)
+            return
+        own = getattr(self, 'own', None)
+        if own is None or not own['moved']:
+            if own is not None:
+                self._own_off(context, self.view.ray(event))       # (slid nowhere: the plane drag as it was)
+            if getattr(self, 'own_no', False):
+                live.header(context.area, DRAG_HEADER)
+            self.own_no = False; self.own_armed = True
+            return
+        self._drag_move(context, event, ctrl=False)
+
+    def _own_move(self, context, event):
+        """Ctrl down with one anchor dragged: on its first move every window the anchor may slide in is kept (one per
+        curve through it, a welded trunk once: ownslide.windows); the window nearest the cursor on screen takes the
+        anchor (another one only when nearer by OWN_SWITCH_PX, and then from where Ctrl found it). False when the
+        anchor cannot slide (an attached end, a disc's point, a crown's curve...): the drag goes on as without Ctrl."""
+        v = self.view; P = v.P; d = self.drag; a = d.list[0]
+        x, y = event.mouse_region_x, event.mouse_region_y
+        if self.own is None:
+            CM.rebuild_dirty(P)                                     # (the windows read the curves as drawn now)
+            ws = OS.open_windows(P, a)                              # (all of them before any moves: each from the shape Ctrl found)
+            if not ws:
+                self.own_no = True
+                live.header(context.area, OWN_NONE)
+                return False
+            self.own_snaps.extend(w.snap for w in ws)
+            if d.follow is not None:
+                d.follow = None                                     # (Alt's distances: taken again when Ctrl goes up)
+            self.own = {'ws': ws, 'cur': None, 'pos0': a.pos.clone(), 's': None, 'moved': False}
+        own = self.own; best = None; cur = None
+        for w in own['ws']:
+            here = own['s'] if w is own['cur'] and own['s'] is not None else w.s0
+            r = OS.s_from_screen(w, v.project, x, y, prefer=here)   # (seen end on: where the anchor is)
+            if r is None:
+                continue
+            if best is None or r[1] < best[1][1]:
+                best = (w, r)
+            if w is own['cur']:
+                cur = (w, r)
+        if best is None:
+            return True                                             # (the window off the screen: the anchor stays)
+        if cur is not None and cur[1][1] <= best[1][1] + v.px(OWN_SWITCH_PX):
+            best = cur
+        w, (s, _px) = best
+        if w is not own['cur']:
+            if own['cur'] is not None:                              # another curve through the anchor: from where Ctrl found it
+                OS.restore(P, own['cur'].snap); a.pos.copy(own['pos0'])
+            own['cur'] = w
+            drawmod.snap_curve = w.host.id
+            live.header(context.area, f'{OWN_HEADER}: {w.host.name}')
+        own['s'] = OS.place(P, w, s)
+        if own['s'] != w.s0 or own['moved']:
+            d.moved = True; own['moved'] = True                     # (a Ctrl pressed and let go where the anchor is: no move)
+        drawmod.weld_cand = None                                    # (as the Shift slide: no weld candidate)
+        self._after_move(context, weld=False, attach=False)
+        return True
+
+    def _own_off(self, context, ray):
+        """Ctrl let go (or Shift took over): the anchor and the handles stay as slid, the plane drag restarts from there"""
+        self.own = None; drawmod.snap_curve = None
+        edit.dragRebase(self.drag, ray)
+        live.header(context.area, DRAG_HEADER)
 
     def _find_weld(self, context):
         # S.weldCand = drag.list.length === 1 ? findWeldCandidate(drag.list[0]) : null (5921)
@@ -293,7 +385,8 @@ class _AnchorDragMixin:
             live.update(context, v.root, commit=False); context.area.tag_redraw()   # back to the preview of the last step, no timer left behind (nothing written: 3.7)
             return {'CANCELLED'}
         attached = None
-        if d.moved and len(d.list) == 1:
+        own = getattr(self, 'own', None) is not None                # fork: released while sliding along its own curve: it stays on it
+        if d.moved and len(d.list) == 1 and not own:
             from .ops_gizmo import release_one
             sel = select.load(context.scene.hairmesh).prune(P)
             attached = release_one(v, P, sel, d.list, self.report)  # (released over a curve: attached before the save, one undo step)
@@ -302,7 +395,7 @@ class _AnchorDragMixin:
         else:
             live.cancel(v.root.name)                                # a drag that moved nothing: no timer may fire after the operator
         context.area.tag_redraw()
-        if d.moved and len(d.list) == 1 and attached is None:
+        if d.moved and len(d.list) == 1 and attached is None and not own:
             self._check_weld(context)                               # checkWeld (8797): the pie when another anchor is within 14 px
         return {'FINISHED'}
 
@@ -311,6 +404,9 @@ class _AnchorDragMixin:
         crown's frame step undone (an attached end that came off is attached again) and an anchor the right button
         inserted gone. In memory only. Returns whether an inserted anchor went (its selection goes too)."""
         d = self.drag; P = self.view.P
+        for snap in reversed(getattr(self, 'own_snaps', ())):      # fork: the handles the slides along its own curve froze, back as they were
+            OS.restore(P, snap)
+        self.own = None
         for a, s in zip(d.list, self.starts0):
             a.pos.copy(s)
         CT.syncRestore(P, self.sync0)
@@ -507,6 +603,9 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             return self._release(context, event)
         if event.type in {'LEFT_ALT', 'RIGHT_ALT'} and self.mode == 'drag' and event.value in {'PRESS', 'RELEASE'}:
             self._drag_move(context, event, alt=event.value == 'PRESS')   # (lot 4.7b item 6: at once, not at the next move)
+            return {'RUNNING_MODAL'}
+        if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and self.mode == 'drag' and event.value in {'PRESS', 'RELEASE'}:
+            self._ctrl_key(context, event)                          # (fork: the slide along its own curve at once)
             return {'RUNNING_MODAL'}
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
             return self._cancel(context)
@@ -907,6 +1006,9 @@ class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
     def _modal(self, context, event):
         if event.type == 'MOUSEMOVE':
             self._drag_move(context, event)
+            return {'RUNNING_MODAL'}
+        if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and event.value in {'PRESS', 'RELEASE'}:
+            self._ctrl_key(context, event)                          # (fork: the slide along its own curve at once)
             return {'RUNNING_MODAL'}
         if event.type == 'RIGHTMOUSE' and event.value == 'RELEASE':
             return self._drag_end(context)
