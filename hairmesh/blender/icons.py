@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riel
 """The add-on's own image icons for buttons, menus and pies, loaded with bpy.utils.previews the way HardOps loads
-its menu icons (icons/*.png -> icon_value): hairmesh.png is the hair-in-a-ring drawing of the toolbar icon, and
-both files are made by tools/make_icon.py from docs/img/icon-source.png; auto.png, the mark of "automatic"
-(Blender's own AUTO is a car), and selection.png, the Selection tab of the D, by the same script. In a layout description an icon
-given as 'HM:<name>' means one of these (tool.draw_item); icon_kw turns either kind into the layout keyword."""
+its menu icons (icons/*.png -> icon_value): auto.png, the mark of "automatic" (Blender's own AUTO is a car), and
+selection.png, the Selection tab of the D. Fork (Nemy131/hairmesh): the original logo (hairmesh.png / hairmesh.dat) is
+not shipped, since a distributed fork does not use it (TRADEMARKS.md); the logo places use a built-in icon (tool.LOGO).
+In a layout description an icon given as 'HM:<name>' means one of these (tool.draw_item); icon_kw turns either kind into the layout keyword."""
 import os
 
 import bpy
 import bpy.utils.previews
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons')
-NAMES = ('hairmesh', 'auto', 'selection')
+NAMES = ('auto', 'selection')                                  # (Fork: no 'hairmesh' logo image)
 PREFIX = 'HM:'
 EXPAND_ALL = 'FULLSCREEN_ENTER'                                     # (one icon for the concept, G8: the group tree of the Conversion tab and the Outliner's bar)
 # light marks on nothing, and the kind of button each is drawn on (the theme's colours of that widget): on the light

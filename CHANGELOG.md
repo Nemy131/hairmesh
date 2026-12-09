@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0+fork.5 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.4 (below, in their own sections) and the fixes in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **No updates through Blender.** The add-on's preferences no longer have **Enable Updates**: it added the original
+  HairMesh repository to Get Extensions, which offers the official HairMesh (same id) in place of this fork. The Updates box now
+  says that this unofficial fork is not updated through Blender and that new builds are at github.com/Nemy131/hairmesh.
+  A repository added before stays in Get Extensions until you remove it there (Repositories, top right, **–**); the
+  Updates box says so when it finds one.
+- **Built-in icons instead of the HairMesh logo.** The tool's toolbar icon is Blender's curve Draw icon, and the menu,
+  the header, the sidebar and the pies' HairMesh Menu slot show Blender's Curves icon. The original logo is not part of this fork's build.
+- **Paint selection across a closed curve's seam.** Painting the last stretch of a closed curve (a dome's rim, from its
+  last anchor back to the first) now also selects a curve welded along it, and painting that curve selects the closed
+  one, as the right-click insert already found them. Other open curves, and a disc's rings, select as before.
+
+- The README is new, written for the fork (what it adds, how to build and install it, where to report problems).
+
 ## 1.2.0+fork.4 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.3 (below, in their own sections) and the ones in this entry. It installs over HairMesh 1.2.0 (same id).
