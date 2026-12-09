@@ -619,6 +619,46 @@ def setCurveProp(P, cs, key, v):
 
 # ---- inserting (4819, 5784-5787) ----
 
+def segmentEnds(c, seg):
+    """Fork (Nemy131/hairmesh): the anchors at the two ends of segment `seg` of curve c, (p, None) past its last anchor —
+    except on a closed curve (not a disc's ring, which keeps its 6 points), where the last segment runs from its last
+    anchor back to its first (a dome's rim, crowndome; a loop of Edges to Curves). insertOnSegment and curvesOnSegment
+    share it, so a right click and a paint stroke find the same segment. (More than 2 anchors: curves.curveSegs closes
+    only such a curve, so no sample or pick ever has that segment otherwise)"""
+    p = at(c.anchors, seg); q = at(c.anchors, seg + 1)
+    if q is None and p is not None and c.closed and not c.ring and len(c.anchors) > 2 and seg == len(c.anchors) - 1:
+        q = c.anchors[0]
+    return p, q
+
+
+def segmentIn(h, p, q):
+    """Fork (Nemy131/hairmesh): where curve h runs from anchor p to anchor q (either way) in one segment, as the index
+    a new anchor between them takes in h.anchors (len: after its last, across a closed curve's seam), or None. The
+    original's test first (the first p and the first q next to each other), then any other pair of neighbours — a
+    curve passing the same anchor twice — and last the seam of a closed curve (not a disc's ring)"""
+    A = h.anchors
+    i = index_of(A, p); j = index_of(A, q)
+    if i < 0 or j < 0:
+        return None
+    if abs(i - j) == 1:
+        return max(i, j)
+    for k in range(len(A) - 1):
+        if (A[k] is p and A[k + 1] is q) or (A[k] is q and A[k + 1] is p):
+            return k + 1
+    if h.closed and not h.ring and len(A) > 2 and ((A[-1] is p and A[0] is q) or (A[-1] is q and A[0] is p)):
+        return len(A)
+    return None
+
+
+def segmentSlot(c, seg):
+    """Fork (Nemy131/hairmesh): the index a new anchor on segment `seg` of curve c itself takes (the segment that was
+    clicked or painted, not the first place its two anchors meet), or None past its end"""
+    p, q = segmentEnds(c, seg)
+    if p is None or q is None:
+        return None
+    return len(c.anchors) if seg == len(c.anchors) - 1 else seg + 1
+
+
 def insertOnSegment(P, c, seg, a):
     # port of insertOnSegment (hair-modeler.clean.html:7280). A new anchor on segment seg of curve c. When other
     # curves are welded along that very segment (both of its anchors are shared and neighbours there too, a Y-trunk),
@@ -626,17 +666,11 @@ def insertOnSegment(P, c, seg, a):
     # Fork (Nemy131/hairmesh): the last stretch of a closed curve, from its last anchor back to its first, takes an
     # anchor too — the original finds no anchor after the last and puts the new one into no curve (a dome's rim,
     # crowndome; a loop of Edges to Curves).
-    p = at(c.anchors, seg); q = at(c.anchors, seg + 1)
-    if q is None and c.closed and not c.ring and seg == len(c.anchors) - 1:   # (a disc's ring keeps its 6 anchors)
-        q = c.anchors[0]
+    p, q = segmentEnds(c, seg)
     for h in P.curves():
-        A = h.anchors; i = index_of(A, p); j = index_of(A, q)
-        if i < 0 or j < 0:
-            continue
-        if abs(i - j) == 1:
-            A.insert(max(i, j), a)
-        elif h.closed and not h.ring and len(A) > 2 and {i, j} == {0, len(A) - 1}:   # (Fork: neighbours across the closed curve's seam — after its last anchor)
-            A.append(a)
+        k = segmentSlot(h, seg) if h is c else segmentIn(h, p, q)  # (Fork: the clicked segment itself; a neighbour wherever it runs from p to q)
+        if k is not None:
+            h.anchors.insert(k, a)
     P.gen += 1; P.rev += 1
 
 
@@ -798,15 +832,17 @@ def extrudeUndo(P, made, marks=None):
 
 def curvesOnSegment(P, c, seg):
     # port of curvesOnSegment (hair-modeler.clean.html:5845): ids of the curve and of every curve sharing its segment
-    # `seg` (both anchors shared and neighbours there)
-    p = at(c.anchors, seg); q = at(c.anchors, seg + 1); out = [c.id]
+    # `seg` (both anchors shared and neighbours there).
+    # Fork (Nemy131/hairmesh): the segments of a closed curve's seam as insertOnSegment finds them (segmentEnds,
+    # segmentIn): painting the last segment of a dome's rim takes the curves sharing it, and painting such a curve takes
+    # the rim — the original stopped at "no anchor after the last" and missed a neighbour across the seam
+    p, q = segmentEnds(c, seg); out = [c.id]
     if p is None or q is None:
         return out
     for h in hairCurves(P):
         if h is c or not isVisible(P, h):
             continue
-        i = index_of(h.anchors, p); j = index_of(h.anchors, q)
-        if i >= 0 and j >= 0 and abs(i - j) == 1:
+        if segmentIn(h, p, q) is not None:
             out.append(h.id)
     return out
 

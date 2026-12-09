@@ -22,3 +22,10 @@ code and not under the GPL.
   they are not covered by this notice.
 
 The name and the logo are covered by [TRADEMARKS.md](TRADEMARKS.md).
+
+## Fork note (github.com/Nemy131/hairmesh)
+
+This is an unofficial fork. Its `README.md` is a new text written for the fork by its maintainer; it is not Riel's
+text and not covered by the notice above. The pages under `docs/` are Riel's; earlier fork versions added to a few
+of them (notes marked "(Fork:)" or "Unofficial fork", shortcut rows, small edits next to them), and those additions
+are the fork maintainer's.

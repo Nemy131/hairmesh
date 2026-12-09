@@ -406,6 +406,68 @@ rebuild_dirty(P)
 a = edit.insertAnchorAt(P, chord, 0, chord.samples[12].p.clone())
 check('[삽입] 이음매를 따라 용접된 커브에 넣으면 테두리에도 들어감', chord.anchors[1] is a and rimc.anchors[-1] is a and len(rimc.anchors) == 9)
 
+# ---------------- paint selection across the rim's seam (edit.curvesOnSegment, as insertOnSegment) ----------------
+def old_curvesOnSegment(P, c, seg):
+    """the original's curvesOnSegment, as it was before the fork's fix (to compare the open curves with)"""
+    from hairmesh.core.js import at, index_of
+    p = at(c.anchors, seg); q = at(c.anchors, seg + 1); out = [c.id]
+    if p is None or q is None:
+        return out
+    for h in edit.hairCurves(P):
+        if h is c or not edit.isVisible(P, h):
+            continue
+        i = index_of(h.anchors, p); j = index_of(h.anchors, q)
+        if i >= 0 and j >= 0 and abs(i - j) == 1:
+            out.append(h.id)
+    return out
+
+
+P = fresh()
+g, _m, _s = dome(P, SPOTS['관자놀이'])
+rad, rim, _w = parts(P, g)
+rimc = rim[0]
+chord = edit.makeCurve(P, g.id); chord.anchors = [rimc.anchors[-1], rimc.anchors[0]]
+rebuild_dirty(P)
+last = len(rimc.anchors) - 1
+check('[페인트] 테두리의 마지막 구간(8 -> 1)을 칠하면 그 구간을 공유하는 커브도', sorted(edit.curvesOnSegment(P, rimc, last)) == sorted([rimc.id, chord.id]), str(edit.curvesOnSegment(P, rimc, last)))
+check('[페인트] 이음매를 공유하는 커브를 칠하면 테두리도', sorted(edit.curvesOnSegment(P, chord, 0)) == sorted([chord.id, rimc.id]), str(edit.curvesOnSegment(P, chord, 0)))
+check('[페인트] 테두리의 다른 구간은 전과 같음', all(edit.curvesOnSegment(P, rimc, k) == old_curvesOnSegment(P, rimc, k) for k in range(last)))
+check('[페인트] 마지막 구간을 넘는 번호는 그 커브만', edit.curvesOnSegment(P, rimc, last + 1) == [rimc.id])
+# (both ways, as the insert: the segment painted is the one a right click would put an anchor into)
+ends = edit.segmentEnds(rimc, last)
+check('[페인트] 칠하는 구간과 삽입하는 구간이 같은 앵커(마지막 -> 처음)', ends == (rimc.anchors[-1], rimc.anchors[0]))
+# (a disc's ring keeps the original's answer: no segment after its last point, and it is no neighbour of others)
+rimc.ring = 999999
+check('[페인트] 디스크 링이면 마지막 구간에 이음매 없음(원본대로)', edit.curvesOnSegment(P, rimc, last) == [rimc.id] and edit.segmentEnds(rimc, last)[1] is None)
+check('[페인트] 디스크 링은 이음매 이웃으로 잡히지 않음', edit.curvesOnSegment(P, chord, 0) == [chord.id], str(edit.curvesOnSegment(P, chord, 0)))
+check('[페인트] 디스크 링: segmentIn이 마지막·처음 앵커를 이웃으로 보지 않음', edit.segmentIn(rimc, rimc.anchors[-1], rimc.anchors[0]) is None and edit.segmentIn(rimc, rimc.anchors[0], rimc.anchors[1]) == 1)
+n_ring = len(rimc.anchors)
+a_ring = edit.insertAnchorAt(P, chord, 0, chord.samples[len(chord.samples) // 2].p.clone())
+check('[삽입] 디스크 링이면 이음매를 공유하는 커브에 넣어도 링에는 들어가지 않음', len(rimc.anchors) == n_ring and chord.anchors[1] is a_ring and all(x is not a_ring for x in rimc.anchors))
+rimc.ring = None
+# (a closed curve passing the same anchor twice, [A, C, B, D, E, B], and an open one [B, A] along its seam: both ways)
+P = fresh()
+g, _m, _s = dome(P, SPOTS['관자놀이'])
+rad, rim, _w = parts(P, g)
+R = rim[0].anchors
+A_, B_, C_, D_, E_ = R[0], R[2], R[1], R[3], R[4]
+loop = edit.makeCurve(P, g.id); loop.closed = True; loop.anchors = [A_, C_, B_, D_, E_, B_]
+bridge = edit.makeCurve(P, g.id); bridge.anchors = [B_, A_]
+rebuild_dirty(P)
+check('[반복 앵커] 닫힌 커브의 이음매(B -> A)를 칠하면 열린 커브도', set(edit.curvesOnSegment(P, loop, 5)) >= {loop.id, bridge.id}, str(edit.curvesOnSegment(P, loop, 5)))
+check('[반복 앵커] 열린 커브(B -> A)를 칠하면 닫힌 커브도', set(edit.curvesOnSegment(P, bridge, 0)) >= {loop.id, bridge.id}, str(edit.curvesOnSegment(P, bridge, 0)))
+x = edit.insertAnchorAt(P, bridge, 0, bridge.samples[len(bridge.samples) // 2].p.clone())
+check('[반복 앵커] 열린 커브에 넣으면 닫힌 커브의 이음매(끝)에도 들어감', bridge.anchors[1] is x and loop.anchors[-1] is x and len(loop.anchors) == 7, str([R.index(a) if a in R else 'new' for a in loop.anchors]))
+y = edit.insertAnchorAt(P, loop, 3, [s for s in loop.samples if s.seg == 3][5].p.clone())
+check('[반복 앵커] 닫힌 커브의 가운데 구간(D -> E)에 넣으면 그 자리에', loop.anchors[4] is y and len(loop.anchors) == 8)
+
+# (every open curve of the example, every segment: as before the fix)
+P = fresh()
+diff = [(c.name, k) for c in edit.hairCurves(P) if not c.closed for k in range(len(c.anchors) + 1)
+        if edit.curvesOnSegment(P, c, k) != old_curvesOnSegment(P, c, k)]
+n_open = sum(1 for c in edit.hairCurves(P) if not c.closed)
+check(f'[페인트] 예제의 열린 커브 {n_open}개 모든 구간: 전과 같은 결과', n_open > 0 and not diff, str(diff[:5]))
+
 # ---------------- a lock's end attaches to the rim ----------------
 P = fresh()
 g, _m, _s = dome(P, SPOTS['관자놀이'])
