@@ -224,6 +224,37 @@ def gen_main():
     undo_back()
     yield from redraw()
 
+    # Spread from Center reaches all (the last wall has segs 4: the slider is there)
+    select_store(ids, [])
+    yield from redraw()
+    with ov():
+        hm.wall_seg_spread = -0.4
+    yield from settle()
+    root, P = project_state()
+    check('Spread from Center: 세 벽 모두 -0.4', all(abs(float(v or 0) + 0.4) < 1e-6 for v in vals(P, ids, 'segSpread')), str(vals(P, ids, 'segSpread')))
+    undo_back()
+    yield from redraw()
+
+    # the last wall has too few segments for Offset / Spread: the sheet still offers them while another selected wall has them
+    root, P = project_state()
+    WL.setWallProp(P, P.items[ids[2]], 'segs', 1)
+    with ov():
+        m('blender.session').save_project(root, P)
+    select_store(ids, [])
+    yield from redraw()
+    root, P = project_state()
+    acts = m('blender.ops_walls').wall_actions(bpy.context.scene.hairmesh, P, P.items[ids[2]])
+    flat = repr(acts['blocks'])
+    check('마지막 벽 segs=1이어도 다른 벽이 있으면 Offset·Spread 슬라이더 표시', 'wall_seg_off' in flat and 'wall_seg_spread' in flat, '')
+    select_store([ids[2]], [])
+    yield from redraw()
+    root, P = project_state()
+    flat = repr(m('blender.ops_walls').wall_actions(bpy.context.scene.hairmesh, P, P.items[ids[2]])['blocks'])
+    check('벽 하나(segs=1)면 Offset·Spread 없음(기존)', 'wall_seg_off' not in flat, '')
+    WL.setWallProp(P, P.items[ids[2]], 'segs', 4)
+    with ov():
+        m('blender.session').save_project(root, P)
+
     # ---- 3. one wall: as before ----
     select_store([ids[1]], [])
     yield from redraw()

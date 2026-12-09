@@ -445,9 +445,13 @@ def wall_actions(hm, P, sf, short=False):
     # editable, or a wall made with Bulge 0 could never get a second surface) unless the second surface is on
     idle_bulge = segs == 1 and not sf.p.get('b2on')
     sliders = [('prop', 'wall_bulge', 'Bulge', {'active': False}) if idle_bulge else ('prop', 'wall_bulge', 'Bulge'), ('prop', 'wall_segs', 'Width Segments')]
-    if segs > 1:
+    # fork: with several walls selected the shown one may have too few segments for a slider that another selected wall
+    # needs: it is offered when any of them has the segments (the slider reaches them all)
+    _sel_walls = select.walls_of(P, select.load(hm).prune(P))
+    msegs = max([segs] + [int(x.p.get('segs') or 0) for x in _sel_walls]) if len(_sel_walls) > 1 else segs
+    if msegs > 1:
         sliders.append(('prop', 'wall_seg_off', 'Segment Offset'))
-    if segs > 2:
+    if msegs > 2:
         sliders.append(('prop', 'wall_seg_spread', 'Spread from Center'))
     # part 1 of the lot ux7 (core/effects.fadeActs, surfaceData 4006): the root fade also blends the root row onto the
     # connector, the junction fade only scales the bulge (the second surface does not copy it)
