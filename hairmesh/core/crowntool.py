@@ -527,6 +527,102 @@ def crownSymOff(P, k):
     return SYM_OFF
 
 
+def _symCrowns(P):
+    """the symmetric crowns with their pairs, both ways: [(k, {anchor id: its pair's id}, the middle ids)]. An anchor
+    the pairs give two different mates, or that is in the middle too (a weld onto a middle curve, then Mirror Again),
+    has no pair here: a delete does not guess"""
+    out = []
+    for k in P.crowns():
+        sy = k.p.get('sym')
+        if not sy or not sy.get('on'):
+            continue
+        mid = set(sy.get('mid') or [])
+        pm = {}; bad = set(mid)
+        for pr in sy.get('pairs') or []:
+            if len(pr) != 2 or pr[0] == pr[1]:
+                continue
+            for x, y in ((pr[0], pr[1]), (pr[1], pr[0])):
+                if pm.get(x, y) != y:
+                    bad.add(x)
+                pm[x] = y
+        pm = {x: y for x, y in pm.items() if x not in bad and y not in bad}
+        out.append((k, pm, mid))
+    return out
+
+
+def _mirrorCurve(P, k, pm, mid, c, rads):
+    """the crown curve that is the mirror of crown curve c (crownMakeSymmetric's copy, or the curve it copied): the one
+    whose own anchors — the parting line's, the middle ones and those attached to a connector left out — are the
+    pairs of c's own; None when there is no such curve or more than one"""
+    part = P.items.get(k.part)
+    shared = mid | ({a.id for a in part.anchors} if part else set())
+
+    def own(h):
+        return [a.id for a in h.anchors if a.id not in shared and a.att is None]
+    mine = own(c)
+    if not mine or any(i not in pm for i in mine):
+        return None
+    want = {pm[i] for i in mine}
+    if want == set(mine):
+        return None
+    hs = [h for h in rads if h is not c and set(own(h)) == want]
+    return hs[0] if len(hs) == 1 else None
+
+
+def symDeletePartners(P, anchors):
+    """Fork (Nemy131/hairmesh): the anchors a delete takes along on a symmetric crown — the pair of each anchor given
+    (crownSymSync's pairs: either side drives the other, so a delete too; the original's deleteAnchors, 6268, leaves
+    the pair, which then has no mirror). The middle ones have none; an end of a crown curve attached to a connector
+    (no pair: crownMakeSymmetric attaches a new copy) takes the same end of the mirror curve. Both must be on the
+    crown's curves or connectors now (a pair read from a file may name an anchor gone since). A pair that a curve
+    outside the crown also uses (the root of a lock on the other side, on the lower connector) is held: deleting it
+    would cut locks the user did not select.
+    Returns ([(anchor given, its pair to add)], in the order given; [the pairs held])."""
+    given = {a.id for a in anchors}
+    out = []; held = []; seen = set()
+    for k, pm, mid in _symCrowns(P):
+        rads = [r['c'] for r in crownCurves(P, k)]
+        mine = {k.low, k.part} | {c.id for c in rads}
+        A = {a.id: a for c in P.curves() if c.id in mine for a in c.anchors}
+        for a in anchors:
+            if a.id not in A:
+                continue
+            b = A.get(pm.get(a.id))
+            if b is None and a.att is not None:
+                for c in rads:
+                    i = next((j for j, x in enumerate(c.anchors) if x is a), None)
+                    if i is None or i not in (0, len(c.anchors) - 1):
+                        continue
+                    h = _mirrorCurve(P, k, pm, mid, c, rads)
+                    if h is not None and len(h.anchors) == len(c.anchors) and h.anchors[i].att is not None:
+                        b = h.anchors[i]
+                        break
+            if b is None or b is a or b.id in given or b.id in seen:
+                continue
+            seen.add(b.id)
+            if any(c.id not in mine for c in edit.curvesWith(P, b)):
+                held.append(b)
+            else:
+                out.append((a, b))
+    return out, held
+
+
+def symDeletePartnerCurves(P, ids):
+    """Fork (Nemy131/hairmesh): the crown curves a delete takes along on a symmetric crown — the mirror of each crown
+    curve given (_mirrorCurve, found the same whether or not it is given too). Returns their ids, not given."""
+    ids = set(ids)
+    out = []
+    for k, pm, mid in _symCrowns(P):
+        rads = [r['c'] for r in crownCurves(P, k)]
+        for c in rads:
+            if c.id not in ids:
+                continue
+            h = _mirrorCurve(P, k, pm, mid, c, rads)
+            if h is not None and h.id not in ids and h.id not in out:
+                out.append(h.id)
+    return out
+
+
 def _unpaired(P, k, sy):
     """the anchors of crown k's curves that have no pair and are not in the middle (ours, lot 1.1.2: a crown curve
     added after the crown was made symmetric); attached ones follow their connector"""
