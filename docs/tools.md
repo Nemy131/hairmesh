@@ -51,7 +51,20 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   anchors again (a kind with only some selected is completed first; a kind with nothing shown is skipped); the status
   bar says what the next **A** does. Never the scene's objects while the tool is active. **Alt+A** clears the selection.
 - **Double-click** a curve to select its anchors (again: the curve).
-- **Drag an anchor** to move it. Hold **Shift** to slide it along the curve, **Alt** to follow the head surface.
+- **Drag an anchor** to move it. Hold **Shift** to slide it onto another curve and along it, **Alt** to follow the head
+  surface.
+- *(Unofficial fork)* Hold **Ctrl** while dragging one anchor to slide it along **its own** curve: it stays between the
+  anchors before and after it, and the curve keeps its shape. An end anchor slides inward only, along its last segment
+  (the curve gets shorter, back out as far as where it was). Let go of Ctrl to move it freely again from where it is;
+  **Esc** puts it back. A Ctrl held from the click on (Ctrl+click toggles the selection) works once it is let go and
+  pressed again. Shift wins when both are held and it has caught a curve. The handles around the anchor become
+  frozen handles, as with **Delete, Keep Shape**, so the curve's Smoothing no longer changes them. On an anchor shared
+  by curves that part there, it slides along the curve the cursor follows; welded curves running together move as one,
+  and a curve that leaves the others at the anchor stays smooth through it (a kink made on purpose stays). An end
+  attached to another curve, a point of a NURBS disc, the curves of a crown (and an anchor next to a crown connector's
+  end), the root of a lock started from anchors, a curve passing the same anchor twice and an anchor where curves leave
+  in more than one direction besides its own curve do not slide this way; on an anchor with Smooth at 0 the shape is
+  kept only approximately. The same key works with the Move gizmo on one anchor.
 - **Right-click a curve** to insert an anchor there.
 - **Drag with the right button from empty space** to draw a line: an anchor goes in wherever it crosses a selected
   curve (every shown curve when none is selected), and the shape stays. The new anchors become the selection. A plain
@@ -94,7 +107,9 @@ Press **W** for the Move gizmo on the selection. The **Gizmo** menu (bottom righ
 selection can move) and the **Transform** block of the sheets also have the **Rotate Gizmo** and the **Scale Gizmo**,
 **World Axes** or **Local Axes**, **Lock X / Y / Z**, and **Duplicate**. A lock hides the handles of its axis, so the
 gizmo never moves along it. While dragging a handle, **Ctrl** scales uniformly and **Shift**
-gives finer steps.
+gives finer steps. *(Unofficial fork)* Moving one anchor, **Ctrl** slides it along its own curve, keeping the curve's
+shape (see Select above); Shift wins over it, and letting go of Ctrl puts the anchor back under the gizmo, as letting
+go of Shift does.
 
 ## Draw
 
@@ -135,7 +150,8 @@ To join two strokes with a wall, select both, then **Walls / Lock** in the Shift
 ### Lock mode
 
 Draws a flat lock: a flat ribbon of hair. The curve you draw is its middle line, and the circle at the cursor is its
-width. The page shows **Width** and **Starts**, which says how the next lock starts:
+width: **[** and **]**, **F**, **Ctrl+Shift + left drag** up / down (as in 3ds Max) or **Ctrl + right drag** change it.
+The page shows **Width** and **Starts**, which says how the next lock starts:
 
 - **Free**: with no anchors selected, a lock of its own;
 - **Between 2 Anchors**: with two anchors of other curves selected, a lock between them;
@@ -206,6 +222,12 @@ For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
 - **Shift:** smooth. **Ctrl:** inflate the lock. **Ctrl+Alt:** shrink it.
 - **Mode**: **Screen** moves everything inside the circle; **Surface** moves only the hair nearest the touched point.
 - **[** and **]** or **F** change the radius, **Shift+F** the hardness, **Ctrl + right drag** both.
+- As in 3ds Max: **Ctrl+Shift + left drag** changes the radius and **Shift+Alt + left drag** the hardness. Drag up for
+  bigger or harder, down for smaller or softer; the circle stays where you pressed, and releasing the button keeps the
+  value (**Esc** or the right button puts it back). Nothing is painted. The same keys work in every brush (the Extras',
+  Density, Even Loops, Shell, Extrude / Offset / Glue), and Ctrl+Shift + left drag sets the width in Draw > Lock.
+  With **Emulate 3 Button Mouse** on (Preferences > Input), Blender may take Alt + left drag as the middle button, so
+  Shift+Alt + left drag (and the Shell's Shift+Ctrl+Alt lasso erase) may not reach the brush: use Shift+F then.
 
 With curves or a NURBS disc selected, only their anchors move. **Esc** goes back to Select.
 
@@ -271,7 +293,8 @@ and **Invert** turns every weight to 100% minus itself.
 
 The brush button paints the active Extra (Mask, Thickness or Twist). With it on, the page shows **Mode**, the strength,
 **Radius** and **Hardness**. LMB paints, **Shift** smooths, and **Ctrl** / **Ctrl+Alt** erase or invert depending on
-the Extra (see [Shortcuts](shortcuts.md)). The paint shows on the live mesh in Solid view.
+the Extra (see [Shortcuts](shortcuts.md)). The radius and hardness keys are the Brush's (see [Brush](#brush)), Ctrl+Shift
+/ Shift+Alt + left drag included. The paint shows on the live mesh in Solid view.
 
 The brush stays on until you press **Esc**, click its button again, or change the page, tab or sub-tool.
 
@@ -303,9 +326,9 @@ teal (weak) to light green (full).
 ### Shell brush
 
 A Proxy Shell item has the **Shell Brush**: LMB paints the walls of the stretch the shell covers, **Ctrl** erases,
-**Shift** + drag draws a lasso and paints every wall inside it when you release, **Shift + Ctrl** + drag erases inside
-the lasso. **Paint Through (Hidden Walls Too)** paints the walls hidden from the view as well. The painted stretch
-shows in magenta. **Convert to Shell** (it needs a mask of 50% or more) makes the shell: the lock takes its loops from
+**Shift** + drag draws a lasso and paints every wall inside it when you release, **Shift + Ctrl + Alt** + drag erases
+inside the lasso (Shift + Ctrl + drag alone changes the radius, as in 3ds Max). **Paint Through (Hidden Walls Too)**
+paints the walls hidden from the view as well. The painted stretch shows in magenta. **Convert to Shell** (it needs a mask of 50% or more) makes the shell: the lock takes its loops from
 a simple tube pulled over that stretch, shown as a cyan stocking. **Back to Painting** turns it back into its mask.
 
 ## The HairMesh Menu (D)

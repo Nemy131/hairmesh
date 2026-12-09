@@ -1,5 +1,9 @@
 # HairMesh
 
+> **Unofficial fork** (github.com/Nemy131/hairmesh) of HairMesh 1.2.0 by Riel, with three additions: Max-style brush
+> keys, Ctrl slides an anchor along its own curve, and deleting on a symmetric crown deletes both sides (see [CHANGELOG.md](CHANGELOG.md)). Not an official release; please report its problems
+> here, not upstream.
+
 ![HairMesh: stylized hair in Blender](docs/img/cover.png)
 
 HairMesh is a port of [Stylized HairMesh Creator](https://catarackta.netlify.app/) by **catarackta** to Blender, made

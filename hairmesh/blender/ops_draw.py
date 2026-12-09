@@ -32,9 +32,9 @@ NAV_EVENTS = {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'WHEELINMOUSE', '
 
 
 KEYS = ((('LMB',), 'Place Anchor'), (('Enter', 'RMB'), 'Finish Curve'), (('Esc',), 'Finish, Back to Select'))
-LOCK_KEYS = ((('LMB',), 'Place Point'), (('Enter', 'RMB'), 'Finish Lock'), (('Esc',), 'Finish, Back to Select'), (('[', ']'), 'Width'), (('F',), 'Width'), (('Ctrl', 'RMB Drag'), 'Width'))
+LOCK_KEYS = ((('LMB',), 'Place Point'), (('Enter', 'RMB'), 'Finish Lock'), (('Esc',), 'Finish, Back to Select'), (('[', ']'), 'Width'), (('F',), 'Width'), (('Ctrl', 'Shift', 'LMB Drag'), 'Width'), (('Ctrl', 'RMB Drag'), 'Width'))
 LOCK_HELP = '\n'.join(('Click: a point of the lock\'s middle line; each gets the width of the circle there.',
-                       '[ ] or F: the width. Ctrl + right drag: the same.',
+                       '[ ] or F: the width. Ctrl + Shift + left drag up / down, or Ctrl + right drag: the same.',
                        'Anchors of other curves selected before: two start a flat lock between them, as wide as they are apart; '
                        'three or more start a volume branch through them all. That first click only starts it.',
                        'Enter: finish the lock. Esc: finish, back to Select.',

@@ -77,7 +77,7 @@ class Stroke:
 
 def anchorOp(shift, ctrl, alt):
     """what a left press of the Brush does (5761, 5768, 5822): 'shrink' (Ctrl+Alt, not orbit), None (Alt alone: the
-    navigation), 'inflate' (Ctrl, with or without Shift), 'smooth' (Shift), 'move'"""
+    navigation), 'inflate' (Ctrl; fork: Shift+Ctrl is the radius drag, brush.maxDragKey, before this), 'smooth' (Shift), 'move'"""
     if ctrl and alt:
         return 'shrink'
     if alt:
