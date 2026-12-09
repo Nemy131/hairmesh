@@ -527,6 +527,63 @@ def crownSymOff(P, k):
     return SYM_OFF
 
 
+def _symCrowns(P):
+    """the symmetric crowns with their pairs, both ways: [(k, {anchor id: its pair's id}, the middle ids)]"""
+    out = []
+    for k in P.crowns():
+        sy = k.p.get('sym')
+        if not sy or not sy.get('on'):
+            continue
+        pm = {}
+        for pr in sy.get('pairs') or []:
+            if len(pr) == 2 and pr[0] != pr[1]:
+                pm[pr[0]] = pr[1]; pm[pr[1]] = pr[0]
+        out.append((k, pm, set(sy.get('mid') or [])))
+    return out
+
+
+def symDeletePartners(P, anchors):
+    """Fork (Nemy131/hairmesh): the anchors a delete takes along on a symmetric crown — the pair of each anchor given
+    (crownSymSync's pairs: either side drives the other, so a delete too; the original's deleteAnchors, 6268, leaves
+    the pair, which then has no mirror). The middle ones have none. Returns the pairs to add, not given, in order."""
+    given = {a.id for a in anchors}
+    out = []; seen = set()
+    for k, pm, _mid in _symCrowns(P):
+        A = {a.id: a for c in P.curves() if c.parent == k.parent or c.id in (k.low, k.part) for a in c.anchors}
+        for a in anchors:
+            o = pm.get(a.id)
+            if o is not None and o not in given and o not in seen and o in A:
+                seen.add(o); out.append(A[o])
+    return out
+
+
+def symDeletePartnerCurves(P, ids):
+    """Fork (Nemy131/hairmesh): the crown curves a delete takes along on a symmetric crown — the mirror of each crown
+    curve given (the one whose own anchors are the pairs of its own: the parting line's, the middle ones and those
+    attached to a connector left out). Returns their ids, not given."""
+    ids = set(ids)
+    out = []
+    for k, pm, mid in _symCrowns(P):
+        part = P.items.get(k.part)
+        shared = mid | ({a.id for a in part.anchors} if part else set())
+        rads = [r['c'] for r in crownCurves(P, k)]
+
+        def own(c):
+            return [a.id for a in c.anchors if a.id not in shared and a.att is None]
+        for c in rads:
+            if c.id not in ids:
+                continue
+            mine = own(c)
+            if not mine or any(i not in pm for i in mine):
+                continue
+            want = {pm[i] for i in mine}
+            for h in rads:
+                if h is not c and h.id not in ids and h.id not in out and set(own(h)) == want:
+                    out.append(h.id)
+                    break
+    return out
+
+
 def _unpaired(P, k, sy):
     """the anchors of crown k's curves that have no pair and are not in the middle (ours, lot 1.1.2: a crown curve
     added after the crown was made symmetric); attached ones follow their connector"""

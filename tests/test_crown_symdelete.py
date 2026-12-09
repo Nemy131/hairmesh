@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Fork (Nemy131/hairmesh): unit tests of deleting on a symmetric crown (core/crowntool.symDeletePartners,
+# symDeletePartnerCurves): the pair of a deleted anchor, the mirror of a deleted crown curve go too. Pure Python, no bpy:
+#   "<Blender 5.3>/5.3/python/bin/python.exe" tests/test_crown_symdelete.py
+# HM_EXAMPLE = the Wolfcut .hairmesh (its crown, made symmetric here).
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from hairmesh.core import crowntool as CT, edit, hairmesh_io as IO  # noqa: E402
+from hairmesh.core.crown import crownCurves                         # noqa: E402
+from hairmesh.core.curves import rebuild_dirty                      # noqa: E402
+from hairmesh.core.selection import Selection                       # noqa: E402
+
+EXAMPLE = os.environ.get('HM_EXAMPLE') or r'D:\work\아무거나\ZN\Stylized HairMesh Creator HTML V1.0.2\Examples\ExampleProject-Wolfcut.hairmesh'
+RESULTS = []
+
+
+def check(name, ok, detail=''):
+    RESULTS.append((bool(ok), name))
+    print('PASS' if ok else 'FAIL', name, '|', detail, flush=True)
+
+
+def fresh(sym=True):
+    P = IO.read_project(EXAMPLE)
+    k = P.crowns()[0]
+    rebuild_dirty(P)
+    if sym:
+        msg = CT.crownMakeSymmetric(P, Selection([], []), k, 1)
+        rebuild_dirty(P)
+        CT.crownSymSync(P)                                          # (the first sync records)
+    return P, k
+
+
+def in_curves(P, aid):
+    return any(a.id == aid for c in P.curves() for a in c.anchors)
+
+
+def pair_map(k):
+    pm = {}
+    for x, y in k.p['sym']['pairs']:
+        pm[x] = y; pm[y] = x
+    return pm
+
+
+def inner_paired(P, k):
+    """(anchor, its pair) of a crown curve, inside it (neither end), off the plane"""
+    pm = pair_map(k)
+    for r in crownCurves(P, k):
+        c = r['c']
+        for a in c.anchors[1:-1]:
+            if a.id in pm and abs(a.pos.x - P.S.center.x) > 1:
+                return c, a, P.anchors.get(pm[a.id]) or next(b for h in P.curves() for b in h.anchors if b.id == pm[a.id])
+    return None
+
+
+def mirrored_ok(P, k):
+    """every pair whose two anchors are still on curves: mirror images across X = center.x"""
+    cx = P.S.center.x; worst = 0.0; half = []
+    A = {a.id: a for c in P.curves() for a in c.anchors}
+    for x, y in k.p['sym']['pairs']:
+        a = A.get(x); b = A.get(y)
+        if (a is None) != (b is None):
+            half.append((x, y))
+        if a is not None and b is not None:
+            worst = max(worst, abs(a.pos.x + b.pos.x - 2 * cx), abs(a.pos.y - b.pos.y), abs(a.pos.z - b.pos.z))
+    return worst, half
+
+
+# ---- the pair of an anchor ----
+P, k = fresh()
+w0, h0 = mirrored_ok(P, k)
+check('대칭 크라운 만든 직후 모든 짝이 거울상', w0 < 1e-6 and not h0, f'{w0:.3g}, half {h0[:3]}')
+got = inner_paired(P, k)
+check('짝이 있는 크라운 커브 내부 앵커 찾음', got is not None)
+c, a, b = got
+add = CT.symDeletePartners(P, [a])
+check('짝 앵커가 함께 삭제 대상', [x.id for x in add] == [b.id], f'{[x.id for x in add]} vs {b.id}')
+check('짝을 둘 다 고르면 더할 것 없음', CT.symDeletePartners(P, [a, b]) == [])
+edit.deleteAnchors(P, [a] + add, False)
+rebuild_dirty(P)
+w1, h1 = mirrored_ok(P, k)
+check('삭제 후 양쪽 앵커 모두 커브에서 빠짐', not in_curves(P, a.id) and not in_curves(P, b.id))
+check('삭제 후 한쪽만 남은 짝 없음, 나머지 거울상 유지', w1 < 1e-6 and not h1, f'{w1:.3g}, half {h1[:3]}')
+unp = CT._unpaired(P, k, k.p['sym'])
+check('삭제로 짝 없는 앵커가 생기지 않음', not unp, str([x.id for x in unp][:5]))
+# the sync after the delete: a remaining pair still drives the other
+pm = pair_map(k)
+A = {x.id: x for h in P.curves() for x in h.anchors}
+x = next(A[i] for i in pm if i in A and pm[i] in A and abs(A[i].pos.x - P.S.center.x) > 1)
+y = A[pm[x.id]]
+x.pos.y += 3.0
+said = []
+CT.crownSymSync(P, said)
+check('삭제 후에도 남은 짝은 이동이 따라감', abs(y.pos.y - x.pos.y) < 1e-9 and not said, f'{x.pos.y} {y.pos.y} {said}')
+
+# ---- keep shape ----
+P, k = fresh()
+c, a, b = inner_paired(P, k)
+edit.deleteAnchors(P, [a] + CT.symDeletePartners(P, [a]), True)
+rebuild_dirty(P)
+w2, h2 = mirrored_ok(P, k)
+mc = next(r['c'] for r in crownCurves(P, k) if r['c'] is not c and any(pm_ in {z.id for z in r['c'].anchors} for pm_ in [pair_map(k).get(z.id) for z in c.anchors] if pm_))
+s1 = sorted((round(2 * P.S.center.x - s.p.x, 3), round(s.p.y, 3), round(s.p.z, 3)) for s in c.samples)
+s2 = sorted((round(s.p.x, 3), round(s.p.y, 3), round(s.p.z, 3)) for s in mc.samples)
+dev = max(abs(p[i] - q[i]) for p, q in zip(s1, s2) for i in range(3)) if len(s1) == len(s2) else float('inf')
+check('Keep Shape: 짝도 삭제, 두 커브가 거울상', not in_curves(P, b.id) and not h2 and dev < 1e-2, f'dev {dev:.3g}')
+
+# ---- the middle (on the plane): no pair ----
+P, k = fresh()
+mid = set(k.p['sym']['mid'])
+part = P.items[k.part]
+ma = next((x for r in crownCurves(P, k) for x in r['c'].anchors if x.id in mid and x not in part.anchors), None) or part.anchors[0]
+check('가운데(대칭면) 앵커는 짝 없음', CT.symDeletePartners(P, [ma]) == [], str(ma.id))
+
+# ---- a crown that is not symmetric: nothing added ----
+P, k = fresh(sym=False)
+cc = crownCurves(P, k)[0]['c']
+check('대칭이 아닌 크라운은 짝 없음', CT.symDeletePartners(P, cc.anchors[1:-1]) == [] and CT.symDeletePartnerCurves(P, [cc.id]) == [])
+
+# ---- a crown curve: its mirror goes too ----
+P, k = fresh()
+c, a, b = inner_paired(P, k)
+mates = CT.symDeletePartnerCurves(P, [c.id])
+mate = next((r['c'] for r in crownCurves(P, k) if any(z.id == b.id for z in r['c'].anchors)), None)
+check('크라운 커브의 거울 커브를 찾음', mate is not None and mates == [mate.id], f'{mates} vs {mate.id if mate else None}')
+check('거울 커브를 둘 다 고르면 더할 것 없음', CT.symDeletePartnerCurves(P, [c.id, mate.id]) == [])
+n0 = len(crownCurves(P, k))
+for i in [c.id] + mates:
+    edit.deleteItem(P, i)
+rebuild_dirty(P)
+w3, h3 = mirrored_ok(P, k)
+check('크라운 커브 삭제 후 양쪽 모두 사라지고 대칭 유지', len(crownCurves(P, k)) == n0 - 2 and not h3 and w3 < 1e-6, f'{n0} -> {len(crownCurves(P, k))}, half {h3[:3]}')
+# every crown curve has exactly one mirror (but those in the middle)
+P, k = fresh()
+rads = crownCurves(P, k)
+seen = {}
+for r in rads:
+    ms = CT.symDeletePartnerCurves(P, [r['c'].id])
+    seen[r['c'].id] = ms
+sym_ok = all(len(v) <= 1 and (not v or seen.get(v[0]) == [cid]) for cid, v in seen.items())
+check('크라운 커브의 거울 관계가 서로 대응', sym_ok and any(seen.values()), str({a_: v for a_, v in list(seen.items())[:6]}))
+
+failed = [n for ok, n in RESULTS if not ok]
+print(f'SUMMARY 통과 {len(RESULTS) - len(failed)} / 실패 {len(failed)}')
+for n in failed:
+    print('  failed:', n)
+sys.exit(1 if failed else 0)

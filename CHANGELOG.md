@@ -1,5 +1,11 @@
 # Changelog
 
+## Unofficial fork (Nemy131/hairmesh), based on 1.2.0
+
+Changes in this modified version, not part of the official HairMesh releases:
+
+- On a symmetric crown, deleting now deletes both sides. Deleting an anchor (Backspace, Delete, X, or "delete, keep shape") also deletes its pair on the other side, so the remaining anchors stay paired and keep moving together. Deleting a crown curve also deletes its mirror curve. The status bar says how many were deleted on the other side. Anchors in the middle (on the plane) and crowns that are not symmetric are not affected. Before, only the selected side went: the pair stayed on the other side with no mirror, as in the web app.
+
 ## 1.2.0
 
 Keys that changed (all of them can still be changed in Edit > Preferences > Add-ons > HairMesh):

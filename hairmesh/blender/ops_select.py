@@ -1026,7 +1026,10 @@ def delete_selection(op, context, keep_shape=False):
     anchors = select.anchors_of(P, sel)
     groups = False
     gone = []
+    pairs = []
     if anchors:
+        pairs = CT.symDeletePartners(P, anchors)                    # (fork: a symmetric crown's pairs go too, either side drives the other)
+        anchors = anchors + pairs
         ids = {a.id for a in anchors}
         had = {c.id: (c.name, sum(1 for x in c.anchors if x.id not in ids)) for a in anchors for c in edit.curvesWith(P, a) if not c.ring}
         touched = edit.deleteAnchors(P, anchors, keep_shape)
@@ -1034,23 +1037,30 @@ def delete_selection(op, context, keep_shape=False):
             op.report({'WARNING'}, "Disc points can't be deleted: use Reset deformations")
             return {'CANCELLED'}
         sel = Selection(touched, [])                                # the edited curves stay selected (4798)
-        msg = f'HairMesh: {len(anchors)} anchor{"s" if len(anchors) > 1 else ""} deleted'
+        n = len(anchors) - len(pairs)
+        msg = f'HairMesh: {n} anchor{"s" if n > 1 else ""} deleted' + (f', and {len(pairs)} on the other side of the symmetric crown' if pairs else '')
         # (lot 1.2a, the owner's decision 15: the original's rule stays — a curve whose every segment left runs along
         # other curves is deleted, 7254; after Separate Zones at an X that is the whole source curve — and now it says so)
         gone = [name for iid, (name, left) in had.items() if iid not in P.items and left >= 2]
     elif sel.items:
         n = 0
         from ..core import groups as G, scene as SC
+        pairs = CT.symDeletePartnerCurves(P, sel.items)            # (fork: the mirror of a symmetric crown's curve goes too)
+        items = list(sel.items) + pairs
         # (1.0.3: shell / even too, deleteItem 876 there; also those inside a group deleted)
-        tips = [it for it in P.items.values() if it.type in ('tip', 'shell', 'even') and any(G.isDescendant(P, it.id, i) for i in sel.items)]
+        tips = [it for it in P.items.values() if it.type in ('tip', 'shell', 'even') and any(G.isDescendant(P, it.id, i) for i in items)]
         tip_curves = [cid for k in tips for cid in SC.evenshell_touch(P, k)]   # (a converted shell: every lock — its rings reach any group's)
         for iid in list(sel.items):
             if iid in P.items:
                 groups = groups or P.items[iid].type == 'group'
                 edit.deleteItem(P, iid); n += 1                     # deleteSelected (8106): every selected item, groups with everything inside
+        mirrored = 0
+        for iid in pairs:                                           # (those a deleted group or crown took along already: not counted)
+            if iid in P.items:
+                edit.deleteItem(P, iid); mirrored += 1
         edit.dropOrphanServiceCurves(P)                             # 1.0.2 (10414): the Hole curves left by walls deleted before
         sel = Selection([], [])
-        msg = f'HairMesh: {n} item{"s" if n > 1 else ""} deleted'
+        msg = f'HairMesh: {n} item{"s" if n > 1 else ""} deleted' + (f', and {mirrored} curve{"s" if mirrored > 1 else ""} on the other side of the symmetric crown' if mirrored else '')
         if tip_curves:                                              # (a Density, Proxy shell or Even loops deleted, 769: S.surfDirty — the locks of its group, scene.evenshell_touch)
             live.touch(root, [i for i in tip_curves if i in P.items])
     else:
