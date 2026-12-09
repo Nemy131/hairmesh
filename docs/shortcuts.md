@@ -121,6 +121,7 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Key | Action |
 |---|---|
 | Shift | Slide Along Curve |
+| Ctrl | Slide Along Its Own Curve (fork) |
 | Alt | Follow Head Surface |
 | Esc | Cancel |
 
@@ -166,7 +167,7 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Key | Action |
 |---|---|
 | LMB Drag | Move the Handle |
-| Ctrl | Uniform Scale |
+| Ctrl | Uniform Scale / Slide Along Its Own Curve (one anchor, fork) |
 | Shift | 0.1 Steps / Slide Along Curve |
 | RMB / Esc | Cancel |
 
