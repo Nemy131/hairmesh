@@ -1029,7 +1029,8 @@ def delete_selection(op, context, keep_shape=False):
     pairs = []
     if anchors:
         pairs, held = CT.symDeletePartners(P, anchors)              # (fork: a symmetric crown's pairs go too, either side drives the other)
-        anchors = anchors + pairs
+        mate = {a.id: b for a, b in pairs}
+        anchors = [x for a in anchors for x in ((a, mate[a.id]) if a.id in mate else (a,))]   # (each pair right after its anchor: Keep Shape takes both sides in the same order)
         ids = {a.id for a in anchors}
         had = {c.id: (c.name, sum(1 for x in c.anchors if x.id not in ids)) for a in anchors for c in edit.curvesWith(P, a) if not c.ring}
         touched = edit.deleteAnchors(P, anchors, keep_shape)

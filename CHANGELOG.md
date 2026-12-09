@@ -4,7 +4,7 @@
 
 Changes in this modified version, not part of the official HairMesh releases:
 
-- On a symmetric crown, deleting now deletes both sides. Deleting an anchor (Backspace, Delete, X, or "delete, keep shape") also deletes its pair on the other side, so the remaining anchors stay paired and keep moving together. Deleting a crown curve also deletes its mirror curve. The status bar and X's question say how many go on the other side. A point of the lower connector whose pair is the root of locks of other groups keeps that pair, so those locks stay on the crown; the status bar says how many were kept. Anchors in the middle (on the plane) and crowns that are not symmetric are not affected. Before, only the selected side went: the pair stayed on the other side with no mirror, as in the web app.
+- On a symmetric crown, deleting now deletes both sides. Deleting an anchor (Backspace, Delete, X, or "delete, keep shape") also deletes its pair on the other side, so the remaining anchors stay paired and keep moving together. Deleting a crown curve also deletes its mirror curve, and deleting the end of a crown curve that is attached to a connector also deletes the same end of the mirror curve. With anchors of both sides selected, "delete, keep shape" treats both curves in the same order, so they still mirror. The status bar and X's question say how many go on the other side. A point of the lower connector whose pair is the root of locks of other groups keeps that pair, so those locks stay on the crown; the status bar says how many were kept. Anchors in the middle (on the plane) and crowns that are not symmetric are not affected. Before, only the selected side went: the pair stayed on the other side with no mirror, as in the web app.
 
 ## 1.2.0
 

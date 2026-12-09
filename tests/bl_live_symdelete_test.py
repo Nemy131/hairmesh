@@ -462,6 +462,7 @@ def gen_crown_case(label, items, anchors, how='BACKSPACE', expect_held=0):
     A = {a.id: a for c in P.curves() for a in c.anchors}
     sel_anchors = [A[i] for i in anchors]
     add, held = CT.symDeletePartners(P, sel_anchors) if anchors else ([], [])
+    add = [b for _a, b in add]
     mates = CT.symDeletePartnerCurves(P, items) if not anchors else []
     check(f'[{label}] 반대쪽 짝 판정', len(held) == expect_held and (add or held or mates), f'add {[x.id for x in add]} held {[x.id for x in held]} curves {mates}')
     owned = crown_owned(P, k)

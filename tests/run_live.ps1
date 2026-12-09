@@ -14,6 +14,7 @@ public static class HmWin { [StructLayout(LayoutKind.Sequential)] public struct 
 '@
 $args0 = @('--factory-startup', '--enable-event-simulate', '--window-geometry', '0', '3240', '1600', '900', '--python', "`"$Test`"")
 $p = Start-Process -FilePath $Blender -ArgumentList $args0 -PassThru -RedirectStandardOutput $Log -RedirectStandardError "$Log.err"
+$null = $p.Handle   # (cached now, or ExitCode reads empty after the exit)
 Write-Output "PID $($p.Id)"
 $prim = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $checked = $false
@@ -35,5 +36,9 @@ while (-not $p.HasExited) {
     if (((Get-Date) - $t0).TotalSeconds -gt $TimeoutSec) { Write-Output "TIMEOUT: killing PID $($p.Id)"; Stop-Process -Id $p.Id -Force; break }
 }
 $p.WaitForExit()
-Write-Output "exit $($p.ExitCode)"
+$code = $p.ExitCode
+Write-Output "exit $code"
 Get-Content $Log -Encoding UTF8 | Select-String '\[LIVE\]|Traceback|Error' | ForEach-Object { $_.Line }
+$summary = Select-String -Path $Log -Encoding UTF8 -Pattern '\[LIVE\] SUMMARY .* 0$' -Quiet
+if ($null -eq $code -or $code -ne 0 -or -not $summary) { exit 1 }   # (killed, timed out, a check failed, or no summary)
+exit 0
