@@ -124,7 +124,7 @@ def addShells(P, sel_items):
         k = addItem(P, 'shell', g.id, {'p': dict(SHELL_DEFAULTS), 'baked': False, 'mask': None})
         k.name = f'Proxy shell {n + 1} ({g.name})'; made.append(k)
     lead = f'{len(made)} proxy shells' if len(made) > 1 else made[0].name
-    return made, f'{lead} — paint the stretch (Ctrl — erase, Shift — lasso, Shift+Ctrl — lasso erase), then Convert to shell'
+    return made, f'{lead} — paint the stretch (Ctrl — erase, Shift — lasso, Shift+Ctrl+Alt — lasso erase; Shift+Ctrl / Shift+Alt + drag — radius / hardness), then Convert to shell'
 
 
 def addSkin(P, sel_items, defaults=None):

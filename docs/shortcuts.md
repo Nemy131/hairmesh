@@ -225,6 +225,8 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | [ / ] | Radius |
 | F | Radius |
 | Shift+F | Hardness |
+| Ctrl+Shift+LMB Drag | Radius |
+| Shift+Alt+LMB Drag | Hardness |
 | Ctrl+RMB Drag | Both |
 | Esc | Exit |
 
@@ -277,7 +279,7 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | LMB | Paint the Stretch |
 | Ctrl | Erase |
 | Shift+LMB Drag | Lasso |
-| Shift+Ctrl / LMB Drag | Lasso Erase |
+| Shift+Ctrl+Alt+LMB Drag | Lasso Erase |
 
 ### Brush: painting: Anchors
 
@@ -341,6 +343,22 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | RMB | Release: Keep Them |
 | Esc | Put Them Back |
 
+### Brush: radius and hardness: Radius (Ctrl+Shift + left drag)
+
+| Key | Action |
+|---|---|
+| Move | Up / Down: Set the Radius |
+| LMB | Release: Keep It |
+| RMB / Esc | Put It Back |
+
+### Brush: radius and hardness: Hardness (Shift+Alt + left drag)
+
+| Key | Action |
+|---|---|
+| Move | Up / Down: Set the Hardness |
+| LMB | Release: Keep It |
+| RMB / Esc | Put It Back |
+
 ### Brush: radius and hardness: Lock Width (F)
 
 | Key | Action |
@@ -358,6 +376,14 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Move | Set the Width |
 | RMB | Release: Keep It |
 | Esc | Put It Back |
+
+### Brush: radius and hardness: Lock Width (Ctrl+Shift + left drag)
+
+| Key | Action |
+|---|---|
+| Move | Up / Down: Set the Width |
+| LMB | Release: Keep It |
+| RMB / Esc | Put It Back |
 
 ### Edges: box
 
