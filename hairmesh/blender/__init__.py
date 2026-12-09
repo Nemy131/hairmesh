@@ -17,9 +17,9 @@ _MENUS = ((bpy.types.TOPBAR_MT_file_import, import_project.menu_func_import),
 def register():
     owner.register()                                                # the owner id Blender stamps on what follows (workspace filter); the filter notice
     props.register()
-    icons.register()                                                # icons/hairmesh.png for the buttons and the pies (bpy.utils.previews)
+    icons.register()                                                # icons/auto.png, selection.png for the buttons (bpy.utils.previews; Fork: the original logo is not used)
     prefs.register()
-    updates.register()                                              # Enable Updates on the preferences page (adds nothing by itself)
+    updates.register()                                              # (Fork: the Updates notice only; no repository is ever added)
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     for menu, fn in _MENUS:

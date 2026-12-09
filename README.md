@@ -1,97 +1,78 @@
-# HairMesh
+# HairMesh (Unofficial Fork)
 
-> **Unofficial fork** (github.com/Nemy131/hairmesh) of HairMesh 1.2.0 by Riel, with these additions: the brushes take
-> 3ds Max's keys for their radius and hardness (Ctrl+Shift / Shift+Alt + drag), Ctrl slides an anchor along its own
-> curve, deleting on a symmetric crown deletes the pair on the other side too, a wall's Shape sliders change every
-> selected wall, and the Crown sub-tool's Dome makes a dome of anchors and curves where the head is clicked (see
-> [CHANGELOG.md](CHANGELOG.md)). Not an official release; please report its problems
-> here, not upstream.
+This repository is an **unofficial fork** of HairMesh 1.2.0, the Blender add-on by Riel for modeling stylized hair
+out of curves and walls. It is not an official HairMesh release, and Riel neither made nor endorses it. The fork is
+maintained at <https://github.com/Nemy131/hairmesh>.
 
-![HairMesh: stylized hair in Blender](docs/img/cover.png)
+## What the fork adds
 
-HairMesh is a port of [Stylized HairMesh Creator](https://catarackta.netlify.app/) by **catarackta** to Blender, made
-with the author's permission. The method and the original application are theirs.
+Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md).
 
-Stylized and anime hair for Blender. Draw curves over a head, stretch walls between them to form locks, and convert
-everything to a clean quad mesh with evenly spread loops.
+- **Slide along the anchor's own curve** (fork.1): hold Ctrl while dragging an anchor.
+- **Symmetric crown deletes** (fork.1): deleting on a symmetric crown removes the mirrored pair as well.
+- **3ds Max brush keys** (fork.2): Ctrl+Shift + drag sets a brush's radius and Shift+Alt + drag its hardness. Because of
+  this, the Shell brush's lasso erase is now Shift+Ctrl+Alt + drag (it was Shift+Ctrl + drag).
+- **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset and Spread from Center change
+  every selected wall (the other wall settings still change the last selected wall only).
+- **Crown Dome** (fork.4): with Click Creates set to Dome, clicking the head adds a dome of anchors and curves that
+  stands just off the surface. Closed curves also stay closed through Apply Symmetry and Duplicate, and a right click
+  on their last stretch inserts an anchor.
+- **Fork housekeeping** (fork.5): no updates through Blender, Blender's built-in icons in place of the HairMesh logo,
+  and paint selection that follows a closed curve across its seam.
 
-![Curves to mesh and Live/Baked](docs/img/overview.gif)
+## Installing
 
-## What it does
+The fork needs Blender 5.1 or newer (its own tests ran on Blender 5.3). It publishes no release files, so you build
+the package yourself from this repository:
 
-- Draw curves on a head, point by point or freehand. Walls stretch between neighboring curves and form locks.
-- Convert the locks to quad meshes. Keep editing the curves after the conversion and convert again: only the changed
-  meshes are rebuilt. Switch the whole project between the curves (Live) and the meshes (Baked).
-- Shape the hair with guides, crowns, junctions, symmetry and modifiers (tube, mask, thickness, twist, noise, curls,
-  fill, density).
-- Work inside Blender: the project lives in the `.blend` file, and `.hairmesh` files import directly.
+1. Download or clone the repository.
+2. In a terminal, from the repository's folder, make an output folder and build into it (the build does not make
+   the folder itself):
 
-Requires Blender 5.1 or later. Current version: 1.2.0.
+   ```
+   mkdir dist
+   blender --command extension build --source-dir hairmesh --output-dir dist
+   ```
 
-What's new in 1.2: attach a curve's end anywhere along another curve, Draw curves whose ends weld or attach as you
-click, F to make walls and E to give a flat lock its thickness, Box and Circle Select only take what you can see, A goes
-round anchors, curves and walls, R and S turn about the median point, and Apply Symmetry keeps attached ends attached.
-Some keys changed: see the [changelog](CHANGELOG.md).
+   This writes `dist/hairmesh-<version>.zip`. If `blender` is not on your PATH, give the full path of the program;
+   in PowerShell a quoted path needs `&` in front, for example
+   `& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --command extension build --source-dir hairmesh --output-dir dist`.
+   (`docs/extensions/` holds the original HairMesh 1.2.0 package, not this fork: do not install that one.)
+3. Install that zip from Blender's preferences: the Get Extensions page has an **Install from Disk…** entry in the
+   menu behind the ⌄ button at its top right.
 
-## Install
+Things to know:
 
-1. Download `hairmesh-<version>.zip` from the [Releases](https://github.com/riel-gab/hairmesh/releases) page.
-2. In Blender, open Edit > Preferences > Get Extensions, open the drop-down menu at the top right, choose
-   **Install from Disk** and pick the zip. Dragging the zip into the Blender window and confirming does the same.
+- The fork keeps the add-on id `hairmesh`. Installed from disk into the same repository (User Default) as a HairMesh
+  1.2.0 installed from disk, it replaces it, and the official zip installed there later replaces the fork. A HairMesh
+  installed from another repository is a separate copy: remove it, so that only one is enabled.
+- Blender does not update the fork. To get a newer build, pull the repository and build and install again.
+- If you once clicked **Enable Updates** in the original HairMesh, its repository is still listed in Get Extensions
+  and keeps offering the official version there; installing from it puts the official HairMesh back. Remove it under
+  Get Extensions > Repositories if you want only the fork; the fork's Updates box points it out.
 
-Blender does not update it by itself: to update, download the new zip and install it the same way, or turn on
-updates once (see [Install](docs/getting-started.md#1-install)).
+## Reporting problems
 
-Updates add the HairMesh repository to Blender, and uninstalling HairMesh leaves it there. To remove it, open
-Edit > Preferences > Get Extensions > Repositories (top right), select HairMesh, click **–** and choose
-**Remove Repository**.
-
-## First steps
-
-1. Select the head mesh. In Object Mode, press **Shift+Alt+H** to turn the tool on, then create a New Project: the
-   active mesh becomes the head.
-2. Press **D** for the HairMesh Menu, **Q** for the sub-tools, **O** for the project's Outliner.
-3. Create a group, pick Draw and click over the head to place a curve. Draw a second one beside it.
-4. Select both curves, press **Shift+right-click** and choose Walls / Lock > Create Wall: the wall between them is a
-   lock.
-5. Press Convert, then Confirm, to turn the locks into a mesh.
-
-The [Getting started](docs/getting-started.md) page walks through it step by step.
-
-The head is a child of the project's root: deleting the root after moving it makes the head jump back, as Blender does
-with any child of a deleted object.
-
-To learn from a finished model, see [Try the example project](docs/getting-started.md#try-the-example-project). The
-example does not ship with the add-on.
+Please report problems with the fork at <https://github.com/Nemy131/hairmesh/issues>, not to the original HairMesh
+project: its author does not support this fork.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): from an empty scene to the first converted lock.
-- [Workflow](docs/workflow.md): curves, walls, conversion, groups, guides, crowns, symmetry and modifiers.
-- [Tools](docs/tools.md): every sub-tool, the menus and the pies.
-- [Shortcuts](docs/shortcuts.md): every key, generated from the code.
-- [Troubleshooting](docs/troubleshooting.md): common problems and how to report a bug.
-
-Found a bug or have an idea? [Open an issue](https://github.com/riel-gab/hairmesh/issues).
+The pages under [`docs/`](docs/) are the original HairMesh documentation. Earlier fork versions added short notes
+and shortcut rows to a few of them (marked "(Fork:)" or "Unofficial fork" where they describe a fork feature);
+otherwise they are as the original wrote them, so their links and instructions (for example on updates) point to the
+original project. What the fork changes is described in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 
-- Original application and method: catarackta, <https://catarackta.netlify.app/>.
-- Port to Blender: Riel.
-
-See [CREDITS.md](CREDITS.md).
+HairMesh ports **Stylized HairMesh Creator** by **catarackta** (<https://catarackta.netlify.app/>) to Blender, and
+HairMesh itself is the work of **Riel**. See [CREDITS.md](CREDITS.md) for the full credits and the permissions given.
 
 ## License
 
-GPL-3.0-or-later ([LICENSE](LICENSE)), with the written permission of the original author. Icons: CC0-1.0.
-
-HairMesh is free. If it helps you, you can leave a tip on [Ko-fi](https://ko-fi.com/rielart).
-
-## Name, logo and documentation
-
-The GPL covers the code, not the HairMesh logo: a fork or a modified version uses another logo, and does not present
-itself as the official version of HairMesh, nor as made or endorsed by Riel. The name comes from the original
-application and will change in version 2.0. See [TRADEMARKS.md](TRADEMARKS.md).
-
-The images, GIFs, videos and texts of the documentation are © Riel, all rights reserved, and separate from the code's
-license; the exceptions are listed in [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
+- Code: GPL-3.0-or-later, see [LICENSE](LICENSE).
+- Documentation and media: see [ASSETS-LICENSE.md](ASSETS-LICENSE.md). This README is the fork maintainer's own text
+  (see the fork note there); the pages under `docs/` are the original's, with the earlier fork versions' additions.
+- Name and logo: see [TRADEMARKS.md](TRADEMARKS.md). The fork does not use the HairMesh logo; it shows Blender's
+  built-in icons instead.
