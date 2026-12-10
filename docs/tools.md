@@ -231,13 +231,14 @@ the other once more, for curves you added on one side.
 For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
 
 - **LMB drag:** the anchors under the circle follow, softer toward its rim.
-- **Shift:** smooth. **Ctrl:** inflate the lock. **Ctrl+Alt:** shrink it.
+- **Shift+Alt:** smooth. **Shift+Ctrl:** inflate the lock. **Ctrl+Alt:** shrink it. (Fork.6: these were Shift and Ctrl.)
 - **Mode**: **Screen** moves everything inside the circle; **Surface** moves only the hair nearest the touched point.
 - **[** and **]** or **F** change the radius, **Shift+F** the hardness, **Ctrl + right drag** both.
-- As in 3ds Max: **Ctrl+Shift + left drag** changes the radius and **Shift+Alt + left drag** the hardness. Drag up for
+- As in 3ds Max: **Ctrl + left drag** changes the radius and **Shift + left drag** the hardness. Drag up for
   bigger or harder, down for smaller or softer; the circle stays where you pressed, and releasing the button keeps the
-  value (**Esc** or the right button puts it back). Nothing is painted. The same keys work in every brush (the Extras',
-  Density, Even Loops, Shell, Extrude / Offset / Glue), and Ctrl+Shift + left drag sets the width in Draw > Lock.
+  value (**Esc** or the right button puts it back). Nothing is painted. (Fork.6: this Brush only. The other brushes
+  (the Extras', Density, Even Loops, Shell, Extrude / Offset / Glue) keep **Ctrl+Shift + left drag** for the radius and
+  **Shift+Alt + left drag** for the hardness, and Ctrl+Shift + left drag sets the width in Draw > Lock.)
   With **Emulate 3 Button Mouse** on (Preferences > Input), Blender may take Alt + left drag as the middle button, so
   Shift+Alt + left drag (and the Shell's Shift+Ctrl+Alt lasso erase) may not reach the brush: use Shift+F then.
 

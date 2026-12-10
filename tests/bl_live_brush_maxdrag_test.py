@@ -115,7 +115,8 @@ def bp():
     return wm.hairmesh_brush
 
 
-KEYS = {'radius': (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl')), 'hardness': (('LEFT_SHIFT', 'shift'), ('LEFT_ALT', 'alt')),
+KEYS = {'a_radius': (('LEFT_CTRL', 'ctrl'),), 'a_hardness': (('LEFT_SHIFT', 'shift'),),   # (fork.6: the anchor Brush)
+        'radius': (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl')), 'hardness': (('LEFT_SHIFT', 'shift'), ('LEFT_ALT', 'alt')),
         'lasso_erase': (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl'), ('LEFT_ALT', 'alt'))}
 
 
@@ -152,7 +153,7 @@ def max_drag(x, y, which, dy, end='release', probe=None):
     mods_up(x, y + dy, which); yield from wait(3)
 
 
-def max_checks(label, x, y, kind_keys):
+def max_checks(label, x, y, kind_keys, rk='radius', hk='hardness'):
     """the radius and hardness drags in the running session; kind_keys: the status bar's keys when idle"""
     BRU = m('blender.brush'); MK = m('blender.modal_keys'); BR = m('core.brush')
     o = op(); ui = o.ui
@@ -164,9 +165,9 @@ def max_checks(label, x, y, kind_keys):
     def probe_r():
         a = op().adjust
         seen['r'] = (None if a is None else a['what'], None if a is None else a.get('centre'), op().stroke, MK._keys[0], bp().brush_radius, bp().brush_hardness)
-    yield from max_drag(x, y, 'radius', 40, probe=probe_r)
+    yield from max_drag(x, y, rk, 40, probe=probe_r)
     what, centre, stroke, keys, r_mid, h_mid = seen['r']
-    check(f'{label}: Ctrl+Shift+LMB 드래그 = 반경 조절 상태', what == 'max_radius' and stroke is None, f'adjust {what}, stroke {stroke}')
+    check(f'{label}: {rk} LMB 드래그 = 반경 조절 상태', what == 'max_radius' and stroke is None, f'adjust {what}, stroke {stroke}')
     check(f'{label}: 원은 누른 자리에 고정', centre == (x, y), f'{centre}')
     check(f'{label}: 드래그 중 상태 표시줄 = 반경 드래그 키', keys == BRU.ADJUST_KEYS['max_radius'], f'{keys}')
     exp = BR.maxRadius(70, 40 / ui)
@@ -176,22 +177,22 @@ def max_checks(label, x, y, kind_keys):
     check(f'{label}: 반경 조절은 칠하지 않음(프로젝트 그대로)', text_sig() == sig)
 
     r1 = bp().brush_radius
-    yield from max_drag(x, y, 'radius', -30, end='esc')
+    yield from max_drag(x, y, rk, -30, end='esc')
     check(f'{label}: 반경 드래그 Esc → 되돌림', bp().brush_radius == r1 and op() is not None and op().adjust is None, f'{bp().brush_radius} (기대 {r1}), 세션 {op() is not None}')
-    yield from max_drag(x, y, 'radius', -30, end='rmb')
+    yield from max_drag(x, y, rk, -30, end='rmb')
     check(f'{label}: 반경 드래그 우클릭 → 되돌림', bp().brush_radius == r1 and op().adjust is None, f'{bp().brush_radius} (기대 {r1})')
 
     def probe_h():
         a = op().adjust
         seen['h'] = (None if a is None else a['what'], op().stroke, bp().brush_radius, bp().brush_hardness)
-    yield from max_drag(x, y, 'hardness', 50, probe=probe_h)
+    yield from max_drag(x, y, hk, 50, probe=probe_h)
     what, stroke, r_mid, h_mid = seen['h']
     exp_h = BR.maxHardness(0.3, 50 / ui)
-    check(f'{label}: Shift+Alt+LMB 드래그 = 경도 조절 상태', what == 'max_hardness' and stroke is None, f'adjust {what}, stroke {stroke}')
+    check(f'{label}: {hk} LMB 드래그 = 경도 조절 상태', what == 'max_hardness' and stroke is None, f'adjust {what}, stroke {stroke}')
     check(f'{label}: 위로 50 px → 경도 {exp_h:.3f}, 반경 그대로', abs(h_mid - exp_h) < 1e-6 and r_mid == r1, f'경도 {h_mid:.3f}, 반경 {r_mid}')
     check(f'{label}: 놓으면 경도 유지', abs(bp().brush_hardness - exp_h) < 1e-6 and op().adjust is None)
     h1 = bp().brush_hardness
-    yield from max_drag(x, y, 'hardness', -40, end='esc')
+    yield from max_drag(x, y, hk, -40, end='esc')
     check(f'{label}: 경도 드래그 Esc → 되돌림', abs(bp().brush_hardness - h1) < 1e-6 and op().adjust is None, f'{bp().brush_hardness:.3f} (기대 {h1:.3f})')
     check(f'{label}: 두 드래그 모두 칠하지 않음', text_sig() == sig)
 
@@ -274,14 +275,19 @@ def gen_main():
             bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind='ANCHOR')
         yield from wait(5)
     if check('앵커 Brush 세션 실행', BRU.running('ANCHOR') is not None):
-        yield from max_checks('앵커', x, y, BRU.PAINT_KEYS['ANCHOR'] + BRU.BRUSH_KEYS)
+        yield from max_checks('앵커', x, y, BRU.PAINT_KEYS['ANCHOR'] + BRU.ANCHOR_BRUSH_KEYS, 'a_radius', 'a_hardness')   # (fork.6: Ctrl / Shift alone)
         yield from old_keys('앵커', x, y)
-        for name, keys, want in (('LMB', (), 'move'), ('Shift', (('LEFT_SHIFT', 'shift'),), 'smooth'), ('Ctrl', (('LEFT_CTRL', 'ctrl'),), 'inflate'),
+        for name, keys, want in (('LMB', (), 'move'), ('Shift+Alt', (('LEFT_SHIFT', 'shift'), ('LEFT_ALT', 'alt')), 'smooth'),
+                                 ('Shift+Ctrl', (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl')), 'inflate'),
                                  ('Ctrl+Alt', (('LEFT_CTRL', 'ctrl'), ('LEFT_ALT', 'alt')), 'shrink'),
                                  ('Ctrl+Shift+Alt', (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl'), ('LEFT_ALT', 'alt')), 'shrink')):
             f = {}
             yield from press_op(x, y, f, keys)
-            check(f'앵커: {name}+LMB = {want}(기존)', f['op'] == (want, False) and f['adjust'] is None, f'{f}')
+            check(f'앵커: {name}+LMB = {want}(fork.6)', f['op'] == (want, False) and f['adjust'] is None, f'{f}')
+        for name, keys, want in (('Ctrl', (('LEFT_CTRL', 'ctrl'),), 'max_radius'), ('Shift', (('LEFT_SHIFT', 'shift'),), 'max_hardness')):
+            f = {}
+            yield from press_op(x, y, f, keys)
+            check(f'앵커: {name}+LMB = 칠하지 않고 {want}(fork.6)', f['op'] is None and f['adjust'] == want, f'{f}')
     hm.subtool = 'SELECT'
     yield from wait(10)
 
