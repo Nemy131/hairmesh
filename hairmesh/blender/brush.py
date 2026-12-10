@@ -17,6 +17,8 @@ press's operation) and the painting functions of the core; here: the circle (gpu
   Shift+Ctrl / Shift+Alt + LMB drag  fork: 3ds Max's brush keys (core/brush.py maxDragKey): up = bigger / harder, the
       circle stays where the button went down, the release keeps it, RMB or Esc puts it back. The Shell's lasso erasing
       moved to Shift+Ctrl+Alt + drag; the Lock width (Draw > Lock) takes Shift+Ctrl + drag too
+  Ctrl / Shift + LMB drag  fork.6, the anchor Brush only (core/brush.py anchorDragKey, the owner's 3ds Max keys): the
+      radius / the hardness, the same drag; its inflate moved to Shift+Ctrl, its smoothing to Shift+Alt
   Esc  ends the brush (as its toggle button); Shift+RMB is the pie; navigation and every other key pass through
 
 The keys exist only while the session runs (D4.4: outside it `[` `]` are Blender's / MACHIN3tools', F the
@@ -56,10 +58,11 @@ HINTS = {
     'TIP': 'LMB paints where the density works, Ctrl erases, Shift smooths',
     'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
     'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + Alt + drag erases inside it',
-    'ANCHOR': 'LMB drags the anchors under the circle, Shift smooths, Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors'}
+    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors'}
 UNDO = {'ANCHOR': 'HairMesh Brush'}
 MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
 MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
+ANCHOR_KEYS_HINT = '[ ] or F radius · Shift+F hardness · Ctrl + left drag up / down radius · Shift + left drag up / down hardness · Ctrl + right drag both · Esc ends'   # (fork.6)
 KEYS_HINT = '[ ] or F radius · Shift+F hardness · Ctrl+Shift + left drag up / down radius · Shift+Alt + left drag up / down hardness · Ctrl + right drag both · Esc ends'
 PAINT_KEYS = {'MASK': ((('LMB',), 'Paint the Mask'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
               'THICK': ((('LMB',), 'Paint the Intensity'), (('Ctrl',), 'Inverted'), (('Ctrl', 'Alt'), 'Erase'), (('Shift',), 'Smooth')),
@@ -67,9 +70,11 @@ PAINT_KEYS = {'MASK': ((('LMB',), 'Paint the Mask'), (('Ctrl',), 'Erase'), (('Sh
               'TIP': ((('LMB',), 'Paint the Density'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
               'EVEN': ((('LMB',), 'Paint Even Loops'), (('Ctrl',), 'Erase'), (('Shift',), 'Smooth')),
               'SHELL': ((('LMB',), 'Paint the Stretch'), (('Ctrl',), 'Erase'), (('Shift', 'LMB Drag'), 'Lasso'), (('Shift', 'Ctrl', 'Alt', 'LMB Drag'), 'Lasso Erase')),
-              'ANCHOR': ((('LMB',), 'Drag the Anchors'), (('Shift',), 'Smooth'), (('Ctrl',), 'Inflate'), (('Ctrl', 'Alt'), 'Shrink'))}
+              'ANCHOR': ((('LMB',), 'Drag the Anchors'), (('Shift', 'Alt'), 'Smooth'), (('Shift', 'Ctrl'), 'Inflate'), (('Ctrl', 'Alt'), 'Shrink'))}
 BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hardness'), (('Ctrl', 'Shift', 'LMB Drag'), 'Radius'), (('Shift', 'Alt', 'LMB Drag'), 'Hardness'),
               (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))
+ANCHOR_BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hardness'), (('Ctrl', 'LMB Drag'), 'Radius'), (('Shift', 'LMB Drag'), 'Hardness'),
+                     (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))   # (fork.6: the anchor Brush's own drags, core/brush.py anchorDragKey)
 RADIAL_KEYS = ((('Ctrl',), 'Snap'), (('Shift',), 'Precision'), (('LMB', 'Enter'), 'Keep It'), (('RMB', 'Esc'), 'Put It Back'))
 MAX_DRAG_KEYS = ((('LMB',), 'Release: Keep It'), (('RMB', 'Esc'), 'Put It Back'))   # (fork: 3ds Max's Shift+Ctrl / Shift+Alt + LMB drag)
 ADJUST_KEYS = {'radius': ((('Move',), 'Set the Radius'), *RADIAL_KEYS),
@@ -406,7 +411,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if properties.kind == 'LOCK':
             return 'Show the width of the next point of a flat lock at the cursor: [ ] or F set it, Ctrl+Shift + left drag up / down or Ctrl + right drag too'
         if properties.kind == 'ANCHOR':
-            return 'Shape the curves with the Brush: ' + HINTS['ANCHOR'] + '. ' + KEYS_HINT
+            return 'Shape the curves with the Brush: ' + HINTS['ANCHOR'] + '. ' + ANCHOR_KEYS_HINT
         if properties.kind == 'TIP':
             return 'Paint with the Density Brush: ' + HINTS['TIP'] + '. With Density modifiers selected only their locks are painted. ' + through_hint(context, 'TIP') + KEYS_HINT
         if properties.kind == 'EVEN':
@@ -512,7 +517,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return
         k = self.kind if self.kind in ('TIP', 'EVEN', 'SHELL', 'ANCHOR') else props(context).brush_weight_kind
         name = {'TIP': 'Density ', 'EVEN': 'Even Loops ', 'SHELL': 'Shell ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
-        live.header(context.area or self.area, f'HairMesh {name}Brush ({self.values(context)})', PAINT_KEYS[k] + BRUSH_KEYS)
+        live.header(context.area or self.area, f'HairMesh {name}Brush ({self.values(context)})', PAINT_KEYS[k] + (ANCHOR_BRUSH_KEYS if k == 'ANCHOR' else BRUSH_KEYS))
 
     def values(self, context):
         bp = props(context)
@@ -623,7 +628,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             if v in {'PRESS', 'DOUBLE_CLICK'}:
                 if over_ui(context, event) or event.oskey:
                     return {'PASS_THROUGH'}
-                what = BR.maxDragKey(event.shift, event.ctrl, event.alt, event.oskey)
+                what = (BR.anchorDragKey if self.kind == 'ANCHOR' else BR.maxDragKey)(event.shift, event.ctrl, event.alt, event.oskey)   # (fork.6: the anchor Brush, Ctrl / Shift alone)
                 if what is not None and self.stroke is None:        # (fork: 3ds Max's Shift+Ctrl / Shift+Alt + drag, no stroke; a stroke left
                                                                     # without its release — the button let go outside the window — is replaced as before)
                     return self._max_drag(context, event, what)
@@ -808,7 +813,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if self.kind == 'RIB':
             return BR.weightPress('thick' if props().brush_rib_kind == 'OFF' else 'mask', event.ctrl, event.alt)   # (7551: Alt is navigation, Ctrl+Alt erases an Offset)
         if self.kind == 'ANCHOR':
-            return AB.anchorOp(event.shift, event.ctrl, event.alt) is not None   # (Ctrl+Alt shrinks; Alt alone is Blender's)
+            return AB.anchorOp(event.shift, event.ctrl, event.alt) is not None   # (Ctrl+Alt shrinks; Alt alone is Blender's; fork.6: Ctrl or Shift alone are the drags)
         if self.kind == 'SHELL':
             return BR.shellPress(event.shift, event.ctrl, event.alt)   # (fork: Shift+Ctrl+Alt, the lasso erasing)
         if self.kind in MASK_KINDS:
@@ -1205,11 +1210,11 @@ def _end_tip(op, context, root, P, stroke):
 # ---- 4.9: the anchor brush (core/anchorbrush.py) ----
 
 ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer towards its rim.',
-                         'Shift + LMB drag: smooth them.',
-                         'Ctrl + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
+                         'Shift + Alt + LMB drag: smooth them.',
+                         'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
                          'With curves or a NURBS disc selected, only their anchors.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
-                         'Ctrl + Shift + LMB drag up / down: the radius. Shift + Alt + LMB drag up / down: the hardness (as in 3ds Max).',
+                         'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
 
 

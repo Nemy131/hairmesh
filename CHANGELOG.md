@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0+fork.6 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.5 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **3ds Max keys in the Brush sub-tool.** In the anchor Brush (Draw > Brush, M), **Ctrl + left drag** up / down sets
+  the radius and **Shift + left drag** up / down the hardness, as the owner's 3ds Max does. The circle stays where the
+  button went down, releasing keeps the value, and Esc or the right button puts it back. Nothing is painted.
+- Because of this, the Brush's **inflate** moves from Ctrl + drag to **Shift+Ctrl + drag**, and its **smoothing** from
+  Shift + drag to **Shift+Alt + drag**. Ctrl+Alt + drag still shrinks.
+- Only the Brush sub-tool changes. The Extras' brushes, Density, Even Loops, Shell, Extrude / Offset / Glue and the
+  Draw > Lock width keep the fork.2 keys (Ctrl+Shift / Shift+Alt + left drag).
+
 ## 1.2.0+fork.5 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.4 (below, in their own sections) and the fixes in this entry. It installs over HairMesh 1.2.0 (same id).

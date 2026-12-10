@@ -12,6 +12,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **Symmetric crown deletes** (fork.1): deleting on a symmetric crown removes the mirrored pair as well.
 - **3ds Max brush keys** (fork.2): Ctrl+Shift + drag sets a brush's radius and Shift+Alt + drag its hardness. Because of
   this, the Shell brush's lasso erase is now Shift+Ctrl+Alt + drag (it was Shift+Ctrl + drag).
+- **3ds Max keys in the Brush sub-tool** (fork.6): in the anchor Brush, Ctrl + drag sets the radius and Shift + drag
+  the hardness. Its inflate moves to Shift+Ctrl + drag and its smoothing to Shift+Alt + drag. The other brushes keep
+  the fork.2 keys.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset and Spread from Center change
   every selected wall (the other wall settings still change the last selected wall only).
 - **Crown Dome** (fork.4): with Click Creates set to Dome, clicking the head adds a dome of anchors and curves that
