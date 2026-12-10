@@ -226,8 +226,8 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | [ / ] | Radius |
 | F | Radius |
 | Shift+F | Hardness |
-| Ctrl+Shift+LMB Drag | Radius |
-| Shift+Alt+LMB Drag | Hardness |
+| Ctrl+Shift+LMB Drag | Radius (the Brush sub-tool: Ctrl+LMB Drag) |
+| Shift+Alt+LMB Drag | Hardness (the Brush sub-tool: Shift+LMB Drag) |
 | Ctrl+RMB Drag | Both |
 | Esc | Exit |
 
@@ -287,9 +287,11 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Key | Action |
 |---|---|
 | LMB | Drag the Anchors |
-| Shift | Smooth |
-| Ctrl | Inflate |
+| Shift+Alt | Smooth |
+| Shift+Ctrl | Inflate |
 | Ctrl+Alt | Shrink |
+| Ctrl+LMB Drag | Radius |
+| Shift+LMB Drag | Hardness |
 
 ### Brush: painting: Extrude
 

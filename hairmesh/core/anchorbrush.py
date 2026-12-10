@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Riel
 # Ported from Stylized HairMesh Creator 1.0.3 by catarackta (https://catarackta.netlify.app/), used with the author's permission.
 """Lot 4.9, item M: the anchor brush (S.tool 'brush'), pure Python: what the press captures (Screen or Surface), a move of
-the stroke (the plain drag, Shift's smoothing, Ctrl's inflate and Ctrl+Alt's shrink). The projection, the cursor's ray and
+the stroke (the plain drag, Shift+Alt's smoothing, Shift+Ctrl's inflate and Ctrl+Alt's shrink; fork.6 keys). The projection, the cursor's ray and
 what the cursor touches come in a BrushView, so the same code runs with the camera the harness recorded and with a 3D
 View (blender/brush.py: the session, the circle, the undo step per stroke). Line numbers refer to
 reference/hair-modeler.clean.html, 1.0.1.
@@ -76,15 +76,19 @@ class Stroke:
 
 
 def anchorOp(shift, ctrl, alt):
-    """what a left press of the Brush does (5761, 5768, 5822): 'shrink' (Ctrl+Alt, not orbit), None (Alt alone: the
-    navigation), 'inflate' (Ctrl; fork: Shift+Ctrl is the radius drag, brush.maxDragKey, before this), 'smooth' (Shift), 'move'"""
+    """what a left press of the Brush does (5761, 5768, 5822): 'shrink' (Ctrl+Alt, not orbit), 'move' (no key).
+    Fork.6 (the owner's 3ds Max keys, brush.anchorDragKey, checked before this): Ctrl alone drags the radius and Shift
+    alone the hardness, so 'inflate' is Shift+Ctrl and 'smooth' Shift+Alt; None for Alt alone (the navigation) and for
+    Ctrl or Shift alone (the drags)"""
     if ctrl and alt:
         return 'shrink'
-    if alt:
-        return None
-    if ctrl:
+    if shift and ctrl:
         return 'inflate'
-    return 'smooth' if shift else 'move'
+    if shift and alt:
+        return 'smooth'
+    if alt or ctrl or shift:
+        return None
+    return 'move'
 
 
 def brushAnchors(P, sel_items, anchor_list):
