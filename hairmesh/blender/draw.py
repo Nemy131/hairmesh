@@ -1429,6 +1429,13 @@ def _draw():
             _draw_dots(region, lw, [(attach_dot, ATTACH_DOT)])
         except Exception:                                           # (a backend without the anchors' sprite shader: no dot, the rest drawn)
             pass
+    try:                                                            # Fork (Nemy131/hairmesh): the Bezier handles of the selected anchors (handles.py)
+        from . import handles as handlesmod
+        handlesmod.draw(ctx, root, P, sel_now, region, lw, _draw_dots)
+    except Exception as e:                                          # (never take the curves and anchors down)
+        errorlog.record('draw: anchor handles')
+        if not _outline_error:
+            _outline_error.append(repr(e)); print('HairMesh anchor handles:', repr(e))
     if edge_lines:
         _draw_edges(edge_lines, root, ctx.region_data, region, lw)
     if dome_lines:

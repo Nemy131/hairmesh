@@ -105,6 +105,11 @@ def weld_choice(P, a, b):
 
 def weldInto(P, a, b):
     # port of weldInto (hair-modeler.clean.html:4952): replace anchor a by anchor b in every curve (b becomes the shared one)
+    from .handleedit import can_edit, freeze                        # fork: handles edited by hand are offsets for smoothness 1:
+    if a.man and not b.man and can_edit(P, b):                      # b frozen as it is first (its own curves keep their shape), at 1
+        freeze(P, b)
+    elif b.man and not a.man and can_edit(P, a):                    # (and the other way: a's curves keep their handles at b)
+        freeze(P, a)
     for c in P.curves():
         ch = False
         for k in range(len(c.anchors)):
@@ -158,8 +163,9 @@ def extendYBranches(P, J):
 
 
 def recalcSilent(P, cs):
-    # port of recalcSilent (hair-modeler.clean.html:7273): handles recalculated without the undo step / toast
-    autoHandles(P, list(dict.fromkeys(a for c in cs if c is not None for a in c.anchors)))
+    # port of recalcSilent (hair-modeler.clean.html:7273): handles recalculated without the undo step / toast. Fork:
+    # anchors whose handles were edited by hand keep them (only Recalculate Handles makes them automatic, core/handleedit.py)
+    autoHandles(P, list(dict.fromkeys(a for c in cs if c is not None for a in c.anchors if not a.man)))
 
 
 def weld(P, a, b, before=None):
@@ -265,7 +271,7 @@ def unweldAnchor(P, a, sel_items):
     keep = sel[1:] if len(sel) == len(users) else sel               # all users selected -> the first keeps the old one
     made = []
     for c in keep:
-        n = newAnchor(P, a.pos); n.smooth = a.smooth; made.append(n)
+        n = newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man; made.append(n)
         c.anchors = [n if x is a else x for x in c.anchors]
         o = c.ovr.get(a.id)
         if o is not None:

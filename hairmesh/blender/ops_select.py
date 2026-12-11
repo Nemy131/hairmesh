@@ -36,10 +36,10 @@ from math import ceil, hypot
 import bpy
 from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty
 
-from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, ownslide as OS, weld as W
+from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, handleedit as HE, ownslide as OS, weld as W
 from ..core.selection import Selection
 from ..core.vec3 import V3
-from . import draw as drawmod, live, modal_keys, owner, pick, pointer, select, session, slow
+from . import draw as drawmod, handles as handlesmod, live, modal_keys, owner, pick, pointer, select, session, slow
 from .coords import f32
 from .ops_draw import NAV_EVENTS, head_visible, model_cam, model_ray
 
@@ -61,6 +61,9 @@ SLIDE_KEYS = ((('LMB Drag',), 'Slide Along the Connector'), (('Ctrl',), 'Click: 
 SLIDE_KEYS_CURVE = ((('LMB Drag',), 'Slide Along the Curve'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))   # (lot 1.4c: an end attached to any curve)
 SMOOTH_KEYS = ((('B + LMB Drag',), 'Smoothness'), (('B',), 'Release: Confirm'))
 CIRCLE_KEYS = ((('LMB',), 'Select'), (('Shift', 'LMB'), 'Deselect'), (('Wheel', '+', '-'), 'Radius'), (('MMB',), 'Navigate'), (('RMB', 'Esc'), 'Exit'))
+HANDLE_HEADER = 'HairMesh: Moving the Handle (Aligned)'            # fork: a Bezier handle of a selected anchor (core/handleedit.py)
+HANDLE_CORNER = 'HairMesh: Moving the Handle (Corner: This Side Only)'
+HANDLE_KEYS = ((('Shift',), 'Corner: This Side Only'), (('Esc',), 'Cancel'))
 CURVE_CLICK = None                                                  # the first click of a double click on a curve (3.8d): {'curve', 'before', 'xy', 'root', 't'}
 
 
@@ -462,6 +465,9 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         x, y = event.mouse_region_x, event.mouse_region_y
         sel = select.load(hm).prune(v.P)
         a = pick.pick_anchor(v.anchors(sel), v.project, x, y, v.px(PICK_ANCHOR_PX))
+        hd = handlesmod.pick(v, sel, x, y, a) if not event.ctrl and context.mode == 'OBJECT' else None
+        if hd is not None:                                          # fork: a Bezier handle of a selected anchor (core/handleedit.py)
+            return self._handle_start(context, event, hd)
         if a is None and hm.subtool == 'CROWN' and not event.ctrl:
             return {'PASS_THROUGH'}                                 # (4.3: in Crown an anchor, or Ctrl + drag painting curves (5841), is the Select's; elsewhere hairmesh.crown_tool)
         if a is not None:
@@ -571,6 +577,8 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
                 self._slide_restore()
             elif mode == 'drag':
                 self._drag_restore()
+            elif mode == 'handle':
+                self._handle_restore()
         except Exception:
             pass
         try:
@@ -579,6 +587,8 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             pass
 
     def _modal(self, context, event):
+        if self.mode == 'handle':
+            return self._handle_modal(context, event)
         if event.type == 'MOUSEMOVE':
             x, y = event.mouse_region_x, event.mouse_region_y
             if self.mode == 'slide':
@@ -702,6 +712,78 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             return _finish_edit(context, v.root, P, self.report, f'Anchor unwelded ({a.id})')
         sel.click_anchor(a.id, False, True)                         # (a Ctrl click toggles the anchor)
         select.store(context.scene.hairmesh, sel); context.area.tag_redraw()
+        return {'FINISHED'}
+
+    # ---- fork: dragging a Bezier handle of a selected anchor (core/handleedit.py) ----
+    def _handle_start(self, context, event, hd):
+        v = self.view; P = v.P
+        self.mode = 'handle'
+        self.hsync0 = CT.syncSnapshot(P)                            # (what the crown's frame step moves meanwhile: the anchors attached to a reshaped curve)
+        self.hstate = HE.begin(P, hd)                               # (the anchor frozen: every handle at it as it is, Esc puts it back)
+        self.hpress = (event.mouse_region_x, event.mouse_region_y); self.hfree = False
+        self.threshold = drag_threshold(context)
+        self.hplane = (hd.pos.clone(), v.cam())
+        self.hhit0 = edit.planeHit(v.ray(event), hd.pos, self.hplane[1])
+        self.htarget = None
+        handlesmod.dragging = (hd.a.id, hd.nb.id)
+        context.window_manager.modal_handler_add(self)
+        live.header(context.area, HANDLE_CORNER if event.shift else HANDLE_HEADER, HANDLE_KEYS)
+        context.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+    def _handle_move(self, context, event, corner=None):
+        v = self.view; ref, n = self.hplane
+        corner = event.shift if corner is None else corner
+        if event.type == 'MOUSEMOVE':
+            if not self.hfree:                                      # (past Blender's drag threshold only: a click that wobbles moves nothing)
+                px, py = self.hpress
+                if abs(event.mouse_region_x - px) <= self.threshold and abs(event.mouse_region_y - py) <= self.threshold:
+                    return
+                self.hfree = True
+            h = edit.planeHit(v.ray(event), ref, n)
+            if h is None or self.hhit0 is None:
+                return
+            self.htarget = ref.clone().add(h.sub(self.hhit0))
+        if self.htarget is None:
+            return
+        HE.drag(v.P, self.hstate, self.htarget, corner=corner)
+        live.header(context.area, HANDLE_CORNER if corner else HANDLE_HEADER, HANDLE_KEYS)
+        live.schedule(v.root.name)                                  # (the live walls follow, as an anchor drag)
+        context.area.tag_redraw()
+
+    def _handle_modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            self._handle_move(context, event)                       # (Shift read at every move: aligned / corner, from the press's offsets)
+            return {'RUNNING_MODAL'}
+        if event.type in {'LEFT_SHIFT', 'RIGHT_SHIFT'} and event.value in {'PRESS', 'RELEASE'}:
+            self._handle_move(context, event, corner=event.value == 'PRESS')   # (at once, the key's own state)
+            return {'RUNNING_MODAL'}
+        if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+            return self._handle_end(context)
+        if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
+            return self._handle_end(context, cancel=True)
+        if event.type in NAV_EVENTS:
+            return {'PASS_THROUGH'}
+        return {'RUNNING_MODAL'}
+
+    def _handle_restore(self):
+        handlesmod.dragging = None
+        st = getattr(self, 'hstate', None)
+        if st is not None:
+            HE.restore(self.view.P, st)
+            CT.syncRestore(self.view.P, self.hsync0)
+
+    def _handle_end(self, context, cancel=False):
+        v = self.view; st = self.hstate
+        live.header(context.area, None)
+        if cancel or not st.moved:                                  # (a click on a handle that moved nothing changes nothing: not even the freeze)
+            self._handle_restore()
+            live.update(context, v.root, commit=False) if cancel else live.cancel(v.root.name)
+            context.area.tag_redraw()
+            return {'CANCELLED'}                                    # (a click that moved nothing: no undo step either)
+        handlesmod.dragging = None
+        session.save_project(v.root, v.P); live.update(context, v.root)   # (one undo step)
+        context.area.tag_redraw()
         return {'FINISHED'}
 
     def _cancel(self, context):

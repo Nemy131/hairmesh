@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.0+fork.9 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.8 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Edit an anchor's Bezier handles in the viewport.** In the Select sub-tool (and Crown), the selected anchors show
+  their handles: a line from the anchor to a dot for each neighbouring anchor (white: automatic; orange: edited by
+  hand). Drag a dot to change the handle's direction and length.
+  - **Aligned** (default, 3ds Max's Bezier): the handle on the other side turns to stay on one line, keeping its
+    length. **Shift** while dragging (Max's Bezier Corner) moves only the dragged handle, which makes a corner; Shift
+    can be pressed and let go during the drag.
+  - **Esc** or the right button puts everything back. A click on a dot that moves nothing changes nothing.
+- **Edited handles stay as they are.** The first drag freezes the anchor: every handle it has keeps its place (the
+  shape does not change), and from then on moving or rotating the anchor carries its handles with it. **Smoothness**
+  (B + drag, the slider) leaves that anchor at 1, and the curve's **Roundness** and **Smoothing** do not change its
+  handles. **Recalculate Handles** makes it automatic again. A weld or a join that recalculates the handles around
+  it leaves such an anchor as it is. Edits that keep the curve's shape by refitting the handles next to them (Delete
+  Anchors, Keep Shape on a neighbour, inserting an anchor next to it, Ctrl-sliding it along its curve) still rewrite
+  them, as they rewrite any frozen handle.
+- A handle of length 0 (an anchor with Smoothness 0, a sharp corner) lies on its anchor and cannot be grabbed: raise
+  the Smoothness first. A click on a dot that does not pass Blender's drag threshold changes nothing.
+- **Curves that share the anchor.** Each handle belongs to the stretch from the anchor to one neighbour. Curves welded
+  along that stretch get the same handle, so they stay one curve. At a Y junction the curve passing through and the
+  branch ending there have their own handles (dragging the passing curve's handle does not turn the branch's). Where welded curves part, the aligned drag also keeps the other curve
+  smooth through the anchor. On a closed curve the first and last anchors have two handles as any other.
+- **Symmetric crowns.** On a symmetric crown, the mirrored anchor gets the mirrored handles. An anchor on the middle
+  line has no mirror, so its handles are not copied.
+- Not editable here: the points of a NURBS disc, the crown connectors, and junction and edge curves (they follow the
+  curves they run along). Only the handles of up to 100 selected anchors are shown.
+- **Files.** An edited anchor is saved with Smoothness 1 and its handles as frozen handles, which HairMesh 1.2.0
+  reads too, so the shape is the same there. The mark that keeps Smoothness off it is a new key that 1.2.0 ignores: in
+  1.2.0 its Smoothness can be changed again.
+- Live walls and Convert use the curves as drawn, so they follow the edited handles.
+
 ## 1.2.0+fork.8 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.7 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
