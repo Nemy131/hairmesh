@@ -123,6 +123,8 @@ def weldInto(P, a, b):
         if ch:
             c.anchors = [x for k, x in enumerate(c.anchors) if k == 0 or c.anchors[k - 1] is not x]
     P.anchors.pop(a.id, None)                                       # no curve uses a any more (the file only holds the anchors curves use)
+    from .patches import fixPatches                                 # fork.14: follow anchor a -> b in patch sides
+    fixPatches(P, amap={a.id: b.id})
     P.gen += 1
 
 
@@ -242,6 +244,8 @@ def joinCurves(P, a, b):
     _dropDuplicateWalls(P)
     recalcSilent(P, [ce])                                           # a clean curve through the joint
     ce.dirty = True; markAnchorsDirty(P, ce.anchors)
+    from .patches import fixPatches                                 # fork.14: verify patches after join
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     return ce
 
@@ -278,6 +282,8 @@ def unweldAnchor(P, a, sel_items):
             del c.ovr[a.id]
             c.ovr[n.id] = M.HandleOverride(in_=o.in_.clone() if o.in_ else None, out=o.out.clone() if o.out else None)
     markAnchorsDirty(P, [a, *made])
+    from .patches import fixPatches                                 # fork.14: drop patches broken by unwelding a corner
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     return keep
 
@@ -295,6 +301,8 @@ def mergeCoincident(P, cs, tol):
                 continue
             weldInto(P, b, a); lst[j] = None; n += 1
     if n:
+        from .patches import fixPatches                             # fork.14: verify patches after merging coincident anchors
+        fixPatches(P)
         for c in P.curves():
             c.dirty = True
         P.rev += 1
@@ -417,6 +425,8 @@ def splitAtAnchor(P, J, silent=False):
             P.merged_into[b.id] = a.id                              # 6537: (cutCurves finds the piece that stays)
             deleteItem(P, b.id)
     _dropDuplicateWalls(P)
+    from .patches import fixPatches                                 # fork.14: remap sides onto surviving piece or drop split patches
+    fixPatches(P)
     out = [i for i in ids if i in P.items]
     for c in P.curves():
         c.dirty = True
@@ -565,8 +575,13 @@ def optimizeAnchors(P, cs, only=None):
                 mx = d
         return mx
 
+    pts = P.patches()
+    corners = {x for pt in pts for sd in pt.sides for x in (sd.get('a0'), sd.get('a1'))}   # fork.14: a patch's corners stay, as junctions do
+
     def groupOf(c, a):
         # the curves anchor a (inner anchor of c) goes from: [c] alone, c with its trunk mates, or None (a junction: stays)
+        if a.id in corners:
+            return None
         i = index_of(c.anchors, a); nb = (c.anchors[i - 1], c.anchors[i + 1]); G = [c]
         for h in all_:
             if h is c or a not in h.anchors:
@@ -630,6 +645,9 @@ def optimizeAnchors(P, cs, only=None):
             for k in range(max(0, i - 4), min(len(c.anchors) - 1, i + 3) + 1):
                 cache.pop(id(c.anchors[k]), None)
         c.dirty = True
+    if removed and pts:                                             # fork.14: drop any patch that lost a corner anchor
+        from .patches import fixPatches
+        fixPatches(P, pts=pts)
     for c in P.curves():
         c.dirty = True
     P.gen += 1; P.rev += 1
