@@ -1411,7 +1411,7 @@ def rebuild(context, root, P=None):
         sym = CV.symOf(P, grp) if grp is not None else None         # (lot 1.2e: syncMirrors 14044 — the walls and modifiers of a group with Symmetry, its own or above, mirrored)
         mirror = (sym.get('axis') or 'x', getattr(P.S.center, sym.get('axis') or 'x')) if sym is not None else None
         want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if own(P, sf)}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
-                + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '') + (f'|mirror {mirror[0]} {mirror[1]!r}' if mirror else ''))
+                + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '') + (f'|mirror {mirror[0]} {mirror[1]!r} weld {CV.seamWeldDist(P, sym)!r}' if mirror else ''))
         if ob is not None and ob.data is not None and ob.data.get(SHOWN_KEY) == want and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts):   # (the second test: a mesh of a file older than TUBES_KEY, refilled once)
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
@@ -1426,9 +1426,9 @@ def rebuild(context, root, P=None):
             d = g.get(sf.id)
             if d is None or not own(P, sf):
                 continue
-            if mirror is None or not CV.wallOnPlane(P, sf, mirror[0]):   # (ours, lot 1.4c: a wall lying in the plane is not mirrored onto itself, as Apply Symmetry does not copy it)
-                halves.append((d.pos, d.faces, sf.id, None))
             base = len(verts)
+            if mirror is None or not CV.wallOnPlane(P, sf, mirror[0]):   # (ours, lot 1.4c: a wall lying in the plane is not mirrored onto itself, as Apply Symmetry does not copy it)
+                halves.append((d.pos, d.faces, sf.id, None, base))
             verts.extend(to_blender(p) for p in d.pos)
             faces.extend([v + base for v in f] for f in d.faces)
             owners.extend([sf.id] * len(d.faces))
@@ -1446,9 +1446,23 @@ def rebuild(context, root, P=None):
             owners.extend([k.id] * len(d['faces']))
             if k.type == 'tube':
                 spots.append([k.id, base, len(d['pos']), d['n']])
-                halves.append((d['pos'], d['faces'], k.id, d['n']))
+                halves.append((d['pos'], d['faces'], k.id, d['n'], base))
         if mirror is not None:                                      # after every original (the spots above stay where they are)
-            for pos, fs, iid, n in halves:
+            weld = CV.seamWeldDist(P, sym)
+            for pos, fs, iid, n, obase in halves:
+                if weld is not None and n is None:                  # fork.12, Weld Seam: as convert.mirrorData — the vertices near the plane onto it, shared by both halves (a modifier's half keeps its own: its painted weights count its points)
+                    near = CV.seamNear(P, pos, mirror[0], weld)
+                    if any(near):
+                        for i, p in enumerate(pos):
+                            if near[i]:
+                                verts[obase + i] = to_blender(CV.onPlane(P, p, mirror[0]))
+                        keep = [f for f in fs if not all(near[i] for i in f)]
+                        used = [i for i in range(len(pos)) if not near[i]]
+                        base = len(verts); at = {i: base + k for k, i in enumerate(used)}
+                        verts.extend(mirrored([pos[i] for i in used], *mirror))
+                        faces.extend([(obase + i) if near[i] else at[i] for i in f][::-1] for f in keep)
+                        owners.extend([iid] * len(keep))
+                        continue
                 base = len(verts)
                 verts.extend(mirrored(pos, *mirror))
                 faces.extend([v + base for v in f][::-1] for f in fs)   # (mirrorData 14067: the faces reversed, no auto stitching on the plane)

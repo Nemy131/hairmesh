@@ -1454,6 +1454,10 @@ def group_rows(context, P, room=ROOM):
                  (None, [why_or_slot(None if axis_ok else SYM_AXIS_OFF)]))],   # (a property has no dynamic tooltip: the "i" of the row says why, G2; its place kept when there is none, lot 1.2a)
            [GAP],
            [cols((label_w, []), (item_need(context, sym_apply), [sym_apply]), (None, []))]]
+    weld_on = on and (g.sym or {}).get('weld') is not False          # fork.12 (the owner's request): Weld Seam, the halves joined on the plane without Apply Symmetry
+    sym += [[GAP],
+            [buttons(context, ('prop', 'group_sym_weld', 'Weld Seam', *dim(on)))],
+            [field('Weld Distance', ('prop', props.measure(P, 'group_sym_weld_dist'), '', *dim(weld_on)), lw=label_w)]]
     say = f'Mirror Plane: {ax.upper()} = {round(plane, 2) + 0.0:.2f} (Head Center). ' + sym_live_text(g, E.symConvertWhy(P, g))
     rows.append(block('group_symmetry', 'Symmetry', 'MOD_MIRROR', sym, False, say, ('toggle', 'group_sym_on', '', 'NONE')))
     return align_fields(rows), g.name

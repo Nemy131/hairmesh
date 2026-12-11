@@ -1203,10 +1203,49 @@ def wallOnPlane(P, s, axis):
     return curveOnPlane(P, P.items.get(s.a), axis) and curveOnPlane(P, P.items.get(s.b), axis)
 
 
-def mirrorData(P, data, axis):
+def seamWeldDefault(P):
+    """fork.12: the Weld Seam distance when the group sets none: a tenth of the project loop step (smaller than the auto
+    Merge Distance's quarter: a vertex this close to the plane is moved onto it), never under planeEps"""
+    return js_max(0.1 * defaultStep(P), planeEps(P))
+
+
+def seamWeldDist(P, sym):
+    """fork.12 (the owner's request): the distance within which a vertex near the mirror plane is welded to its own mirror
+    image, the two halves joined on the plane without Apply Symmetry; None when the group's Weld Seam is off. `weld`
+    missing = on (a project of before fork.12 too); `weldDist` missing or 0 = seamWeldDefault"""
+    if not sym or sym.get('weld') is False:
+        return None
+    d = sym.get('weldDist')
+    return js_max(float(d), planeEps(P)) if _num(d) and d > 0 else seamWeldDefault(P)
+
+
+def seamNear(P, pos, axis, dist):
+    """fork.12, pure: for each point, whether it is within `dist` of the mirror plane (axis = S.center[axis])"""
+    c0 = getattr(P.S.center, axis)
+    return [abs(getattr(p, axis) - c0) < dist for p in pos]
+
+
+def onPlane(P, p, axis):
+    """fork.12: the point moved onto the mirror plane (a clone)"""
+    q = p.clone(); setattr(q, axis, getattr(P.S.center, axis)); return q
+
+
+def mirrorData(P, data, axis, weld=None):
     # port of mirrorData (hair-modeler.clean.html:9184): the mirrored half as a separate piece. Ours (lot 1.4c): a face
     # whose every vertex lies in the plane (a flat wall between two curves in it) is not mirrored onto itself, and the
-    # mirrored half keeps only the vertices its faces use; with no such face, the original's half
+    # mirrored half keeps only the vertices its faces use; with no such face, the original's half.
+    # fork.12 `weld` (seamWeldDist): each vertex within it of the plane goes onto the plane and is shared by both halves
+    # (welded to its own mirror image only, never to another vertex); a face all of whose vertices are welded is not
+    # mirrored (it would lie on the original's)
+    if weld is not None:
+        near = seamNear(P, data.pos, axis, weld)
+        if any(near):
+            n = len(data.pos)
+            pos = [onPlane(P, p, axis) if near[i] else p for i, p in enumerate(data.pos)]
+            keep = [f for f in data.faces if not all(near[i] for i in f)]
+            used = sorted({i for f in keep for i in f if not near[i]}); at = {i: n + k for k, i in enumerate(used)}
+            return M.MeshData(pos=[*pos, *(mirrorPt(P, data.pos[i], axis) for i in used)],
+                              faces=[*data.faces, *([i if near[i] else at[i] for i in f][::-1] for f in keep)])
     n = len(data.pos)
     c0 = getattr(P.S.center, axis); eps = planeEps(P)
     on = [abs(getattr(p, axis) - c0) < eps for p in data.pos]
@@ -1238,7 +1277,7 @@ def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):
     g = P.items.get(mesh.parent); sym = symOf(P, g) if g else None
     mesh.symBaked = bool(sym)
     if sym:
-        mesh.data = mirrorData(P, mesh.data, sym['axis'])           # mirrored half is a separate piece (no auto stitching)
+        mesh.data = mirrorData(P, mesh.data, sym['axis'], seamWeldDist(P, sym))   # the original: a separate piece, no auto stitching; fork.12: Weld Seam joins them on the plane
     return mesh
 
 
