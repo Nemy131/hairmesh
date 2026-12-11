@@ -6,6 +6,7 @@ gradual tips, caps, seams, Merge shared trunks, the mesh of one group and the Co
 import math
 from math import cos as _cos, sin as _sin, hypot
 from dataclasses import dataclass, field
+from itertools import product
 
 from . import model as M
 from .curves import juncLine, rebuildCurve
@@ -774,7 +775,7 @@ def _liveFaceContains(projected, positions, face, normal, edgeTol=0):
     return inside
 
 
-def liveTrunkWeld(P, surfs, datas, CP, locks=None):
+def liveTrunkWeld(P, surfs, datas, CP, locks=None, keep=None):
     """Snap open lock boundaries along welded runs, keeping the cached grids and their topology intact."""
     tol = liveTrunkTol(P, CP)
     if tol is None:
@@ -791,7 +792,8 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
     h = levelH_of(P, CP)
     hh = h * h
     # Live has no lock grid, so use h as the lock radius, as Convert does for an open lock.
-    trunkRadius2 = (3 * h) ** 2
+    trunkRadius = 3 * h
+    trunkRadius2 = trunkRadius * trunkRadius
     seamTol = 1e-6 * max(1, P.S.scale or 1)
     seamTol2 = seamTol * seamTol
     if tol <= seamTol:
@@ -800,21 +802,47 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
     pos = {}
     boundaryEdges = []
     vertexEdges = {}
+    validFaces = {}
+
+    def cell(p, size):
+        return tuple(math.floor(n / size) for n in (p.x, p.y, p.z))
+
+    def neighbours(key):
+        return product(*(range(k - 1, k + 2) for k in key))
+
+    def finite(p):
+        return math.isfinite(p.x) and math.isfinite(p.y) and math.isfinite(p.z)
+
+    def sampleGrid(points, radius):
+        grid = {}
+        for p in points:
+            if finite(p):
+                grid.setdefault(cell(p, radius), []).append(p)
+        return grid
+
+    def nearSamples(p, grid, radius, radius2):
+        return any(p.distanceToSquared(q) < radius2
+                   for key in neighbours(cell(p, radius)) for q in grid.get(key, ()))
+
     for s in surfs:
         wid = s.id
         li = wallLock[wid]
         d = datas.get(wid)
         if d is None or not conn[li]:
             continue
+        finiteVerts = [finite(p) for p in d.pos]
+        valid = validFaces[wid] = {fi: face for fi, face in enumerate(d.faces)
+                                   if len(face) >= 3 and all(finiteVerts[i] for i in face)}
         edges = {}
-        for f in d.faces:
+        for fi, f in enumerate(d.faces):
             for k, a in enumerate(f):
                 edge = _ekey(a, f[k - 1])
-                edges[edge] = None if edge in edges else f
+                edges[edge] = None if edge in edges else fi
         boundary = {}
-        for (a, b), face in edges.items():
-            if face is None:
+        for (a, b), fi in edges.items():
+            if fi not in valid:
                 continue
+            face = valid[fi]
             boundaryEdges.append(((wid, a), (wid, b)))
             boundary.setdefault(a, []).append((a, b, face))
             boundary.setdefault(b, []).append((a, b, face))
@@ -837,18 +865,16 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
         for v in vertices:
             p = pos[v]
             li = wallLock[v[0]]
-            x, y, z = (math.floor(n / distance) for n in (p.x, p.y, p.z))
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for dz in (-1, 0, 1):
-                        for u in grid.get((x + dx, y + dy, z + dz), ()):
-                            lj = wallLock[u[0]]
-                            if lj not in conn[li] and not (includeSameLock and li == lj):
-                                continue
-                            d2 = p.distanceToSquared(pos[u])
-                            if d2 < distance2:
-                                yield u, v, d2
-            grid.setdefault((x, y, z), []).append(v)
+            key = cell(p, distance)
+            for other in neighbours(key):
+                for u in grid.get(other, ()):
+                    lj = wallLock[u[0]]
+                    if lj not in conn[li] and not (includeSameLock and li == lj):
+                        continue
+                    d2 = p.distanceToSquared(pos[u])
+                    if d2 < distance2:
+                        yield u, v, d2
+            grid.setdefault(key, []).append(v)
 
     closed = set()
     for u, v, _ in nearPairs(pos, seamTol, includeSameLock=True):
@@ -872,14 +898,17 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
             edgesBySeam.append((edge, u, v))
     openSeams = {v for edge, n in edgeCounts.items() if n == 1 for v in edge}
 
+    tipGrid = sampleGrid(tips, h)
+    trunkGrids = [sampleGrid(run, trunkRadius) for run in trunk]
     gaps = {}
     for a, members in seams.items():
-        # A seam follows its gap vertices unless it is already closed or touches a tip.
-        if a not in openSeams or any(v in closed or any(t.distanceToSquared(pos[v]) < hh for t in tips) for v in members):
+        # A protected mirror vertex, a closed seam or a tip holds the whole seam in place.
+        if a not in openSeams or any(v in closed or (keep is not None and keep(pos[v]))
+                                    or nearSamples(pos[v], tipGrid, h, hh) for v in members):
             continue
-        run = trunk[wallLock[a[0]]]
+        run = trunkGrids[wallLock[a[0]]]
         for v in members:
-            if any(q.distanceToSquared(pos[v]) < trunkRadius2 for q in run):
+            if nearSamples(pos[v], run, trunkRadius, trunkRadius2):
                 gaps[v] = a
 
     nearest = {}
@@ -903,11 +932,8 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
     faceGrids = {}
     seamDirections = {}
 
-    def cell(p):
-        return tuple(math.floor(n / cellSize) for n in (p.x, p.y, p.z))
-
-    def spans(lo, hi):
-        return [range(a, b + 1) for a, b in zip(cell(lo), cell(hi))]
+    def spans(box):
+        return [range(a, b + 1) for a, b in zip(cell(box.min, cellSize), cell(box.max, cellSize))]
 
     def shown(wid, i):
         return welded.get(wid, datas[wid].pos)[i]
@@ -935,32 +961,32 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
             d = datas.get(wall.id)
             if d is None:
                 continue
-            for fi, face in enumerate(d.faces):
+            for fi, face in validFaces.get(wall.id, {}).items():
                 # Accepted moves stay within tol. The original bounds still cover the moved face.
                 box = Box3().setFromPoints(d.pos[i] for i in face).expandByScalar(tol + overlapDist)
-                ranges = spans(box.min, box.max)
+                ranges = spans(box)
                 entry = box, wall.id, fi
                 if math.prod(map(len, ranges)) > 64:
                     large.append(entry)
                     continue
-                for x in ranges[0]:
-                    for y in ranges[1]:
-                        for z in ranges[2]:
-                            grid.setdefault((x, y, z), []).append(entry)
+                for key in product(*ranges):
+                    grid.setdefault(key, []).append(entry)
         return grid, large
 
-    def nearbyFaces(li, points):
+    def nearbyFaces(li, bounds):
         if li not in faceGrids:
             faceGrids[li] = lockFaceGrid(li)
         grid, large = faceGrids[li]
-        cells = dict.fromkeys(cell(p) for p in points)
+        ranges = spans(bounds)
+        cells = (product(*ranges) if math.prod(map(len, ranges)) <= len(grid)
+                 else (key for key in grid if all(k in r for k, r in zip(key, ranges))))
         seen = set()
         for bucket in (large, *(grid.get(c, ()) for c in cells)):
             for box, wid, fi in bucket:
                 key = wid, fi
                 if key not in seen:
                     seen.add(key)
-                    if any(box.containsPoint(p) for p in points):
+                    if box.intersectsBox(bounds):
                         yield wid, datas[wid].faces[fi]
 
     def clearsBoundary(seam, point):
@@ -972,7 +998,7 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
                 return False
         li = wallLock[seam[0]]
         moving = set(members)
-        for wid, face in nearbyFaces(li, (point,)):
+        for wid, face in nearbyFaces(li, Box3(min=point, max=point)):
             if (not any((wid, i) in moving for i in face)
                     and _liveFaceOverlap(point, welded.get(wid, datas[wid].pos), face, overlapDist)):
                 return False
@@ -986,41 +1012,45 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
             normal.add(points[i].clone().sub(origin).cross(points[i + 1].clone().sub(origin)))
         return normal
 
+    def faceSamples(points, center):
+        return [center, *points, *(p.clone().lerp(points[i - 1], 0.5) for i, p in enumerate(points))]
+
+    def projectsInside(p, offset, points, normal):
+        projected = p.clone().addScaledVector(normal, -offset)
+        # Put warped quads and the test point on the same plane so shared edges stay on the perimeter.
+        outline = [q.clone().addScaledVector(normal, projected.clone().sub(q).dot(normal)) for q in points]
+        return _liveFaceContains(projected, outline, range(len(outline)), normal, seamTol)
+
     def safeMove(members, point):
         moving = set(members)
 
         def tentative(wid, i):
             return point if (wid, i) in moving else shown(wid, i)
 
-        def faceSamples(wid, face, points):
-            samples = [faceCenter(points, range(len(points)))]
-            for k, i in enumerate(face):
-                if (wid, i) in moving or (wid, face[k - 1]) in moving:
-                    samples.append(points[k].clone().lerp(points[k - 1], 0.5))
-            return samples
-
         def overlapsConnected(wid, face, points, normal):
-            samples = faceSamples(wid, face, points)
+            bounds = Box3().setFromPoints(points)
+            center = faceCenter(points, range(len(points)))
+            samples = faceSamples(points, center)
+            movedEdges = [1 + len(points) + k for k, i in enumerate(face)
+                          if (wid, i) in moving or (wid, face[k - 1]) in moving]
             for li in conn[wallLock[wid]]:
-                for otherWid, otherFace in nearbyFaces(li, samples):
+                for otherWid, otherFace in nearbyFaces(li, bounds):
                     other = [tentative(otherWid, i) for i in otherFace]
-                    indices = range(len(other))
                     otherNormal = areaNormal(other).normalize()
                     if abs(normal.dot(otherNormal)) < coplanarCos:
                         continue
-                    center = faceCenter(other, indices)
-                    offsets = [p.clone().sub(center).dot(otherNormal) for p in samples]
-                    if not all(abs(d) < overlapDist for d in offsets):
+                    otherCenter = faceCenter(other, range(len(other)))
+                    offsets = [p.clone().sub(otherCenter).dot(otherNormal) for p in samples]
+                    # Test the plane where the face was pulled. The far side of a curved face can leave it.
+                    if abs(offsets[0]) >= overlapDist or any(abs(offsets[k]) >= overlapDist for k in movedEdges):
                         continue
-
-                    def projectsInside(p, offset):
-                        projected = p.clone().addScaledVector(otherNormal, -offset)
-                        return _liveFaceContains(projected, other, indices, otherNormal, seamTol)
-
-                    covered = [projectsInside(p, d) for p, d in zip(samples, offsets)]
-                    if any(covered):
-                        # (no exception for a face that already lay over B: that is a folded double wall, and
-                        # pulling it flat onto B only makes the two faces z-fight — Wolfcut Base_03)
+                    if any(abs(d) < overlapDist and projectsInside(p, d, other, otherNormal)
+                           for p, d in zip(samples, offsets)):
+                        return True
+                    # A contained face can sit between all samples of the larger face.
+                    reverseOffsets = [p.clone().sub(center).dot(normal) for p in other]
+                    if all(abs(d) < overlapDist and projectsInside(p, d, points, normal)
+                           for p, d in zip(other, reverseOffsets)):
                         return True
             return False
 
@@ -1028,7 +1058,7 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
         for wid, i in members:
             if wid not in faceIndices:
                 byVertex = {}
-                for fi, face in enumerate(datas[wid].faces):
+                for fi, face in validFaces[wid].items():
                     for j in face:
                         byVertex.setdefault(j, []).append(fi)
                 faceIndices[wid] = byVertex
@@ -1076,53 +1106,54 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None):
     if all(a in paired for a in gaps.values()):
         return welded
 
-    # Freeze edge targets after the mutual pairs. Later projections must not drag another target along.
+    # Index the full reach of each edge. Read its current endpoints, then freeze them on an accepted projection.
     edgeGrid = {}
     longEdges = []
+    frozen = set()
 
     for order, (edge, u, v) in enumerate(edgesBySeam):
         if edgeCounts[edge] != 1:
             continue
-        p, q = shown(*u), shown(*v)
-        direction = q.clone().sub(p)
-        edge = (order, wallLock[u[0]], u, v, p, q, direction, direction.lengthSq())
-        ranges = [range(min(a, b), max(a, b) + 1) for a, b in zip(cell(p), cell(q))]
+        edge = (order, wallLock[u[0]], u, v)
+        ranges = spans(Box3().setFromPoints((pos[u], pos[v])).expandByScalar(tol))
         if math.prod(map(len, ranges)) > 64:
             longEdges.append(edge)
             continue
-        for x in ranges[0]:
-            for y in ranges[1]:
-                for z in ranges[2]:
-                    edgeGrid.setdefault((x, y, z), []).append(edge)
+        for key in product(*ranges):
+            edgeGrid.setdefault(key, []).append(edge)
 
     def nearestEdge(p, li):
-        x, y, z = cell(p)
         edges = {edge[0]: edge for edge in longEdges}
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    edges.update((edge[0], edge) for edge in edgeGrid.get((x + dx, y + dy, z + dz), ()))
-        best, point = (tol2, -1), None
-        for order, lj, u, v, q, r, direction, length2 in edges.values():
+        for key in neighbours(cell(p, cellSize)):
+            edges.update((edge[0], edge) for edge in edgeGrid.get(key, ()))
+        best, match = (tol2, -1), None
+        for order, lj, u, v in edges.values():
             if lj not in conn[li]:
                 continue
+            q, r = shown(*u), shown(*v)
+            direction = r.clone().sub(q)
+            length2 = direction.lengthSq()
             t = clamp(p.clone().sub(q).dot(direction) / length2, 0, 1) if length2 else 0
             target = q.clone().addScaledVector(direction, t)
             rank = p.distanceToSquared(target), order
             if rank < best:
-                best, point = rank, target
-        return point if best[0] > seamTol2 else None
+                best, match = rank, (target, u, v)
+        return match if best[0] > seamTol2 else None
 
     for v in pos:
         a = gaps.get(v)
-        if a is None or a in paired:
+        if a is None or a in paired or a in frozen:
             continue
+        match = nearestEdge(pos[v], wallLock[v[0]])
+        if match is None:
+            continue
+        point, u, w = match
         members = seams[a]
-        point = nearestEdge(pos[v], wallLock[v[0]])
-        if (point is not None and all(pos[u].distanceToSquared(point) <= tol2 for u in members)
+        if (all(pos[m].distanceToSquared(point) <= tol2 for m in members)
                 and clearsBoundary(a, point) and safeMove(members, point)):
             move(members, point)
             paired.add(a)
+            frozen.update((find(u), find(w)))
     return welded
 
 

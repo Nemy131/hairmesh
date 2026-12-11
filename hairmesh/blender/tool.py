@@ -1427,7 +1427,7 @@ def group_rows(context, P, room=ROOM):
             match = (*match[:3], 'ERROR', *match[4:])
         locks, _crowns = E.convReaders(P, {g.id}); step_ok = E.stepReaders(P, {g.id}); lock_ok = locks > 0
         mwhy = E.mergeWhy(P, g); cont_ok = E.containerActs(P, g)
-        live_merge = mwhy is not None and mwhy[0] in ('off', 'from') and E.liveMergeActs(P, g)
+        live_merge = mwhy is not None and mwhy[0] in ('off', 'from', 'one') and E.liveMergeActs(P, g)
         tips_ok = lock_ok and E.gradualActs(P, {g.id})                # (Gradual tapers only a closed lock)
         # (G13: each value named outside its field, one to a row; the Loop Step joined to Match, the button that fills it;
         # G15: a gap between the switch, the values and the checkboxes)
@@ -1491,7 +1491,10 @@ def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state, live_merge):
                 out.append(f'{"Merge and Container act" if not cont_ok else "Merge acts"} on Convert: tick {g.name} (Conversion tab).')
             cont_ok = True                                          # (said)
         elif mwhy[0] == 'one':
-            out.append('Merge: one lock here, nothing to merge.')
+            if live_merge:
+                out.append(f'Merge: the live preview welds with it. Convert skips merging this part of {mwhy[1].name}.')
+            else:
+                out.append('Merge: one lock here, nothing to merge.')
         elif mwhy[0] == 'from':
             source = mwhy[2].name if mwhy[2] else 'the project'
             if live_merge:
