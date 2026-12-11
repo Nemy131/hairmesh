@@ -190,7 +190,8 @@ def _migrate(proj, P, name, wrap, fit):
         for iid in list(keep):
             o = byId[iid]; t = o.get('type')
             if ((t == 'surface' and not (o.get('a') in keep and o.get('b') in keep)) or (t == 'tube' and o.get('src') not in keep)
-                    or (t == 'xmod' and o.get('tube') not in keep) or (t == 'crown' and not (o.get('part') in keep and o.get('low') in keep))):
+                    or (t == 'xmod' and o.get('tube') not in keep) or (t == 'crown' and not (o.get('part') in keep and o.get('low') in keep))
+                    or (t == 'patch' and not all(isinstance(sd, dict) and sd.get('c') in keep for sd in (o.get('sides') or [None])))):   # fork.13: a patch goes when one of its curves stayed behind
                 del keep[iid]; ch = True
     if not any(byId[iid].get('type') != 'group' for iid in keep):
         return Migrated(False, f'Nothing to migrate: no curves, surfaces or modifiers in {name}')
@@ -271,6 +272,8 @@ def _migrate(proj, P, name, wrap, fit):
                 p['only'] = [imap[x] for x in only if imap.get(x) is not None] if isinstance(only, list) else imap.get(only)
         if t == 'crown':
             o['part'] = R(o.get('part')); o['low'] = R(o.get('low'))
+        if t == 'patch':                                            # fork.13: its sides' curves and corner anchors (anchors of those curves)
+            o['sides'] = [{**sd, 'c': R(sd['c']), 'a0': RA(sd['a0']), 'a1': RA(sd['a1'])} for sd in o['sides']]
         new.append(o)
     tops = [imap[iid] for iid in roots if iid in keep]
     if top:

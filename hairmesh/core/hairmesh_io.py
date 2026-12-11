@@ -340,6 +340,8 @@ def _item_from_dict(o, proj):
         return M.Cap(**c, p={**M.CAP_DEFAULTS, **(o.get('p') or {})})   # restore (1252)
     if t == 'skin':
         return M.Skin(**c, p={**M.SKIN_DEFAULTS, **(o.get('p') or {})})  # restore (1253)
+    if t == 'patch':                                                # fork.13 (core/patches.py)
+        return _patch_from_dict(o, c)
     if t == 'tip':
         mask = {int(k): list(v) for k, v in (o.get('mask') or {}).items()} if o.get('mask') else None
         return M.Tip(**c, p={'dens': 1.5, **(o.get('p') or {})}, mask=mask)
@@ -368,6 +370,33 @@ def _item_from_dict(o, proj):
         return M.MeshItem(**c, data=data, pending=bool(o.get('pending')), srcSurfs=list(o.get('srcSurfs') or []), srcCrowns=list(o.get('srcCrowns') or []), symBaked=bool(o.get('symBaked')),
                           smoothN=bool(o.get('smoothN')))
     return M.Item(**c)
+
+
+_PATCH_KNOWN = ('id', 'type', 'name', 'parent', 'visible', 'q', 'sides', 'rows', 'cols', 'bulge', 'flip')   # fork.13: the keys snapshot writes for a patch
+
+
+def _patch_from_dict(o, c):
+    """fork.13: a Patch record: rows / cols whole numbers >= 1 (read as int), bulge a finite number (float), 3 or 4 sides
+    each with c, a0, a1; anything else is a ProjectFormatError, as an unknown anchor of a curve is"""
+    def num(k):
+        v = o.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, not a number')
+        return v
+    rc = {}
+    for k in ('rows', 'cols'):
+        v = num(k)
+        if v < 1 or v != int(v):
+            raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, not a whole number of 1 or more')
+        rc[k] = int(v)
+    sides = o.get('sides')
+    if not isinstance(sides, list) or len(sides) not in (3, 4):
+        raise ProjectFormatError(f'patch {o["id"]}: sides is {sides!r}, not 3 or 4 sides')
+    for sd in sides:
+        if not isinstance(sd, dict) or any(sd.get(k) is None for k in ('c', 'a0', 'a1')):
+            raise ProjectFormatError(f'patch {o["id"]}: a side without c / a0 / a1 ({sd!r})')
+    return M.Patch(**c, sides=[{'c': sd['c'], 'a0': sd['a0'], 'a1': sd['a1']} for sd in sides], rows=rc['rows'], cols=rc['cols'],
+                   bulge=float(num('bulge')), flip=bool(o.get('flip')))
 
 
 def fit_to_hair(proj):
@@ -519,6 +548,11 @@ def snapshot(proj, mesh_data=True):
                 o['hold'] = list(it.hold)                           # 1.0.2 (1323)
         elif t == 'crown':
             o.update(part=it.part, low=it.low, p=dict(it.p))
+        elif t == 'patch':                                          # fork.13 (core/patches.py)
+            o.update(sides=[{'c': sd['c'], 'a0': sd['a0'], 'a1': sd['a1']} for sd in it.sides], rows=it.rows, cols=it.cols, bulge=it.bulge, flip=bool(it.flip))
+            for k, v in it.raw.items():                             # (keys of a later version, as read; not a known one the item dropped, e.g. q)
+                if k not in _PATCH_KNOWN:
+                    o.setdefault(k, _copy(v))
         elif t in ('cap', 'skin', 'tip'):
             o['p'] = dict(it.p)
             if t == 'tip' and it.mask:
