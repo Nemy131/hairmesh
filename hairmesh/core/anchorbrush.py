@@ -73,6 +73,7 @@ class Stroke:
     dist: float = 0
     moved: bool = False
     dirty: list = field(default_factory=list)                       # the curves markAnchorsDirty(the capture) marks: every move of a fixed capture
+    mirror: object = None                                           # fork.14: a MirrorMap when the Brush's Mirror is on (mirrorFollow)
 
 
 def anchorOp(shift, ctrl, alt):
@@ -322,21 +323,25 @@ def smoothStep(P, view, m, st):
             t.add(cs[(k + L - 1) % L].pos).add(cs[(k + 1) % L].pos); n += 2
         if n:
             moves.append((a, t.divideScalar(n), w * SMOOTH_SHARE))
+    pre = {a: a.pos.clone() for a, _t, _w in moves} if st.mirror is not None else None
     for a, t, w in moves:
         a.pos.lerp(t, w)
     if moves:
-        for c in _marked(st, [x[0] for x in moves]):
+        followed = mirrorFollow(st.mirror, pre) if pre is not None else []
+        for c in _marked(st, [x[0] for x in moves] + followed):
             c.dirty = True
         P.rev += 1
         st.moved = True
     return bool(moves)
 
 
-def startStroke(P, view, m, op, R, hard, mode, anchors, shown, scale, px=1):
+def startStroke(P, view, m, op, R, hard, mode, anchors, shown, scale, px=1, mirror=None):
     """the press (5761, 5822): `op` as anchorOp gives it, `anchors`: brushAnchors, `shown`: brushVisible, `px`: the
     viewport's pixels per pixel of the original (the UI scale). Returns the Stroke; a Shift press has moved its first
-    step already (startBrush 9050)."""
+    step already (startBrush 9050). Fork.14: `mirror`, a MirrorMap (mirrorMap) when the Brush's Mirror is on: every
+    step moves the mirror partners too (mirrorFollow)"""
     st = Stroke('brushSmooth' if op == 'smooth' else 'brush' if op == 'move' else 'inflate', anchors, anchorCurves(P), shown, R, hard, mode, scale, px)
+    st.mirror = mirror
     if op == 'smooth':
         smoothStep(P, view, m, st)
         return st
@@ -344,7 +349,10 @@ def startStroke(P, view, m, op, R, hard, mode, anchors, shown, scale, px=1):
         _startBrush(P, view, m, st)
     else:
         _startInflate(P, view, m, st, 1 if op == 'inflate' else -1)
-    st.dirty = _marked(st, [x[0] for x in st.cap])
+    cap = [x[0] for x in st.cap]
+    if mirror is not None:
+        cap += [b for a in cap if (b := partnerOf(mirror, a)) is not None and b is not a]
+    st.dirty = _marked(st, cap)
     return st
 
 
@@ -389,6 +397,7 @@ def moveStroke(P, view, m, st):
     something moved."""
     if st.type == 'brushSmooth':
         return smoothStep(P, view, m, st)
+    pre = {x[0]: x[0].pos.clone() for x in st.cap} if st.mirror is not None else None
     if st.type == 'brush':
         ray = view.ray(m); n = st.n; cap = st.cap
         for a, w, start, hit0 in cap:
@@ -403,8 +412,159 @@ def moveStroke(P, view, m, st):
             a.pos.copy(cen).addScaledVector(start.clone().sub(cen), 1 + (s - 1) * w)
     if not st.cap:
         return False
+    if pre is not None:
+        mirrorFollow(st.mirror, pre)                                # (the partners' curves are in st.dirty: startStroke)
     for c in st.dirty:
         c.dirty = True
     P.rev += 1
     st.moved = True
     return True
+
+
+# ---- fork.14 (the owner's request): the Brush's Mirror ----
+# Painting one side moves the mirror partner of every anchor the stroke moves: the anchor nearest the moved anchor's
+# mirror image across the plane through the head center (S.center) on the chosen axis, within MIRROR_TOL of S.scale.
+# So it works on curves that are not mirrored live: the halves an Apply Symmetry made real, curves drawn symmetric by
+# hand. (A group's live Symmetry already follows its real half; a symmetric crown's pairs follow with live._drag_sync.)
+# Pairs are mutual (each the anchor nearest the other's image); an anchor nearer its own image than any other lies on
+# the plane: it keeps its place on the axis and slides in the plane. A partner moves whatever the Affect, shown or hidden (not a NURBS disc's ring anchor).
+
+MIRROR_TOL = 0.005                                                  # the partner's search radius, a share of S.scale
+
+
+def mirrorTol(P):
+    """the distance within which an anchor is the mirror partner of another, never under convert.planeEps"""
+    return js_max(P.S.scale * MIRROR_TOL, P.S.scale * 1e-4)
+
+
+@dataclass(eq=False)
+class MirrorMap:
+    """the anchors as the press found them, in cells of `tol`: partnerOf looks up the start places (a stroke moves
+    them; the pairs stay as they were)"""
+    axis: str
+    c0: float
+    tol: float
+    cells: dict
+    start: dict
+    found: dict = field(default_factory=dict)
+    near: dict = field(default_factory=dict)
+
+
+def _cell(tol, x, y, z):
+    return (int(x // tol), int(y // tol), int(z // tol))
+
+
+def mirrorMap(P, axis='x'):
+    """the MirrorMap of a stroke: every anchor of a curve but a NURBS disc's rings"""
+    tol = mirrorTol(P); ring = set()
+    for c in P.curves():
+        if c.ring:
+            ring.update(c.anchors)
+    cells = {}; start = {}
+    for c in P.curves():
+        if c.ring:
+            continue
+        for a in c.anchors:
+            if a in start or a in ring:
+                continue
+            p = (a.pos.x, a.pos.y, a.pos.z)
+            start[a] = p
+            cells.setdefault(_cell(tol, *p), []).append(a)
+    return MirrorMap(axis, getattr(P.S.center, axis), tol, cells, start)
+
+
+def mirrorPoint(mm, p):
+    """(x, y, z) mirrored across the map's plane"""
+    k = 'xyz'.index(mm.axis)
+    q = list(p); q[k] = 2 * mm.c0 - q[k]
+    return tuple(q)
+
+
+def _nearest(mm, a):
+    """the anchor nearest a's mirror image within mm.tol, a itself among them (its image's distance to it), or None"""
+    if a in mm.near:
+        return mm.near[a]
+    p = mm.start.get(a); b = None
+    if p is not None:
+        q = mirrorPoint(mm, p); t = mm.tol
+        bd = sum((u - v) ** 2 for u, v in zip(p, q))
+        if bd <= t * t:
+            b = a
+        else:
+            bd = t * t
+        i, j, k = _cell(t, *q)
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                for dk in (-1, 0, 1):
+                    for o in mm.cells.get((i + di, j + dj, k + dk), ()):
+                        if o is a:
+                            continue
+                        r = mm.start[o]
+                        d = (r[0] - q[0]) ** 2 + (r[1] - q[1]) ** 2 + (r[2] - q[2]) ** 2
+                        if d < bd:
+                            bd = d; b = o
+    mm.near[a] = b
+    return b
+
+
+def partnerOf(mm, a):
+    """a's mirror partner: another anchor when each is the other's nearest to its mirror image (_nearest: within
+    mm.tol, the anchor itself counting); a itself when it is its own nearest (an anchor on the plane: two anchors close
+    to the plane but apart are a pair, not two plane anchors) or when its nearest is not mutual but its image is
+    within mm.tol of it; else None (no anchor there; one the press did not know: a ring's)"""
+    if a in mm.found:
+        return mm.found[a]
+    b = _nearest(mm, a)
+    if b is not None and b is not a and _nearest(mm, b) is not a:   # (not mutual: never two anchors on one partner)
+        p = mm.start[a]; q = mirrorPoint(mm, p)
+        b = a if sum((u - v) ** 2 for u, v in zip(p, q)) <= mm.tol * mm.tol else None
+    mm.found[a] = b
+    return b
+
+
+def _flip(d, axis):
+    setattr(d, axis, -getattr(d, axis))
+    return d
+
+
+def mirrorFollow(mm, pre):
+    """after a step moved the anchors of `pre` ({anchor: its place before the step}): each one's partner moves by the
+    mirrored step. Both of a pair moved (both under the circle): each gets the mean of its own step and its partner's
+    mirrored, so a pair that was symmetric stays so. An anchor on the plane keeps its coordinate on the axis. A partner
+    two moved anchors share follows the first. Returns the partners moved that were not in `pre`."""
+    ax = mm.axis; done = set(); out = []
+    for a, p0 in pre.items():
+        if a in done:
+            continue
+        done.add(a)
+        b = partnerOf(mm, a)
+        if b is a:
+            setattr(a.pos, ax, getattr(p0, ax))
+            continue
+        if b is None or b in done:
+            continue
+        done.add(b)
+        da = a.pos.clone().sub(p0)
+        q0 = pre.get(b)
+        if q0 is None:
+            b.pos.add(_flip(da, ax)); out.append(b)
+            continue
+        db = b.pos.clone().sub(q0)
+        a.pos.copy(p0).addScaledVector(da.clone().add(_flip(db.clone(), ax)), 0.5)
+        b.pos.copy(q0).addScaledVector(db.add(_flip(da, ax)), 0.5)
+    return out
+
+
+def mirrorCursor(view, m, center, axis):
+    """the screen point of the mirrored circle (the Brush's Mirror): the cursor's ray meets the plane through the
+    head center facing the camera, that point mirrored across the axis' plane and projected; None when it does not
+    project or lands on the cursor itself (the plane seen edge-on: nothing else to show)"""
+    ray = view.ray(m)
+    p = planeHit(ray, center, view.cam_dir) if ray is not None else None
+    if p is None:
+        return None
+    setattr(p, axis, 2 * getattr(center, axis) - getattr(p, axis))
+    q = view.screen(p)
+    if q is None or hypot(q[0] - m[0], q[1] - m[1]) < 1:
+        return None
+    return q[0], q[1]
