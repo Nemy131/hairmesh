@@ -2221,6 +2221,24 @@ def wall_rows(context, P, sf, room=ROOM):
     return align_fields([[label], *many, *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
 
 
+def patch_rows(context, P, pt, room=ROOM):
+    """fork.16: the Patch sheet (the last selected patch): name and side count, the group it lives in with Move to
+    Group and Delete, then the Patch block with Rows, Columns, Bulge, Flip and Edit Patch."""
+    delete = ('op', 'hairmesh.delete_selected', 'Delete', 'X', {'keep_shape': False})
+    label = ('label', f'{pt.name} ({len(pt.sides)} sides)', 'MESH_GRID')
+    shape = [
+        [field('Rows', ('prop', 'patch_rows', ''))],
+        [field('Columns', ('prop', 'patch_cols', ''))],
+        [field('Bulge', ('prop', 'patch_bulge', ''))],
+        [field('Flip', ('prop', 'patch_flip', ''))],
+        [GAP],
+        [buttons(context, ('op', 'hairmesh.patch_tool', 'Edit Patch', 'MESH_GRID', {}))],
+    ]
+    rows = [[label], *label_buttons(context, group_label(P, pt), MOVE_MENU, delete, room=room),
+            block('patch_shape', 'Patch', 'MESH_GRID', shape)]
+    return align_fields(rows)
+
+
 def pair(a, b, width=ROOM):
     """two labels side by side when each shows whole in its half of the row, else one above the other (a long
     name: part 2b of the lot ux7)"""
@@ -2502,6 +2520,8 @@ def _selection_rows(context, room=ROOM):
     if last is not None and last.type in ('cap', 'skin', 'tip', 'shell', 'even'):
         from .ops_topology import topo_sheet
         return topo_sheet(context, P, last, room)                   # 4.4: the sheet of a Cap / Fill holes / Density (capProps 7341, skinProps 13595, tipProps 10682)
+    if last is not None and last.type == 'patch':                   # fork.16: the Patch sheet
+        return patch_rows(context, P, last, room)
     if cs:
         return curve_rows(context, P, cs, room)
     rows, _title = group_rows(context, P, room)

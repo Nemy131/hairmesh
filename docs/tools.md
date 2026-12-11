@@ -585,7 +585,8 @@ menu follows the selection:
 
 - With two or more curves: **Create Wall** (two curves) or **Walls Between N Curves (Open)**; **Wall Between Exactly
   These Two Curves** when the curves have trunks; **Volume Lock from N Curves (Closed)** (three or more);
-  **Fill the Hole Between These Curves** (**Fill Hole** in the rows of the HairMesh Menu); **Create Average Curve** (two curves); **Merge Anchors at Identical Places**.
+  **Fill the Hole Between These Curves** (**Fill Hole** in the rows of the HairMesh Menu); **Patch (Quad Grid)**
+  *(Fork, 1.2.0+fork.16: see [Patch (Quad Grid)](#patch-quad-grid) below)*; **Create Average Curve** (two curves); **Merge Anchors at Identical Places**.
   Two curves joined in an X start with **Create Walls Around the X** (a wall per zone, the curves stay whole) and **One
   Wall Through the X**.
 - **Guide Line (Drag Across the Curves)** switches to the Guides sub-tool in its Line mode, with the curves still
@@ -597,6 +598,52 @@ menu follows the selection:
 - With a wall selected: its name and its two curves, then **Select** and the curve's name for each curve, and **Select
   Both Curves** (these run Select Wall Curves), **Segments to Curves** when the wall has width segments, **Delete
   Wall**, **Select Lock Curves** and **Unite Locks**.
+
+### Patch (Quad Grid)
+
+*(Fork, 1.2.0+fork.16.)* A Patch fills a region bounded by 3 or 4 sides of curves, welded at the corners (for example
+the hairline on top, a curve down to the ear and a left edge), with a grid of quads. It has its own **Rows**,
+**Columns**, **Bulge** and **Flip**, is saved with the project, follows its curves when you edit them, and goes into
+its group's mesh at Convert.
+
+**Making one.** Select the curves around the region and choose **Patch (Quad Grid)** in the Walls / Lock menu or the
+Walls block of the curve sheet. The Patch tool starts with default counts (from the side lengths and the project's
+loop step); the header shows the sides, rows × columns and the bulge, and the status bar the keys:
+
+| Key | Action |
+|---|---|
+| Wheel | Columns + / − (a 3-sided patch: by 2) |
+| Shift+Wheel | Rows + / − |
+| Ctrl+Wheel | Bulge ± 0.05 (−1 to 1) |
+| F | Flip (the faces and the bulge the other way) |
+| LMB on an anchor of the loop | Add or remove a corner |
+| Enter / Space / RMB | Confirm: the whole creation or edit is one undo step (an edit that changed nothing leaves none); the selection stays as it was, with the patch added |
+| Esc | Cancel: a new patch is removed, an edited one gets its old values back; no undo step is left |
+
+The middle mouse, the trackpad and the numpad keep navigating the view while the tool runs; as the wheel sets the
+columns, zoom with Ctrl + middle-mouse drag or numpad + / −. Every other key and click over the viewport is ignored
+until you confirm or cancel (the sheet's fields too: they say to finish the tool first).
+
+**Corners.** The loop anchors show as small dots and the corners as larger rings. Every place where the loop passes
+from one curve to another is always a corner (clicking it says so); a click on a middle anchor of a curve adds a corner
+there, a click on such a corner removes it. A patch has 3 or 4 corners: a fifth is refused, and a corner cannot be
+removed below 3. Two curves that meet at both ends (an arch over a base) have only 2 corners, so the tool starts with no
+patch: the first click on a middle anchor makes a 3-sided patch, the second a 4-sided one. The two anchors may be on the
+same curve or one on each. Adding or removing a corner sets the rows and columns to their defaults again. On a closed
+curve a side always takes the shorter way round; if the loop needs the other way, add a corner on that curve.
+
+**3 sides.** A 3-sided patch is all quads: three blocks meeting at one inner point. Its columns must be even, at least
+2 and fewer than twice the rows; the wheel steps the columns by 2 and stops at these limits.
+
+**Editing later.** Select the patch (click its grid). Its sheet in the Selection tab (and the N panel's Patch panel)
+shows **Rows**, **Columns**, **Bulge** and **Flip**, each an undo step and applied to every selected patch (a 3-sided
+patch the value does not suit is left as it was, with a message), and **Edit Patch**, which starts the Patch tool again
+on it.
+
+**Convert.** Patches go into their group's converted mesh and join the walls at shared corners. Known limits: a side
+that runs along a wall joins it only at the corners when their subdivisions differ (to be improved); splitting a side
+curve at a middle anchor deletes the patch; a bulged patch lying on the symmetry plane mirrors into a lens at Convert,
+like walls.
 
 ### Weld pie, and other pies that open by themselves
 
