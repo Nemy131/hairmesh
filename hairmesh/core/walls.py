@@ -114,12 +114,11 @@ NO_LOOP = 'No closed loop through these curves — weld them at the corners of t
 FEW_CURVES = 'Select the curves around the hole (at least 2)'
 
 
-def fillHole(P, sel):
-    """port of fillHole (hair-modeler.clean.html:4299). Returns (surface, corners, None), or (None, 0, message)
-    when there is no hole to fill."""
-    cs = [c for c in sel if c is not None and c.type == 'curve' and len(c.anchors) >= 2]
-    if len(cs) < 2:
-        return None, 0, FEW_CURVES
+def findLoop(P, cs):
+    """the loop search of fillHole (hair-modeler.clean.html:4299), taken out of it as it was (fork.13) so a Patch
+    (core/patches.py) finds its boundary the same way: the shortest simple closed loop along the segments of the curves
+    `cs` (each with 2+ anchors) that uses every one of them. Returns (Pth, V) — the loop's anchors and V[i], the curve
+    from Pth[i] to Pth[i + 1] (the last back to Pth[0]) — or None when there is none."""
     adj = {}                                                        # anchor -> [{to, c}], a Map keyed by the Anchor itself
 
     def add(a, b, c):
@@ -158,8 +157,20 @@ def fillHole(P, sel):
     for s in dict.fromkeys(a for c in cs for a in c.anchors):
         dfs(s, [s], [], 0)
     if best is None:
+        return None
+    return best['path'], best['via']
+
+
+def fillHole(P, sel):
+    """port of fillHole (hair-modeler.clean.html:4299). Returns (surface, corners, None), or (None, 0, message)
+    when there is no hole to fill."""
+    cs = [c for c in sel if c is not None and c.type == 'curve' and len(c.anchors) >= 2]
+    if len(cs) < 2:
+        return None, 0, FEW_CURVES
+    loop = findLoop(P, cs)
+    if loop is None:
         return None, 0, NO_LOOP
-    s, corners = fillCycle(P, best['path'], best['via'], cs[0].parent)
+    s, corners = fillCycle(P, loop[0], loop[1], cs[0].parent)
     return s, corners, None
 
 
