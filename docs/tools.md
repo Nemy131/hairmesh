@@ -467,6 +467,9 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   editable curves and walls now, in a group named "<group> mirror" right after this one, and turns the Symmetry off. It
   is dimmed while the Symmetry is off. Put the anchors that must meet their mirror on the plane first, with **Snap to
   Mirror Plane**.
+  **Weld Seam** (fork.12, on by default) joins the two halves on the plane without Apply Symmetry, in the live preview
+  and in the converted mesh: each vertex within **Weld Distance** of the plane (0 = automatic, a tenth of the loop
+  step) goes onto the plane and is shared with its mirror image. Off: the mirrored half is a separate piece.
 
 #### Flat Lock and Volume Branch
 

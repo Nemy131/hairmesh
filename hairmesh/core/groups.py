@@ -389,7 +389,7 @@ def looseOn(g):
     return not (g.labels and g.labels.get('loose') is False)
 
 
-def setSym(P, g, on=None, axis=None):
+def setSym(P, g, on=None, axis=None, weld=None, weldDist=None):
     """the Symmetry checkbox and axis (8681-8686): it.sym = {...sym, on} / {...sym, axis}; symChanged (14066) is
     S.surfDirty, the caller's. Returns the sym dict."""
     sym = dict(g.sym) if g.sym else {'on': False, 'axis': 'x'}
@@ -399,6 +399,10 @@ def setSym(P, g, on=None, axis=None):
         if axis not in SYM_AXES:
             raise ValueError(f'symmetry axis {axis!r}')
         sym['axis'] = axis
+    if weld is not None:                                            # fork.12: Weld Seam (convert.seamWeldDist)
+        sym['weld'] = bool(weld)
+    if weldDist is not None:                                        # (0: back to the auto distance)
+        sym['weldDist'] = float(weldDist) if weldDist > 0 else None
     g.sym = sym
     P.gen += 1
     return sym
