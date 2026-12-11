@@ -9,6 +9,7 @@ reachable from the pies and the HairMesh Menu; the N panel is a complement).
                                         lock (closed)": createSurfaces over the selected curves, in selection order
   hairmesh.x_path_walls                 "Create Walls Around the X" (xPathWalls, curves joined in an X)
   hairmesh.fill_hole                    "Fill the hole between these curves" (fillHole)
+  hairmesh.make_patch                   "Patch (quad grid)" (patches.makePatch, 3 or 4 sides)
   hairmesh.average_curve                "Create average curve" (exactly 2 selected curves)
   hairmesh.segments_to_curves           "Segments -> curves" of the selected walls with width segments
   hairmesh.select_wall (wall, extend)   selects a wall (the buttons of the Curve panel's "Drives:" list and the
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Callable
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty
 
-from ..core import curves as CM, effects as E, selection as SL, walls as WL, xjunc as XJ
+from ..core import curves as CM, effects as E, patches, selection as SL, walls as WL, xjunc as XJ
 from ..core.selection import Selection
 from ..core.surfaces import hasTwin, wallCrownRoot
 from . import live, owner, select, session, wording
@@ -187,6 +188,29 @@ class HAIRMESH_OT_fill_hole(bpy.types.Operator):
                        f'Hole filled: {corners} corner{"" if corners == 1 else "s"}, a wall between two curves along its edges (Bulge 0 — set it in the surface)')
 
 
+class HAIRMESH_OT_make_patch(bpy.types.Operator):
+    """Fill the region bounded by the selected curves (3 or 4 sides, welded at the corners) with a quad grid (Patch)"""
+    bl_idname = 'hairmesh.make_patch'
+    bl_label = 'Make HairMesh Patch'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    # fork.14: quad grid patch (core/patches.py)
+    @classmethod
+    def poll(cls, context):
+        return _poll(context)
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        cs = select.curves_of(P, sel)
+        CM.rebuild_dirty(P)
+        pt, msg = patches.makePatch(P, cs)
+        if pt is None:
+            self.report({'INFO'}, wording.core(msg))
+            return {'CANCELLED'}
+        return _finish(context, root, P, Selection([pt.id], []), self.report,
+                       f'Patch made: {len(pt.sides)} sides, {pt.rows} x {pt.cols}')
+
+
 class HAIRMESH_OT_average_curve(bpy.types.Operator):
     """Add a curve halfway between the two selected curves (as many anchors as the denser one); ends they share stay shared"""
     bl_idname = 'hairmesh.average_curve'
@@ -344,11 +368,12 @@ CREATE = {'walls': ('hairmesh.create_walls', 'MOD_LATTICE', {'closed': False, 'e
           'exact': ('hairmesh.create_walls', 'MOD_LATTICE', {'closed': False, 'exact': True}),
           'closed': ('hairmesh.create_walls', 'MESH_CYLINDER', {'closed': True, 'exact': True}),
           'fill': ('hairmesh.fill_hole', 'MESH_PLANE', {}),
+          'patch': ('hairmesh.make_patch', 'MESH_GRID', {}),
           'average': ('hairmesh.average_curve', 'CURVE_DATA', {}),
           'merge': ('hairmesh.merge_coincident', 'AUTOMERGE_ON', {}),
           'xwalls': ('hairmesh.x_path_walls', 'MOD_LATTICE', {}),
           'through': ('hairmesh.create_walls', 'MOD_LATTICE', {'closed': False, 'exact': True})}
-SHORT = {'walls': 'Wall', 'exact': 'Exactly These', 'closed': 'Volume Lock', 'fill': 'Fill Hole', 'average': 'Average', 'merge': 'Merge',
+SHORT = {'walls': 'Wall', 'exact': 'Exactly These', 'closed': 'Volume Lock', 'fill': 'Fill Hole', 'patch': 'Patch', 'average': 'Average', 'merge': 'Merge',
          'xwalls': 'Around the X', 'through': 'Through the X'}   # (U6: the long texts are the original's, surfaceMenuItems 9367)
 
 
@@ -595,7 +620,7 @@ class HAIRMESH_OT_recalc_glued_locks(bpy.types.Operator):
         return {'FINISHED'} if changed else {'CANCELLED'}
 
 
-_CLASSES = (HAIRMESH_OT_wall_key, HAIRMESH_OT_volume_key, HAIRMESH_OT_unite_locks, HAIRMESH_OT_recalc_glued_locks, HAIRMESH_OT_create_walls, HAIRMESH_OT_x_path_walls, HAIRMESH_OT_fill_hole, HAIRMESH_OT_average_curve, HAIRMESH_OT_segments_to_curves,
+_CLASSES = (HAIRMESH_OT_wall_key, HAIRMESH_OT_volume_key, HAIRMESH_OT_unite_locks, HAIRMESH_OT_recalc_glued_locks, HAIRMESH_OT_create_walls, HAIRMESH_OT_x_path_walls, HAIRMESH_OT_fill_hole, HAIRMESH_OT_make_patch, HAIRMESH_OT_average_curve, HAIRMESH_OT_segments_to_curves,
             HAIRMESH_OT_select_wall, HAIRMESH_OT_select_wall_curves, HAIRMESH_OT_select_lock_curves)
 
 

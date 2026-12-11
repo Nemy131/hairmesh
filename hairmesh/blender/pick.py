@@ -486,7 +486,10 @@ def mirror_soup(root, P):
     from . import live, session
     tubes = [(kid, v) for kid, v in live.shown_previews(root, P).items()
              if (k := P.items.get(kid)) is not None and k.type == 'tube' and v[1] is not None and v[1]['faces'] and edit.isVisible(P, k)] if P.tubes() else []
-    key = (P.gen, P.rev, live.revision(root), tuple((kid, v[0]) for kid, v in tubes))
+    pts = P.patches()
+    patches = [(pid, v[1]) for pid, v in live.patch_previews(root, P, pts=pts).items()
+               if (pt := P.items.get(pid)) is not None and v[1] is not None and v[1].faces and edit.isVisible(P, pt)] if pts else []
+    key = (P.gen, P.rev, live.revision(root), tuple((kid, v[0]) for kid, v in tubes), tuple((pid, id(d)) for pid, d in patches))
     st = session.state(root, P)
     c = st.get('mirror_soup')
     if c is not None and c[0] == key:
@@ -517,6 +520,13 @@ def mirror_soup(root, P):
             t = tri_arrays([(p.x, p.y, p.z) for p in data['pos']], data['faces'])
             if len(t[2]):
                 runs.append(('xyz'.index(pl[0]), pl[1], t[2], t[3], t[4], kid))
+    for pid, data in patches:                                       # fork.14: mirrored halves of visible patches
+        pt = P.items[pid]
+        pl = plane_of(pt)
+        if pl is not None and not live._patch_on_plane(P, pt, pl[0]):
+            t = tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)
+            if len(t[2]):
+                runs.append(('xyz'.index(pl[0]), pl[1], t[2], t[3], t[4], pid))
     out = None
     if runs:
         V0, E1, E2, I = [], [], [], []
@@ -527,7 +537,7 @@ def mirror_soup(root, P):
         V0 = np.concatenate(V0); E1 = np.concatenate(E1); E2 = np.concatenate(E2); I = np.concatenate(I)
         corners = np.concatenate([V0, V0 + E1, V0 + E2])
         out = ((corners.min(axis=0), corners.max(axis=0), V0, E1, E2), I)
-    st['mirror_soup'] = (key, out)
+    st['mirror_soup'] = (key, out, tuple(d for _, d in patches))    # fork.14: keep patch MeshData alive so id(d) in key is never reused
     return out
 
 
@@ -710,6 +720,34 @@ def topo_hits(root, P, o, d):
     return best
 
 
+_patch_tris = {}                                                    # fork.14: patch id -> (MeshData, tri_arrays)
+
+
+def patch_hits(root, P, o, d):
+    """fork.14: the shown patches' grids (live.patch_previews) the ray o + t d meets: (patch id, t) of the
+    nearest, or None"""
+    from ..core import edit
+    from . import live
+    pts = P.patches()
+    if not pts:
+        return None
+    prev = live.patch_previews(root, P, pts=pts)
+    for pid in [i for i in _patch_tris if i not in prev]:
+        del _patch_tris[pid]
+    best = None
+    for pid, (_key, data) in prev.items():
+        pt = P.items.get(pid)
+        if data is None or not data.faces or pt is None or not edit.isVisible(P, pt):
+            continue
+        c = _patch_tris.get(pid)
+        if c is None or c[0] is not data:
+            c = (data, tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)); _patch_tris[pid] = c
+        h = ray_tris(o, d, c[1])
+        if h is not None and (best is None or h[0] < best[1]):
+            best = (pid, h[0])
+    return best
+
+
 def mesh_hits(context, root, P, coord, ray):
     """The converted meshes (pending or confirmed) the root's model ray `ray` meets (`coord`, the region pixel, is
     not read): (mesh item id, distance along `ray`) of the nearest one shown — the item's eye and its groups' (isVisible) and the object
@@ -788,7 +826,7 @@ def nearest_hits(context, root, P, ray, coord=None, head=True, sides=False):
     from ..core import edit
     o = (ray.origin.x, ray.origin.y, ray.origin.z); d = (ray.direction.x, ray.direction.y, ray.direction.z)
     tris, ids = wall_soup(root, P)
-    out = {'wall': None, 'mesh': None, 'head': None, 'crown': None, 'topo': None}
+    out = {'wall': None, 'mesh': None, 'head': None, 'crown': None, 'topo': None, 'patch': None}
     if len(ids):
         shown = [sf.id for sf in P.surfaces() if edit.isVisible(P, sf)]
         h = ray_tris(o, d, tris, mask=np.isin(ids, np.array(shown, dtype=np.int64))) if shown else None
@@ -797,6 +835,7 @@ def nearest_hits(context, root, P, ray, coord=None, head=True, sides=False):
     out['mesh'] = mesh_hits(context, root, P, coord, ray)
     out['crown'] = crown_hits(root, P, o, d)
     out['topo'] = topo_hits(root, P, o, d)                          # (4.4: the Caps' and Fills' previews)
+    out['patch'] = patch_hits(root, P, o, d)                        # fork.14: the Patches' quad grids
     if head and P.head is not None and P.head.visible and head_visible(root):
         ht = head_tris(P)
         h = ray_tris(o, d, ht, front=not sides or head_front_only(context)) if ht is not None else None
@@ -828,6 +867,8 @@ def item_on_ray(context, root, P, ray, coord=None):
         best = h['crown']                                           # (4.3: a crown's surface, as pickables() holds its mesh, 8419)
     if h.get('topo') is not None and (best is None or h['topo'][1] < best[1]):
         best = h['topo']                                            # (4.4: a Cap's rings, a Fill's walls to be)
+    if h.get('patch') is not None and (best is None or h['patch'][1] < best[1]):
+        best = h['patch']                                           # fork.14: a Patch's quad grid
     if best is not None and h['head'] is not None and h['head'] < best[1] - HEAD_TOL * P.S.scale:
         return None
     return best[0] if best is not None else None
@@ -853,7 +894,7 @@ def _first_t(context, root, P, ray):
     """how far along the model-space ray the nearest of pickables() but the discs is, or None"""
     h = nearest_hits(context, root, P, ray)
     ts = [t for t in (h['wall'][1] if h['wall'] else None, h['mesh'][1] if h['mesh'] else None, h['crown'][1] if h['crown'] else None,
-                      h['topo'][1] if h.get('topo') else None, h['head']) if t is not None]
+                      h['topo'][1] if h.get('topo') else None, h['patch'][1] if h.get('patch') else None, h['head']) if t is not None]
     return min(ts) if ts else None
 
 
@@ -895,7 +936,7 @@ def meshes_hit(context, root, P, ray):
     """surface_hit without the head: the nearest shown wall, converted mesh, crown or preview, as a hit of
     core/freehand.py (no normal), or None"""
     h = nearest_hits(context, root, P, ray, head=False)
-    ts = [e[1] for e in (h['wall'], h['mesh'], h['crown'], h.get('topo')) if e]
+    ts = [e[1] for e in (h['wall'], h['mesh'], h['crown'], h.get('topo'), h.get('patch')) if e]
     return (ray.origin.clone().addScaledVector(ray.direction, min(ts)), None) if ts else None
 
 
@@ -1014,6 +1055,16 @@ class Occluder:
                 if c is None or c[0] != key:
                     c = (key, tri_arrays([(p.x, p.y, p.z) for p in data['pos']], data['faces'])); _topo_tris[kid] = c
                 self.surfs.append(('topo', kid, c[1]))
+        pts = P.patches()
+        if pts:                                                     # fork.14: Patches occlude like walls/crowns
+            from . import live
+            for pid, (_key, data) in live.patch_previews(root, P, pts=pts).items():
+                pt = P.items.get(pid)
+                if data is not None and data.faces and pt is not None and edit.isVisible(P, pt):
+                    c = _patch_tris.get(pid)
+                    if c is None or c[0] is not data:
+                        c = (data, tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)); _patch_tris[pid] = c
+                    self.surfs.append(('patch', pid, c[1]))
         from ..core import conversion as CONV
         self.meshes = bool(CONV.meshes(P))                          # (no converted mesh: mesh_hits is skipped per ray)
 
@@ -1071,6 +1122,8 @@ class Occluder:
             return it.a in ids or it.b in ids
         if it.type in ('cap', 'mesh'):
             return any((s := self.P.items.get(sid)) is not None and (s.a in ids or s.b in ids) for sid in (getattr(it, 'srcSurfs', None) or ()))
+        if it.type == 'patch':                                      # fork.14: a patch does not hide its own boundary curves' lock
+            return any(sd.get('c') in ids for sd in it.sides)
         return False
 
     def seen_shell(self, L, q):
@@ -1222,7 +1275,7 @@ class Sight:
 def clear_caches():
     """the click's arrays kept across files (a new file, the add-on off): dropped"""
     _conv_tris.clear(); _head_tris.clear(); _conv_box.clear(); _disc_tris.clear(); _screen.clear(); _segs.clear(); _corners.clear(); _head_bvh.clear()
-    _head_sight_bvh.clear()
+    _head_sight_bvh.clear(); _patch_tris.clear()
 
 
 def pickable(ob, scene):

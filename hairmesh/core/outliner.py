@@ -32,7 +32,7 @@ from .guides import guideOn
 # (proxy shell), ≡ even (even loops)
 ICONS = {'head': 'MESH_MONKEY', 'group': 'OUTLINER_COLLECTION', 'curve': 'CURVE_DATA', 'surface': 'MOD_LATTICE', 'mesh': 'MESH_DATA',
          'guide': 'CURVE_PATH', 'disc': 'MESH_CIRCLE', 'tube': 'MOD_SCREW', 'xmod': 'MODIFIER', 'crown': 'FORCE_VORTEX', 'cap': 'MESH_CAPSULE',
-         'imesh': 'IMPORT', 'skin': 'MOD_SKIN', 'tip': 'MOD_DECIM', 'shell': 'MESH_CYLINDER', 'even': 'ALIGN_JUSTIFY', 'project': 'FILE'}
+         'imesh': 'IMPORT', 'skin': 'MOD_SKIN', 'tip': 'MOD_DECIM', 'shell': 'MESH_CYLINDER', 'even': 'ALIGN_JUSTIFY', 'patch': 'MESH_GRID', 'project': 'FILE'}
 # the extras by kind (XKIND 9654: ◐ mask, ⬤ thickness, ⟳ twist, ≋ noise, ➰ curls, ✥ transform)
 XMOD_ICONS = {'mask': 'MOD_MASK', 'thick': 'MOD_SOLIDIFY', 'twist': 'MOD_SIMPLEDEFORM', 'noise': 'MOD_NOISE', 'curl': 'MOD_CURVE', 'xform': 'ORIENTATION_GLOBAL'}
 HOLDS_ICON = 'COLLECTION_COLOR_05'                                  # a group holding the selection: the blue collection (childsel, CSS 235: blue)
@@ -41,7 +41,7 @@ MODE_LABELS = {'auto': 'A', 'show': '∿', 'hide': '⌀'}                # GUIDE
 MODE_ORDER = ('auto', 'show', 'hide')                               # the click on the mode button cycles them (8488)
 # what the filter matches besides the name: a word for the type (the Smart Rename's type names, SR_TYPES 8292)
 TYPE_WORDS = {'group': 'group', 'curve': 'curve', 'surface': 'wall surface', 'tube': 'modifier tube', 'xmod': 'extra', 'guide': 'guide',
-              'mesh': 'mesh', 'imesh': 'imported mesh', 'crown': 'crown', 'cap': 'cap', 'skin': 'fill holes', 'tip': 'density', 'shell': 'proxy shells', 'even': 'even loops', 'head': 'head'}
+              'mesh': 'mesh', 'imesh': 'imported mesh', 'crown': 'crown', 'cap': 'cap', 'skin': 'fill holes', 'tip': 'density', 'shell': 'proxy shells', 'even': 'even loops', 'patch': 'patch', 'head': 'head'}
 
 
 @dataclass(eq=False)

@@ -25,6 +25,7 @@ CORE_TEXTS = {
     'Walls between exactly these {n} curves': 'Walls Between Exactly These {n} Curves',
     'Volume lock from {n} curves (closed)': 'Volume Lock from {n} Curves (Closed)',
     'Fill the hole between these curves': 'Fill the Hole Between These Curves',
+    'Patch (quad grid)': 'Patch (Quad Grid)',                       # fork.14
     'Create average curve': 'Create Average Curve',
     'Merge anchors at identical places': 'Merge Anchors at Identical Places',
     'Create NURBS surfaces round the X — the curves stay whole (missing ones only)': 'Create Walls Around the X',
