@@ -10,9 +10,10 @@ is a side. 4 sides: a bilinearly blended Coons patch, opposite sides paired by n
 three Coons blocks meeting at one inner point. Pure Python; selection, undo, preview and Convert are the caller's
 (phase 2/3)."""
 import math
+import weakref
 
 from .curves import rebuildCurve
-from .edit import addItem
+from .edit import addItem, deleteItem
 from .geom import faceNormal, polyLen, resample
 from .hairmesh_io import defaultStep
 from .js import js_round
@@ -29,6 +30,25 @@ BAD_FLIP = 'Flip must be on or off (True / False, 1 / 0)'
 BAD_KEY = 'Unknown patch property: {key}'
 PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip')
 SMOOTH_ITERS = 10                                                   # Jacobi passes over the inner edges of a 3-sided patch
+_RUNS = weakref.WeakKeyDictionary()                                 # fork.14: Patch -> [tuple of anchor ids per side]
+
+
+def _runIds(c, i0, i1):
+    """fork.14: tuple of anchor ids along curve c from index i0 to i1 inclusive"""
+    if i0 <= i1:
+        return tuple(a.id for a in c.anchors[i0:i1 + 1])
+    return tuple(a.id for a in c.anchors[i1:i0 + 1][::-1])
+
+
+def _recordRuns(P, pt):
+    """fork.14: record the current anchor-id run of each side of a valid patch pt in _RUNS"""
+    runs = []
+    for sd in pt.sides:
+        r = _run(P, sd)
+        if r is None:
+            return
+        runs.append(_runIds(*r))
+    _RUNS[pt] = runs
 
 
 def countsError(nsides, rows, cols):
@@ -141,6 +161,7 @@ def makePatch(P, curves, rows=None, cols=None):
     if msg:
         return None, msg
     pt = addItem(P, 'patch', cs[0].parent, {'sides': sides, 'rows': rows, 'cols': cols, 'bulge': 0.0, 'flip': False, 'dirty': True})
+    _recordRuns(P, pt)
     P.rev += 1
     return pt, None
 
@@ -411,7 +432,107 @@ def patchData(P, pt):
         pos = [p.clone().addScaledVector(nr[v].normalize(), k * w[v]) if w[v] else p for v, p in enumerate(pos)]
     data = M.MeshData(pos=pos, faces=faces)
     data.bmap = bmap
+    _recordRuns(P, pt)
     return data
 
 
-__all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons']
+def usesCurve(pt, cid):
+    """fork.14: whether patch pt uses curve id cid on any side"""
+    return any(sd.get('c') == cid for sd in pt.sides)
+
+
+def patchCurveIds(P, pts=None):
+    """fork.14: set of curve ids used by any patch's sides"""
+    if pts is None:
+        pts = P.patches()
+    return {sd['c'] for pt in pts for sd in pt.sides if 'c' in sd}
+
+
+def validPatch(P, pt):
+    """fork.14: True when patch pt has 3 or 4 sides on live curves, distinct corners shared consecutively, and valid counts"""
+    n = len(pt.sides)
+    if n not in (3, 4) or countsError(n, pt.rows, pt.cols) is not None:
+        return False
+    for i, sd in enumerate(pt.sides):
+        if _run(P, sd) is None:
+            return False
+        if sd['a1'] != pt.sides[(i + 1) % n]['a0']:
+            return False
+    return len({sd['a0'] for sd in pt.sides}) == n
+
+
+def remapSides(P, pt, amap=None, skip=()):
+    """fork.14: remap corner anchor ids through `amap` (old -> new) and re-home any side whose curve is broken or in
+    `skip` onto another curve holding the same anchor run (or, when no prior run is known, fewest anchor steps apart).
+    Marks pt.dirty when anything changes. Returns True when the patch is valid afterwards and uses no curve in `skip`."""
+    changed = False
+    if amap:
+        for sd in pt.sides:
+            a0 = amap.get(sd['a0'], sd['a0']); a1 = amap.get(sd['a1'], sd['a1'])
+            if a0 != sd['a0'] or a1 != sd['a1']:
+                sd['a0'] = a0; sd['a1'] = a1; changed = True
+    prev_runs = _RUNS.get(pt)
+    if prev_runs is not None and len(prev_runs) != len(pt.sides):
+        prev_runs = None
+    skip_set = set(skip) if skip else ()
+    for idx, sd in enumerate(pt.sides):
+        cur = _run(P, sd)
+        if sd['c'] not in skip_set and cur is not None:
+            continue
+        a0 = sd['a0']; a1 = sd['a1']
+        if a0 == a1:
+            continue
+        want = None
+        if cur is not None:
+            want = _runIds(*cur)
+        elif prev_runs is not None:
+            want = tuple(amap.get(x, x) for x in prev_runs[idx]) if amap else prev_runs[idx]
+        want_rev = want[::-1] if want is not None else None
+        best = None; best_span = None
+        for c in P.curves():
+            if c.id in skip_set:
+                continue
+            i0 = next((i for i, a in enumerate(c.anchors) if a.id == a0), -1)
+            if i0 < 0:
+                continue
+            i1 = next((i for i, a in enumerate(c.anchors) if a.id == a1), -1)
+            if i1 < 0 or i1 == i0:
+                continue
+            if want is not None:
+                cand = _runIds(c, i0, i1)
+                if cand != want and cand != want_rev:
+                    continue
+            span = abs(i1 - i0)
+            if best_span is None or span < best_span:
+                best = c; best_span = span
+        if best is not None and best.id != sd['c']:
+            sd['c'] = best.id; changed = True
+    if changed:
+        pt.dirty = True
+    if skip_set and any(sd.get('c') in skip_set for sd in pt.sides):
+        return False
+    if validPatch(P, pt):
+        _recordRuns(P, pt)
+        return True
+    return False
+
+
+def fixPatches(P, amap=None, skip=(), pts=None):
+    """fork.14: remapSides on every patch; any patch no longer valid is deleted via edit.deleteItem. Returns the ids of
+    deleted patches; idempotent and a fast no-op when P has no patches."""
+    if pts is None:
+        pts = P.patches()
+    if not pts:
+        return []
+    gone = []
+    for pt in pts:
+        if pt.id not in P.items:
+            continue
+        if not remapSides(P, pt, amap=amap, skip=skip):
+            deleteItem(P, pt.id)
+            gone.append(pt.id)
+    return gone
+
+
+__all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons',
+           'usesCurve', 'patchCurveIds', 'validPatch', 'remapSides', 'fixPatches']

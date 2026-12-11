@@ -193,6 +193,8 @@ def weldBand(P, a, b, ta, tb):
     for x in old:
         if id(x) not in used:
             P.anchors.pop(x.id, None)
+    from .patches import fixPatches                                 # fork.14: drop patches whose corner anchors were replaced
+    fixPatches(P)
     P.gen += 1                                                      # (the curves' anchors changed: memos key on gen)
     markAnchorsDirty(P, common); a.dirty = True; b.dirty = True
 
@@ -299,6 +301,8 @@ def unionSelectedLocks(P, sel_items, tables=None, allPairs=False):
         return [], UNION_NO_OVERLAP, nWeld
     for c in P.curves():
         c.dirty = True
+    from .patches import fixPatches                                 # fork.14: verify patches after uniting locks
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     return made, unionMessage(nY, nX, nWeld), nWeld
 
@@ -342,7 +346,7 @@ def weldRejoins(P, cs, tol):
                     i += 1
                     continue
                 # the furthest first: what is left of segment i is its start up to the last cut, re-parameterized
-                top = 1
+                top = 1; amap = {}
                 for h in reversed(hits):
                     a = insertKeepShape(P, X, i, h['u'] / top); top = h['u']
                     for c in P.curves():
@@ -351,6 +355,9 @@ def weldRejoins(P, cs, tol):
                             c.anchors[x] = a; c.ovr.pop(h['a'].id, None); c.dirty = True
                     if not any(index_of(c.anchors, h['a']) >= 0 for c in P.curves()):
                         P.anchors.pop(h['a'].id, None)
+                    amap[h['a'].id] = a.id
+                from .patches import fixPatches                     # fork.14: follow rejoined anchor onto X's new anchor
+                fixPatches(P, amap=amap)
                 P.gen += 1                                          # (the curves' anchors changed: memos key on gen)
                 X.dirty = True; Y.dirty = True; n += 1; i += len(hits)
                 i += 1

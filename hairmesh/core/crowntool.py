@@ -363,6 +363,18 @@ def detachFromConnector(P, sel, a):
         o = c.ovr.pop(a.id, None)
         if o is not None:
             c.ovr[n.id] = type(o)(in_=o.in_.clone() if o.in_ else None, out=o.out.clone() if o.out else None)
+    pts = P.patches()
+    if pts:                                                         # fork.14: follow detached curves to n, or drop split patches
+        from .patches import remapSides
+        user_ids = {c.id for c in users}
+        amap = {a.id: n.id}
+        for pt in pts:
+            if pt.id not in P.items:
+                continue
+            touch = [sd for sd in pt.sides if sd.get('a0') == a.id or sd.get('a1') == a.id]
+            use_map = amap if touch and all(sd.get('c') in user_ids for sd in touch) else None
+            if not remapSides(P, pt, amap=use_map):
+                edit.deleteItem(P, pt.id)
     CM.markAnchorsDirty(P, [a, n]); sel.anchors = [n.id]; sel.items = []
     P.gen += 1
     return f'{users[0].name if len(users) == 1 else str(len(users)) + " curves"} detached from the connector'
@@ -514,6 +526,8 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
         if c.parent == k.parent:
             c.dirty = True
     k.p = {**k.p, 'sym': {'on': True, 'master': master, 'pairs': pairs, 'mid': mid}}; k.sym_last = None
+    from .patches import fixPatches                                 # fork.14: drop patches broken by rebuilt connector / crown curves
+    fixPatches(P)
     P.gen += 1
     if silent:
         return None
