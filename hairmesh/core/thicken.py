@@ -139,7 +139,7 @@ def thicken(P, w):
     A2, B2 = copies
     walls, _msg = createSurfaces(P, [A, B, B2, A2], True, True)   # (A-B is there already: B-B', B'-A', A'-A)
     for s in walls:
-        s.p = {**s.p, **{k: w.p[k] for k in ('segs', 'bulge') if k in w.p}}
+        s.p = {**s.p, **{k: w.p[k] for k in ('segs', 'bulge', 'tfade') if k in w.p}}
     if w.parent is not None:
         moveItems(P, [s.id for s in walls if s.parent != w.parent], w.parent)
     P.gen += 1; P.rev += 1

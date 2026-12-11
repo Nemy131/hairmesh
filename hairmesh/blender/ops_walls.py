@@ -489,6 +489,8 @@ def wall_actions(hm, P, sf, short=False):
         if not j_ok and not idle_bulge:
             fade_hint = ('Bulge Fade (Junction) only scales the bulge: the Bulge is 0.' if segs >= 2 else
                          'Bulge Fade (Junction) needs Width Segments ≥ 1 (the second surface does not take it).')
+    tf_ok = E.fadeActs(P, sf, 'tfade') or any(E.fadeActs(P, w, 'tfade') for w in _sel_walls)
+    sliders.append(('prop', 'wall_tfade', 'Bulge Fade (Tip)', *(() if tf_ok else ({'active': False},))))
     toggles = [('toggle', 'wall_flip', 'Flip' if short else 'Bulge to the Other Side', 'ARROW_LEFTRIGHT'), ('toggle', 'wall_clean', 'Clean' if short else 'Clean Topology', CLEAN_ICON)]
     second = ('toggle', 'wall_b2on', 'Second' if short else 'Second Surface', 'MOD_ARRAY', *(() if bulge else ({'enabled': False},)))   # (the original offers it only with a bulge, 12756)
     twin = []

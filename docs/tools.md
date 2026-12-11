@@ -449,13 +449,19 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   block.
 - **A wall:** its name, its group and the curves it joins, **Move to Group**, **Delete Wall**, **Unite Locks** when
   the selection has locks that run into each other, and **Shape**: **Bulge**, **Width Segments**, **Segment Offset**,
-  **Spread from Center**, **Bulge to the Other Side**, **Clean Topology**, **Second Surface** and, with width segments,
-  **Segments to Curves**. See [Workflow](workflow.md#walls).
+  **Spread from Center**, **Bulge Fade (Tip)** *(Fork, 1.2.0+fork.15: share of the lock length from the free tip over
+  which the bulge fades to 0; 0 = no fade, positive values below 0.02 act like 0.02. The tip is the end at the two
+  curves' last anchors — Reverse Direction changes it, opposite curves follow the lock's reference direction, and a
+  crown-rooted wall fades opposite the root. Multiplies with Root and Junction fades, applies to the Second Surface, is
+  copied by Segments to Curves and kept by Unite Locks, and is dimmed when Width Segments is 0 without a Second Surface
+  or when Bulge is 0)*, **Bulge to the Other Side**, **Clean Topology**, **Second Surface** and,
+  with width segments, **Segments to Curves**. See [Workflow](workflow.md#walls).
   *(Fork, 1.2.0+fork.2:)* with several walls selected the sheet shows the last selected wall, under a line "N walls
-  selected: Width Segments, Bulge, Offset and Spread apply to all"; **Width Segments**, **Bulge**, **Segment Offset** and **Spread from Center** then
-  set all of them at once (one undo step). If their values differ the line says so, and the next change sets every
-  wall to the new value. The same holds for the pie's Bulge and Width Segments. The Second Surface checkbox and
-  sliders, the bulge fades and Bulge to the Other Side still act on the last wall only.
+  selected: Width Segments, Bulge, Offset, Spread and Bulge Fade (Tip) apply to all"; **Width Segments**, **Bulge**, **Segment Offset**,
+  **Spread from Center** and **Bulge Fade (Tip)** then set all of them at once (one undo step). If their values differ
+  the line says so, and the next change sets every wall to the new value. The same holds for the pie's Bulge and Width
+  Segments. The Second Surface checkbox and sliders, **Bulge Fade (Root)**, **Bulge Fade (Junction)** and Bulge to the
+  Other Side still act on the last wall only.
 - **A group:** see below.
 
 #### Group sheet
