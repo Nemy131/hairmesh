@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0+fork.11 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.10 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Brush Affect: Selection now follows walls and anchors too.** The anchor Brush's Selection mode limited the stroke
+  to the selected curves (or NURBS disc) only; with walls or anchors selected it moved every anchor under the circle.
+  Now a selected wall limits it to the anchors of its two curves, and selected anchors to those anchors. Curves, walls,
+  discs and anchors selected together add up. With nothing selected (or only a group), every shown anchor, as before.
+
 ## 1.2.0+fork.10 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.9 (below) and the fix in this entry. It installs over HairMesh 1.2.0 (same id).

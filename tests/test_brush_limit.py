@@ -50,6 +50,13 @@ check('준비: 앵커 18개', len(ALL) == 18, len(ALL))
 check('Selection, 선택 없음 = 모든 앵커', ids(AB.limitAnchors(P, 'SELECTION', [], [], ALL)) == ids(ALL))
 check('Selection, 커브 선택 = 그 커브만', ids(AB.limitAnchors(P, 'SELECTION', [c4.id], [], ALL)) == aids(c4))
 check('Selection = brushAnchors 그대로', ids(AB.limitAnchors(P, 'SELECTION', [c1.id, c5.id], [], ALL)) == ids(AB.brushAnchors(P, [c1.id, c5.id], ALL)))
+# fork.11: walls and anchors limit Selection too
+check('Selection, wall 선택 = 그 wall의 두 커브', ids(AB.limitAnchors(P, 'SELECTION', [w.id], [], ALL)) == aids(c1, c2))
+a5 = c5.anchors[1].id
+check('Selection, 앵커 선택 = 그 앵커만', ids(AB.limitAnchors(P, 'SELECTION', [], [a5], ALL)) == {a5})
+check('Selection, wall + 커브 + 앵커 = 합친 범위', ids(AB.limitAnchors(P, 'SELECTION', [w.id, c4.id], [a5], ALL)) == aids(c1, c2, c4) | {a5})
+check('Selection, 커브 + 앵커 = 커브 앵커 + 선택 앵커', ids(AB.limitAnchors(P, 'SELECTION', [c4.id], [a5], ALL)) == aids(c4) | {a5})
+check('Selection, 그룹만 선택 = 이전처럼 모든 앵커', ids(AB.limitAnchors(P, 'SELECTION', [g2.id], [], ALL)) == ids(ALL))
 
 # ---- Selected Groups ----
 check('Groups, 선택 없음 = 아무것도 없음', AB.limitAnchors(P, 'GROUP', [], [], ALL) == [])

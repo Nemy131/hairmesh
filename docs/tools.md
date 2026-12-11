@@ -253,7 +253,7 @@ For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
   With **Emulate 3 Button Mouse** on (Preferences > Input), Blender may take Alt + left drag as the middle button, so
   Shift+Alt + left drag (and the Shell's Shift+Ctrl+Alt lasso erase) may not reach the brush: use Shift+F then.
 
-With curves or a NURBS disc selected, only their anchors move. **Esc** goes back to Select.
+With curves, walls (their two curves), anchors or a NURBS disc selected, only those anchors move (walls and anchors: fork.11). **Esc** goes back to Select.
 
 In a quad view or with more than one 3D View or window (3ds Max PolyTools' split view and Floating Viewport), the
 brush goes with the pointer to the 3D View it is over (fork.10).
