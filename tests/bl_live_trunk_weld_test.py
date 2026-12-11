@@ -500,6 +500,25 @@ def gen_main():
     gap_mirror = middle_gap(mirrored, walls, 2 * P.S.center.x - 1)
     check('Symmetry keeps both gaps closed', len(mirrored[1]) == 2 * len(on[1])
           and middle_gap(mirrored, walls, 1) < 1e-5 and gap_mirror < 1e-5, gap_mirror)
+
+    # The welded wedge can move vertices into the mirror distance, but the original grid fixes the seam mask.
+    with ov():
+        P.S.center.x = 1
+        session.save_project(root, P)
+        hm.group_sym_weld = True
+        hm.group_sym_weld_dist = 0.01
+        conv.group_merge_trunks = False
+        live.update(bpy.context, root)
+    yield from wait_settings()
+    seam_off = mesh_state(root, gid)
+    with ov():
+        conv.group_merge_trunks = True
+    yield from wait_settings()
+    seam_on = mesh_state(root, gid)
+    check('Weld Seam keeps the mirror topology when trunk welding changes positions',
+          len(seam_on[1]) == len(seam_off[1]) < len(mirrored[1]) and seam_on[2:] == seam_off[2:]
+          and seam_on[1] != seam_off[1] and seam_on[0] != seam_off[0],
+          f'{len(seam_off[1])} -> {len(seam_on[1])} vertices')
     yield from wolfcut_checks()
 
 

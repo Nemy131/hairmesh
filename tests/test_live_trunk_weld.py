@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Live trunk weld geometry and Convert parity, using Blender's bundled Python without bpy.
 from bisect import bisect_left, bisect_right
+from copy import deepcopy
 import hashlib
 import json
 import math
@@ -12,7 +13,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from hairmesh.core import convert as CV, curves, edit, groups, hairmesh_io as IO, rows, scene as SC, surfaces as SF  # noqa: E402
+from hairmesh.core import convert as CV, curves, edit, effects, groups, hairmesh_io as IO, rows, scene as SC, surfaces as SF  # noqa: E402
 from hairmesh.core.geom import faceNormal  # noqa: E402
 from hairmesh.core.model import MeshData  # noqa: E402
 from hairmesh.core.rowbase import convOf  # noqa: E402
@@ -170,6 +171,73 @@ def coincident_checks():
         for w, indices in zip(walls, (ia, ib)) for i in indices), f'{len(ia) + len(ib)} vertices')
 
 
+def protected_and_missing_settings_checks():
+    P, group, walls = make_wedge()
+    T = rebuild_tables(P)
+    datas = {w.id: live_grid(P, w, T) for w in walls}
+    P.S.center.x = 1
+    P.settings.mergeTrunks = True
+    P.settings.mergeDist = MERGE_DIST
+    group.conv = {'density': P.S.headH / STEP}
+    before = deepcopy(group.conv)
+    CP = effects.liveMergeConv(P, walls[0])
+    tol = CV.liveTrunkTol(P, CP)
+    welded = CV.liveTrunkWeld(P, walls, datas, CP)
+    acts = effects.liveMergeActs(P, group)
+    check('Live trunk settings leave missing group values unstored',
+          acts and group.conv == before and tol == MERGE_DIST * 1.4 and math.isclose(CV.levelH_of(P, CP), STEP))
+
+    sym = {'axis': 'x', 'weld': True, 'weldDist': 0.02}
+    dist = CV.seamWeldDist(P, sym)
+    keeps = [(wid, i) for wid, d in datas.items() for i, near in enumerate(CV.seamNear(P, d.pos, 'x', dist)) if near]
+    protected = CV.liveTrunkWeld(P, walls, datas, CP, keep=lambda p: abs(p.x - P.S.center.x) < dist)
+    check('Weld Seam protects vertices on both sides of the plane',
+          any(welded.get(wid, datas[wid].pos)[i].distanceTo(datas[wid].pos[i]) > GAP_EPS for wid, i in keeps)
+          and all(protected.get(wid, datas[wid].pos)[i].toArray() == datas[wid].pos[i].toArray() for wid, i in keeps),
+          f'{len(keeps)} protected vertices')
+
+    a = walls[0].id
+    d = datas[a]
+    bad = MeshData(pos=[V3(math.nan, 0.4, 0), V3(1, 0.4, 0), V3(1, 0.5, 0)], faces=[[0, 1, 2]])
+    with_nan = CV.liveTrunkWeld(P, walls, {**datas, a: SF.concatMeshes([d, bad])}, CP)
+    check('A non-finite face leaves other welds intact', bool(welded) and a in with_nan and all(
+        wid in with_nan and [p.toArray() for p in with_nan[wid][:len(ps)]] == [p.toArray() for p in ps]
+        for wid, ps in welded.items()) and math.isnan(with_nan[a][len(d.pos)].x))
+
+
+def staggered_strip_checks():
+    P, _, walls = make_wedge()
+    rebuild_tables(P)
+    CP = dict(convOf(P, walls[0]), mergeTrunks=True, mergeDist=MERGE_DIST)
+    a, b = [w.id for w in walls]
+
+    def strip(x0, x1, ys):
+        return MeshData(pos=[V3(x, y, 0) for y in ys for x in (x0, x1)],
+                        faces=[[i, i + 1, i + 3, i + 2] for i in range(0, 2 * (len(ys) - 1), 2)])
+
+    # Half-row staggering puts all opposite vertices outside snapTol, but the edge interiors are in reach.
+    datas = {a: strip(0.77, 0.99, (0.3, 0.4, 0.5, 0.6)), b: strip(1.01, 1.23, (0.35, 0.45, 0.55, 0.65))}
+    welded = CV.liveTrunkWeld(P, walls, datas, CP)
+    pa, pb = [welded.get(wid, datas[wid].pos) for wid in (a, b)]
+    check('Staggered edges project to the shared boundary without overlap',
+          all(math.isclose(pa[i].x, 1.01, abs_tol=1e-9) for i in (3, 5, 7))
+          and max(p.x for p in pa) <= min(p.x for p in pb) + 1e-9)
+    check('Accepted edge targets freeze their endpoints', all(
+        p.toArray() == q.toArray() for p, q in zip(pb, datas[b].pos)))
+
+    # Leave one B row free to project after A's first move has tilted its target edge.
+    datas[b] = strip(1.01, 1.23, (0.315, 0.35, 0.45, 0.55, 0.65))
+    welded = CV.liveTrunkWeld(P, walls, datas, CP, keep=lambda p: p.y == 0.3)
+    pa, pb = [welded.get(wid, datas[wid].pos) for wid in (a, b)]
+    p, q = pa[1], pa[3]
+    tangent = q.clone().sub(p)
+    t = datas[b].pos[0].clone().sub(p).dot(tangent) / tangent.lengthSq()
+    current_target = p.clone().addScaledVector(tangent, t)
+    check('Later projections use the moved target edge', 0 < t < 1 and q.x > datas[a].pos[3].x
+          and pb[0].distanceTo(current_target) < 1e-9 and pb[0].x > datas[a].pos[1].x,
+          f'target {current_target.toArray()}, got {pb[0].toArray()}')
+
+
 def distortion_checks():
     P, _, walls = make_wedge()
     rebuild_tables(P)
@@ -218,6 +286,13 @@ def overlap_checks():
         strips[b].pos[0].x = 0.97
         check(f'{method} rejects partially overlapping strips', bool(control)
               and CV.liveTrunkWeld(P, walls, strips, CP) == {})
+
+    # The small face sits inside the area swept by A's face, between its vertices and midpoints.
+    gap = {a: strip(0.77, 0.985, 0.46, 0.54, 0), b: strip(1.015, 1.23, 0.46, 0.54, 0)}
+    control = CV.liveTrunkWeld(P, walls, gap, CP)
+    blocker = strip(0.987, 0.989, 0.492, 0.496, 0.007)
+    blocked = CV.liveTrunkWeld(P, walls, {**gap, b: SF.concatMeshes([gap[b], blocker])}, CP)
+    check('A small face between the strips blocks the weld over it', a in control and a not in blocked)
 
 
 def walls_by_group(P):
@@ -351,6 +426,8 @@ def convert_checks(P, T, groups):
 if __name__ == '__main__':
     wedge_checks()
     coincident_checks()
+    protected_and_missing_settings_checks()
+    staggered_strip_checks()
     distortion_checks()
     overlap_checks()
     wolfcut_checks()

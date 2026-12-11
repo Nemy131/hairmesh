@@ -261,13 +261,21 @@ def mergeReaders(P, gids):
     return n
 
 
+def liveMergeConv(P, wall):
+    """Read the first live wall's conversion settings without filling its group."""
+    from .groups import convShown
+    from .rowbase import settings_conv
+    g = nearestGroup(P, wall)
+    return convShown(P, g) if g is not None else settings_conv(P)
+
+
 def liveMergeActs(P, g):
-    """Whether the visible walls in g have connected locks and read g's live trunk switch."""
+    """Whether g owns the live trunk switch for its connected visible locks, even when off."""
     from .convert import _lockCurves, _trunkRuns, lockGroups
     from .edit import isoKept
     walls = [s for s in P.surfaces() if s.parent == g.id and s.visible and isoKept(P, s)
              and all(c is not None and len(c.samples) >= 2 for c in (P.items.get(s.a), P.items.get(s.b)))]
-    # Live uses the group of the first wall, as convOf(P, walls[0]) does.
+    # Match liveMergeConv's settings owner.
     if not walls or nearestGroup(P, walls[0]) is not g:
         return False
     locks = lockGroups(P, walls)
