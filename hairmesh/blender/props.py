@@ -265,7 +265,7 @@ def _patch_prop(key, kind):
         if state.has('patch_tool'):                                 # (review C1: patch_tool.DRAW, the modal running)
             live.notify(bpy.context, PATCH_TOOL_BUSY)
             return
-        todo = [q for q in selected_patches(P, _current()[2], pt) if (bool(q.flip) != val if kind == 'bool' else
+        todo = [q for q in selected_patches(P, _current()[2], pt) if (bool(getattr(q, key)) != val if kind == 'bool' else
                 not field_same(q.bulge, val) if kind == 'float' else int(getattr(q, key)) != val)]
         if not todo:
             return
@@ -816,6 +816,7 @@ class HairMeshSceneProps(PropertyGroup):
     patch_cols: IntProperty(name='Columns', description='Quad columns of the patch (along sides 0 and 2 on a 4-sided patch; along side 2 on a 3-sided patch, even and fewer than twice the rows). Applies to every selected patch; a 3-sided one the value does not suit is left as it was', min=1, soft_max=64, get=_patch_prop('cols', 'int')[0], set=_patch_prop('cols', 'int')[1])
     patch_bulge: FloatProperty(name='Bulge', description='How much the interior of the patch bulges out along its normal (0: flat, negative: the other way). Applies to every selected patch', min=-1.0, max=1.0, subtype='FACTOR', get=_patch_prop('bulge', 'float')[0], set=_patch_prop('bulge', 'float')[1])
     patch_flip: BoolProperty(name='Flip', description='Flip the patch face winding (reverses the normal and the bulge direction). Applies to every selected patch', get=_patch_prop('flip', 'bool')[0], set=_patch_prop('flip', 'bool')[1])
+    patch_match: BoolProperty(name='Match Walls', description="Sides that run along a wall of the same group take the wall's vertices, so Convert joins the whole edge; the count of that dimension then follows the wall. Applies to every selected patch", get=_patch_prop('match', 'bool')[0], set=_patch_prop('match', 'bool')[1])  # fork.17
     # the active group (3.6): the group panel of the original (8640-8690) over the active collection's group
     group_name: StringProperty(name='Name', description='The group name (its collection follows the model)', get=_get_group_name, set=_set_group_name)
     group_color: FloatVectorProperty(name='Marker Color', default=(0x4a / 255.0, 0x7f / 255.0, 0xd6 / 255.0), description='The color of the group: its curves and its live walls show it, and its converted meshes too in Viewport Shading > Color > Object (their materials are not changed). The topmost colored group above an item covers the colors below it: then the sheet says "Color from" that group and this swatch, locked, shows that group’s color (the group’s own comes back when that one is cleared). Clear Color (or a right click) takes the color away', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, get=_get_group_color, set=_set_group_color)

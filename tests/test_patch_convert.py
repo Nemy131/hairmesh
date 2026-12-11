@@ -323,6 +323,7 @@ check('h: 일치 케이스(a) 공유 변 0 완전 결합 (joined == total)',
       f'sides={sides_a}')
 
 P_h, g_h, wall_h, pt_h, T_h = wall_patch_scene(xoff=2.0, rows=3, step=0.5, cols=pt.cols + 1)
+PT.setPatchProp(P_h, pt_h, 'match', False)                       # fork.17: the 2b behaviour (Match Walls off)
 dbg_h = {}
 ms_h = CV.convert_groups(P_h, T_h, dbg_per_mesh=dbg_h)
 m_h = ms_h[0]

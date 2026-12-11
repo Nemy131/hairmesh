@@ -1422,17 +1422,22 @@ def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):
         from . import patches as PT
         eps = patchJoinEps(P)
         joiner = PatchJoiner(mesh.data, eps)
+        walls = surfs; gcache = {}                                   # fork.17: one border grid per source wall in this mesh
+        matched = {}; counts = {}; notes = {}
         J = 0; O = 0; sides = {}
         for pt in pts:
-            d = PT.patchData(P, pt)
+            sp = PT.sideMatches(P, pt, walls, T, cache=gcache) if getattr(pt, 'match', True) and surfs else {}
+            d = PT.patchData(P, pt, sp)
             if d is None or not d.faces:
                 continue
             st = joiner.add(d, flip=bool(pt.flip))
             J += st['joined']; O += st['open']
             sides[pt.id] = {si: [jc, tc] for si, (jc, tc) in st['sides'].items()}
+            if dbg is not None:
+                matched[pt.id] = list(d.matched); counts[pt.id] = list(d.counts); notes[pt.id] = list(d.notes)
         mesh.data = joiner.data()
         if dbg is not None:
-            dbg['patchJoin'] = {'joined': J, 'open': O, 'sides': sides}
+            dbg['patchJoin'] = {'joined': J, 'open': O, 'sides': sides, 'matched': matched, 'counts': counts, 'notes': notes}
     g = P.items.get(mesh.parent); sym = symOf(P, g) if g else None
     mesh.symBaked = bool(sym)
     if sym:

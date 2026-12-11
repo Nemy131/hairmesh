@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0+fork.17 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.16 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Match Walls.** Patch sides follow the vertices of neighbouring wall edges by default. The grid lines meet in Live
+  and Convert joins the shared edge. The tool header and Patch sheet mark the affected rows or columns **(matched)**.
+  Turn off Match Walls to use the stored counts again. When opposite walls have different counts, the patch keeps
+  their vertices and subdivides the shorter side's edges. A 3-sided patch skips a match that would invalidate its grid.
+
 ## 1.2.0+fork.16 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.15 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

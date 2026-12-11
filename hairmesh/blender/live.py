@@ -1079,7 +1079,47 @@ def _patch_key(P, pt):
          id(c.samples) if (c := P.items.get(sd.get('c'))) is not None and c.type == 'curve' and not c.dirty else None)
         for sd in pt.sides
     )
-    return (sides, pt.rows, pt.cols, pt.bulge, pt.flip, P.S.center.x, P.S.center.y, P.S.center.z)
+    return (sides, pt.rows, pt.cols, pt.bulge, pt.flip, bool(getattr(pt, 'match', True)), P.S.center.x, P.S.center.y, P.S.center.z)
+
+
+def _walls_by_parent(P):
+    by_parent = {}
+    for sf in P.surfaces():
+        by_parent.setdefault(sf.parent, []).append(sf)
+    return by_parent
+
+
+def _patch_side_points(st, P, pt, walls_by_parent):
+    """fork.17: read the grids already built for the live objects. A redraw can reuse the projections while the
+    patch, the relevant wall revisions and the row table are the same."""
+    from ..core import patches as PT
+    if not pt.match:
+        return {}
+    T = getattr(st.get('rows'), 'T', None)
+    g = st.get('grids') or {}
+    walls = walls_by_parent.get(pt.parent, ())
+    cids = {sd['c'] for sd in pt.sides}
+    rev = st.get('grid_rev', {})
+    key = (_patch_key(P, pt), tuple((sf.id, rev.get(sf.id)) for sf in walls if sf.a in cids or sf.b in cids), id(T))
+    cache = st.setdefault('patch_sp', {})
+    entry = cache.get(pt.id)
+    if entry is None or entry[0] != key:
+        entry = cache[pt.id] = (key, PT.sideMatches(P, pt, walls, T, grid=lambda sf: g.get(sf.id)))
+    return entry[1]
+
+
+def _sp_digest(sp):
+    return tuple((i, tuple((round(p.x, 9), round(p.y, 9), round(p.z, 9)) for p in sp[i])) for i in sorted(sp))
+
+
+def patch_match_info(root, P, pt):
+    """fork.17: effective counts and messages for one patch, without touching the preview meshes."""
+    from ..core import patches as PT
+    try:
+        sp = _patch_side_points(session.state(root, P), P, pt, _walls_by_parent(P))
+        return PT.patchCounts(P, pt, sp)
+    except Exception:
+        return pt.rows, pt.cols, frozenset(), ()
 
 
 def _patch_fp(d):
@@ -1103,6 +1143,7 @@ def patch_previews(root, P, pts=None):
     fp_cache = st.setdefault('patch_fp', {})
     if pts is None:
         pts = P.patches()
+    walls_by_parent = _walls_by_parent(P) if pts else {}
     out = {}
     fps = {}
     refs = []
@@ -1114,16 +1155,17 @@ def patch_previews(root, P, pts=None):
                     CM.rebuildCurve(P, c)
                 refs.append(c.samples)
         key = _patch_key(P, pt)
-        c = cache.get(pt.id)
-        if c is None or c[0] != key:
-            try:
+        try:
+            sp = _patch_side_points(st, P, pt, walls_by_parent)
+            key = (key, _sp_digest(sp))
+            c = cache.get(pt.id)
+            if c is None or c[0] != key:
                 with slow.part('patch preview', pt.name):
-                    d = PT.patchData(P, pt)
-            except Exception as e:                                  # (one broken patch must not take the group's mesh down)
-                errorlog.record('live: the grid of a patch')
-                print(f'HairMesh live preview: the grid of {pt.name!r} failed: {e!r}')
-                d = None
-            c = (key, d)
+                    c = (key, PT.patchData(P, pt, sp))
+        except Exception as e:                                      # (one broken patch must not take the group's mesh down)
+            errorlog.record('live: the grid of a patch')
+            print(f'HairMesh live preview: the grid of {pt.name!r} failed: {e!r}')
+            c = (key, None)
         out[pt.id] = c
         d = c[1]
         if d is not None:
@@ -1131,6 +1173,8 @@ def patch_previews(root, P, pts=None):
             fps[pt.id] = fe if fe is not None and fe[0] is d else (d, _patch_fp(d))
     st['patch_prev'] = out
     st['patch_fp'] = fps
+    if 'patch_sp' in st:
+        st['patch_sp'] = {i: entry for i, entry in st['patch_sp'].items() if i in out}
     # (the keys hold id(c.samples): the lists themselves are kept while their key is, so no new list reuses an id)
     st['patch_refs'] = refs
     return out

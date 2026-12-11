@@ -603,7 +603,7 @@ menu follows the selection:
 
 *(Fork, 1.2.0+fork.16.)* A Patch fills a region bounded by 3 or 4 sides of curves, welded at the corners (for example
 the hairline on top, a curve down to the ear and a left edge), with a grid of quads. It has its own **Rows**,
-**Columns**, **Bulge** and **Flip**, is saved with the project, follows its curves when you edit them, and goes into
+**Columns**, **Bulge**, **Flip** and **Match Walls**, is saved with the project, follows its curves when you edit them, and goes into
 its group's mesh at Convert.
 
 **Making one.** Select the curves around the region and choose **Patch (Quad Grid)** in the Walls / Lock menu or the
@@ -636,14 +636,24 @@ curve a side always takes the shorter way round; if the loop needs the other way
 2 and fewer than twice the rows; the wheel steps the columns by 2 and stops at these limits.
 
 **Editing later.** Select the patch (click its grid). Its sheet in the Selection tab (and the N panel's Patch panel)
-shows **Rows**, **Columns**, **Bulge** and **Flip**, each an undo step and applied to every selected patch (a 3-sided
+shows **Rows**, **Columns**, **Bulge**, **Flip** and **Match Walls**, each an undo step and applied to every selected patch (a 3-sided
 patch the value does not suit is left as it was, with a message), and **Edit Patch**, which starts the Patch tool again
 on it.
 
-**Convert.** Patches go into their group's converted mesh and join the walls at shared corners. Known limits: a side
-that runs along a wall joins it only at the corners when their subdivisions differ (to be improved); splitting a side
-curve at a middle anchor deletes the patch; a bulged patch lying on the symmetry plane mirrors into a lens at Convert,
-like walls.
+**Match Walls** is on by default. A patch side that follows a wall's border curve takes the wall's vertices along
+that run. The grid lines meet in Live, and Convert joins the whole shared edge. Live uses walls in the patch's own
+group. Convert uses the walls going into the same mesh. The matching dimension follows the wall's face count.
+The tool header shows the effective count with **(matched)**, and the sheet labels the dimension **Rows (matched)**
+or **Columns (matched)**. Using the wheel for that dimension tells you the wall fixes its count. The stored Rows
+and Columns take effect again when nothing matches or you turn off Match Walls.
+
+When opposite walls have different counts, the patch uses the larger count and adds points between vertices of the
+wall with fewer faces. Convert joins the original wall vertices. A 3-sided patch skips a match that would break its
+even-column or row-count rule. The Patch sheet reports either adjustment. A wall vertex less than a quarter of a
+loop step from a corner is left out to avoid a sliver face. The corner itself stays at the anchor.
+
+**Known limits.** Splitting a side curve at a middle anchor deletes the patch. A bulged patch on the symmetry
+plane mirrors into a lens at Convert, like walls.
 
 ### Weld pie, and other pies that open by themselves
 
