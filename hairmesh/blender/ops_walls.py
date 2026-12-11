@@ -9,7 +9,8 @@ reachable from the pies and the HairMesh Menu; the N panel is a complement).
                                         lock (closed)": createSurfaces over the selected curves, in selection order
   hairmesh.x_path_walls                 "Create Walls Around the X" (xPathWalls, curves joined in an X)
   hairmesh.fill_hole                    "Fill the hole between these curves" (fillHole)
-  hairmesh.make_patch                   "Patch (quad grid)" (patches.makePatch, 3 or 4 sides)
+  hairmesh.patch_tool                   "Patch (quad grid)" — interactive modal tool (patch_tool.py, fork.16)
+  hairmesh.make_patch                   non-modal form of Patch (patches.makePatch, 3 or 4 sides; scripts and tests)
   hairmesh.average_curve                "Create average curve" (exactly 2 selected curves)
   hairmesh.segments_to_curves           "Segments -> curves" of the selected walls with width segments
   hairmesh.select_wall (wall, extend)   selects a wall (the buttons of the Curve panel's "Drives:" list and the
@@ -368,7 +369,7 @@ CREATE = {'walls': ('hairmesh.create_walls', 'MOD_LATTICE', {'closed': False, 'e
           'exact': ('hairmesh.create_walls', 'MOD_LATTICE', {'closed': False, 'exact': True}),
           'closed': ('hairmesh.create_walls', 'MESH_CYLINDER', {'closed': True, 'exact': True}),
           'fill': ('hairmesh.fill_hole', 'MESH_PLANE', {}),
-          'patch': ('hairmesh.make_patch', 'MESH_GRID', {}),
+          'patch': ('hairmesh.patch_tool', 'MESH_GRID', {}),                 # fork.16: modal Patch tool
           'average': ('hairmesh.average_curve', 'CURVE_DATA', {}),
           'merge': ('hairmesh.merge_coincident', 'AUTOMERGE_ON', {}),
           'xwalls': ('hairmesh.x_path_walls', 'MOD_LATTICE', {}),
