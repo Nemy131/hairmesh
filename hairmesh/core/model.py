@@ -179,6 +179,22 @@ class Crown(Item):
 
 
 @dataclass(eq=False, kw_only=True)
+class Patch(Item):
+    """fork.13: a quad grid filling a region bounded by 3 or 4 curve runs (core/patches.py). sides, in loop order:
+    {'c': curve id, 'a0': anchor id, 'a1': anchor id} — the run of curve c from anchor a0 to a1 (either direction along
+    the curve); side[i].a1 is side[i + 1].a0, the last's a1 the first's a0. 4 sides: cols faces along sides 0 and 2,
+    rows along sides 1 and 3. 3 sides: the apex is side 0's a1; rows faces along sides 0 and 1, cols along side 2
+    (valid iff cols even, 2 <= cols < 2 * rows). bulge: the interior pushed along the patch normal (times the mean side
+    length); flip: the other winding."""
+    sides: list[dict] = field(default_factory=list)
+    rows: int = 1
+    cols: int = 1
+    bulge: float = 0.0
+    flip: bool = False
+    dirty: bool = True
+
+
+@dataclass(eq=False, kw_only=True)
 class Cap(Item):
     p: dict = field(default_factory=dict)
     srcSurfs: list[int] = field(default_factory=list)
@@ -387,6 +403,7 @@ class Project:
     def tubes(self): return self.of_type('tube')          # 723
     def crowns(self): return self.of_type('crown')        # 725
     def caps(self): return self.of_type('cap')            # 726
+    def patches(self): return self.of_type('patch')       # fork.13 (core/patches.py)
     def evens(self): return self.of_type('even')          # evenItems (1689, 1.0.3)
     def shells(self): return self.of_type('shell')        # shellItems (2972, 1.0.3)
     def groups(self): return self.of_type('group')
