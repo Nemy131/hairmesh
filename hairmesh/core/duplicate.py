@@ -181,7 +181,7 @@ def duplicateSelection(P, sel_items, sel_anchors):
     def cpA(a):
         n = amap.get(a.id)
         if n is None:
-            n = newAnchor(P, a.pos); n.smooth = a.smooth
+            n = newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man
             if a.att:
                 n.att = a.att.copy()
             if a.pass_:

@@ -595,7 +595,8 @@ def smoothDrag(P, anchors, starts, dx):
     # the 'smooth' case of pointermove (hair-modeler.clean.html:5924-5927): B + a horizontal drag, 200 px = 100 %
     v = dx / 200
     for a, s in zip(anchors, starts):
-        a.smooth = clamp(s + v, 0, 1)
+        if not a.man:                                               # fork: an anchor whose handles were edited by hand keeps them (core/handleedit.py)
+            a.smooth = clamp(s + v, 0, 1)
     markAnchorsDirty(P, anchors); P.rev += 1
     return anchors[len(anchors) - 1].smooth if anchors else None   # the HUD shows the last one
 
@@ -603,7 +604,8 @@ def smoothDrag(P, anchors, starts, dx):
 def setSmooth(P, anchors, v):
     # the Smoothness slider of the anchor panel (hair-modeler.clean.html:8634): every selected anchor
     for a in anchors:
-        a.smooth = v
+        if not a.man:                                               # fork: handles edited by hand stay (core/handleedit.py)
+            a.smooth = v
     markAnchorsDirty(P, anchors); P.rev += 1
 
 
@@ -946,7 +948,7 @@ def autoHandles(P, lst):
             if iid in ids:
                 del c.ovr[iid]
     for a in lst:
-        a.smooth = 1
+        a.smooth = 1; a.man = False                                 # (fork: handles edited by hand are automatic again)
     markAnchorsDirty(P, lst)
 
 

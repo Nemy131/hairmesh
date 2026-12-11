@@ -156,6 +156,8 @@ def anchor_from_dict(r):
         a.attPos = a.pos.clone()
     if r.get('sc') is not None:                                     # 1.0.1: if (r.sc != null) a.sec = r.sc (restore, 1236)
         a.sec = r['sc']
+    if r.get('hd'):                                                 # fork: handles edited by hand (core/handleedit.py)
+        a.man = True
     return a
 
 
@@ -465,6 +467,8 @@ def snapshot(proj, mesh_data=True):
                         r['at'] = {'c': a.att.c, 't': a.att.t}
                     if a.sec is not None:
                         r['sc'] = a.sec                             # 1.0.1 (snapshot, 1193)
+                    if a.man:
+                        r['hd'] = 1                                 # fork: handles edited by hand (HairMesh 1.2.0 ignores the key: s is 1, the offsets are c.ovr)
                     anchors[a.id] = r
                 ids.append(a.id)
             o['anchors'] = ids
