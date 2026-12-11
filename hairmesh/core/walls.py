@@ -425,6 +425,7 @@ def surfaceMenuChoices(P, sc):
         return [('xwalls', 'Create NURBS surfaces round the X — the curves stay whole (missing ones only)'),
                 ('through', 'One wall through the X (pinched there)' if n == 2 else f'Walls between {n} curves (through the X)'),
                 ('fill', 'Fill the hole between these curves'),
+                ('patch', 'Patch (quad grid)'),                      # fork.14
                 ('merge', 'Merge anchors at identical places')]
     out = [('walls', 'Wall between the two trunks (facing branches)' if tr else 'Create NURBS surface (wall)' if n == 2 else f'Walls between {n} curves (open)')]
     if tr:
@@ -432,6 +433,7 @@ def surfaceMenuChoices(P, sc):
     if n >= 3:
         out.append(('closed', f'Volume lock from {n} curves (closed)'))
     out.append(('fill', 'Fill the hole between these curves'))
+    out.append(('patch', 'Patch (quad grid)'))                      # fork.14
     if n == 2:
         out.append(('average', 'Create average curve'))
     out.append(('merge', 'Merge anchors at identical places'))

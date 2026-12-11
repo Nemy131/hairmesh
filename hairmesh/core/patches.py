@@ -12,7 +12,7 @@ three Coons blocks meeting at one inner point. Pure Python; selection, undo, pre
 import math
 
 from .curves import rebuildCurve
-from .edit import addItem
+from .edit import addItem, deleteItem
 from .geom import faceNormal, polyLen, resample
 from .hairmesh_io import defaultStep
 from .js import js_round
@@ -414,4 +414,83 @@ def patchData(P, pt):
     return data
 
 
-__all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons']
+def usesCurve(pt, cid):
+    """fork.14: whether patch pt uses curve id cid on any side"""
+    return any(sd.get('c') == cid for sd in pt.sides)
+
+
+def patchCurveIds(P):
+    """fork.14: set of curve ids used by any patch's sides"""
+    return {sd['c'] for pt in P.patches() for sd in pt.sides if 'c' in sd}
+
+
+def validPatch(P, pt):
+    """fork.14: True when patch pt has 3 or 4 sides on live curves, distinct corners shared consecutively, and valid counts"""
+    n = len(pt.sides)
+    if n not in (3, 4) or countsError(n, pt.rows, pt.cols) is not None:
+        return False
+    for i, sd in enumerate(pt.sides):
+        if _run(P, sd) is None:
+            return False
+        if sd['a1'] != pt.sides[(i + 1) % n]['a0']:
+            return False
+    return len({sd['a0'] for sd in pt.sides}) == n
+
+
+def remapSides(P, pt, amap=None, skip=()):
+    """fork.14: remap corner anchor ids through `amap` (old -> new) and re-home any side whose curve is broken or in
+    `skip` onto another curve holding both corners (fewest anchor steps apart). Marks pt.dirty when anything changes.
+    Returns True when the patch is valid afterwards and uses no curve in `skip`."""
+    changed = False
+    if amap:
+        for sd in pt.sides:
+            a0 = amap.get(sd['a0'], sd['a0']); a1 = amap.get(sd['a1'], sd['a1'])
+            if a0 != sd['a0'] or a1 != sd['a1']:
+                sd['a0'] = a0; sd['a1'] = a1; changed = True
+    skip_set = set(skip) if skip else ()
+    for sd in pt.sides:
+        if sd['c'] not in skip_set and _run(P, sd) is not None:
+            continue
+        a0 = sd['a0']; a1 = sd['a1']
+        if a0 == a1:
+            continue
+        best = None; best_span = None
+        for c in P.curves():
+            if c.id in skip_set:
+                continue
+            i0 = next((i for i, a in enumerate(c.anchors) if a.id == a0), -1)
+            if i0 < 0:
+                continue
+            i1 = next((i for i, a in enumerate(c.anchors) if a.id == a1), -1)
+            if i1 < 0 or i1 == i0:
+                continue
+            span = abs(i1 - i0)
+            if best_span is None or span < best_span:
+                best = c; best_span = span
+        if best is not None and best.id != sd['c']:
+            sd['c'] = best.id; changed = True
+    if changed:
+        pt.dirty = True
+    if skip_set and any(sd.get('c') in skip_set for sd in pt.sides):
+        return False
+    return validPatch(P, pt)
+
+
+def fixPatches(P, amap=None, skip=()):
+    """fork.14: remapSides on every patch; any patch no longer valid is deleted via edit.deleteItem. Returns the ids of
+    deleted patches; idempotent and a fast no-op when P has no patches."""
+    pts = P.patches()
+    if not pts:
+        return []
+    gone = []
+    for pt in pts:
+        if pt.id not in P.items:
+            continue
+        if not remapSides(P, pt, amap=amap, skip=skip):
+            deleteItem(P, pt.id)
+            gone.append(pt.id)
+    return gone
+
+
+__all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons',
+           'usesCurve', 'patchCurveIds', 'validPatch', 'remapSides', 'fixPatches']
