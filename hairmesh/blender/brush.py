@@ -58,7 +58,7 @@ HINTS = {
     'TIP': 'LMB paints where the density works, Ctrl erases, Shift smooths',
     'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
     'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + Alt + drag erases inside it',
-    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors'}
+    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors (Affect: only the selected groups or anchors)'}
 UNDO = {'ANCHOR': 'HairMesh Brush'}
 MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
 MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
@@ -119,6 +119,10 @@ class HairMeshBrushProps(PropertyGroup):
     brush_even_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
+    # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
+    brush_anchor_limit: EnumProperty(name='Affect', items=(('SELECTION', 'Selection', 'As before: with curves (or a NURBS disc) selected, only their anchors; with nothing selected, every anchor shown', 0),
+                                                           ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
+                                                           ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2)), default='SELECTION')
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
     # brushes (S.ribBrush, 5935: the section painted, Strength for Extrude and Glue, Intensity for Offset)
     lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
@@ -524,6 +528,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if self.kind == 'LOCK':
             return LD.header(bp.lock_width)
         mode = f'{"Surface" if bp.brush_anchor_mode == "SURFACE" else "Screen"}, ' if self.kind == 'ANCHOR' else ''
+        if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.8)
+            mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, '}[bp.brush_anchor_limit]
         return f'{mode}Radius: {bp.brush_radius} px, Hardness: {round(bp.brush_hardness * 100)}%'
 
     def adjust_header(self, context):
@@ -1212,16 +1218,16 @@ def _end_tip(op, context, root, P, stroke):
 ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer towards its rim.',
                          'Shift + Alt + LMB drag: smooth them.',
                          'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
-                         'With curves or a NURBS disc selected, only their anchors.',
+                         'With curves or a NURBS disc selected, only their anchors. Affect: Selected Groups or Selected Anchors limits it further.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
                          'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
 
 
 def anchor_brush_rows(context):
-    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness"""
+    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.8: Affect (Selection / Selected Groups / Selected Anchors)"""
     from .tool import GAP, align_fields, enum, field, fitted
-    return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [GAP],
+    return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))], [GAP],
                          [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))]])
 
 
@@ -1364,7 +1370,9 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         hair = {c.id for c in G.shownCurves(P, sel.items, sel.anchors)[0]}
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
-        anchors = AB.brushAnchors(P, sel.items, edit.anchorList(P, sel.items, sel.anchors, shown=hair))
+        anchors = AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, edit.anchorList(P, sel.items, sel.anchors, shown=hair))   # (fork.8: Affect)
+        if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
+            live.notify(context, AB.NOTHING_TO_LIMIT[bp.brush_anchor_limit])
         cache['st'] = st = AB.startStroke(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown, P.S.scale, op.ui)
         cache['mode'] = mode
         if st.type == 'inflate' and not st.cap:

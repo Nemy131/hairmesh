@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0+fork.8 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.7 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Brush: Affect.** The anchor Brush (Draw > Brush, M) has a new **Affect** row under Mode, in the D pop-up's Brush page:
+  - **Selection** (default): as before. With curves or a NURBS disc selected, only their anchors move; with nothing
+    selected, every anchor shown.
+  - **Selected Groups**: only the anchors of the groups of the selection. A selected group counts with its nested
+    groups; a selected curve, wall or anchor counts as the group right above it (a curve outside any group: that
+    curve alone).
+  - **Selected Anchors**: only the selected anchors.
+  - With Selected Groups or Selected Anchors and nothing that fits selected, the stroke moves nothing and the status
+    bar says why. The brush header shows the Affect when it is not Selection.
+
 ## 1.2.0+fork.7 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.6 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

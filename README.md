@@ -15,6 +15,7 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **3ds Max keys in the Brush sub-tool** (fork.6): in the anchor Brush, Ctrl + drag sets the radius and Shift + drag
   the hardness. Its inflate moves to Shift+Ctrl + drag and its smoothing to Shift+Alt + drag. The other brushes keep
   the fork.2 keys.
+- **Brush Affect** (fork.8): the anchor Brush can move only the selected groups or only the selected anchors.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset and Spread from Center change
   every selected wall (the other wall settings still change the last selected wall only).
 - **Crown Dome** (fork.4): with Click Creates set to Dome, clicking the head adds a dome of anchors and curves that
