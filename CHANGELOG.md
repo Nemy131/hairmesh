@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0+fork.10 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.9 (below) and the fix in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Brushes in a quad view and in other windows.** A brush (the anchor Brush, the Extras', Density, Even Loops,
+  Shell, Extrude / Offset / Glue, and the Draw > Lock width circle) worked only in the 3D View region it started in.
+  In a quad view (Blender's Toggle Quad View, 3ds Max PolyTools' split view) the other three quarters did not paint,
+  and a second window with a 3D View (PolyTools' Floating Viewport, Window > New Window) did not paint at all. Now
+  the brush follows the pointer: moving over another quarter, another 3D View or another window moves the brush
+  there, with its settings. It never moves in the middle of a stroke, a radius / hardness drag or a lock being drawn.
+
 ## 1.2.0+fork.9 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.8 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
