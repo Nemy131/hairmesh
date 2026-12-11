@@ -244,6 +244,10 @@ For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
 
 With curves or a NURBS disc selected, only their anchors move. **Esc** goes back to Select.
 
+**Affect** (fork.7), under Mode: **Selection** works as above. **Selected Groups** moves only the anchors of the
+groups of the selection (a selected group with its nested groups, or the group right above a selected curve, wall or
+anchor). **Selected Anchors** moves only the selected anchors. With nothing that fits selected, these two move nothing.
+
 ## Edges
 
 For making curves from the edges of a converted mesh. Press **V**, or More Tools in the Q pie.

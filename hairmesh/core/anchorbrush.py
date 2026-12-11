@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from .brush import brushWeight
 from .edit import isRingAnchor, isVisible, planeHit
 from math import hypot, tan
-from .groups import activeGroups, guidesShown, looseCurveIds, shownCurves, visibleCurves
+from .groups import activeGroups, curvesIn, guidesShown, looseCurveIds, shownCurves, visibleCurves
 from .guides import discRings
 from .js import js_max
 from .rows import surfaceComponents
@@ -106,6 +106,62 @@ def brushAnchors(P, sel_items, anchor_list):
         for c in discRings(P, g):
             keep.update(c.anchors)
     return [a for a in anchor_list if a in keep]
+
+
+NOTHING_TO_LIMIT = {'GROUP': 'Brush: nothing selected for Selected Groups (select a group, a curve or an anchor first)',
+                    'ANCHORS': 'Brush: no anchors selected for Selected Anchors'}   # (fork.7)
+
+
+def _nearestGroup(P, it):
+    p = P.parentOf(it)
+    while p is not None and p.type != 'group':
+        p = P.parentOf(p)
+    return p
+
+
+def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
+    """fork.7, the Brush's Affect: which anchors of `anchor_list` (edit.anchorList, the ones on screen) the stroke may
+    move. 'SELECTION' (the original): brushAnchors. 'GROUP': every anchor of every curve in the groups of the
+    selection, nested groups too: a selected group itself, else the nearest group above a selected item or above a
+    curve holding a selected anchor (an item outside any group: its own curves). 'ANCHORS': the selected anchors only.
+    GROUP and ANCHORS give [] when nothing fits (they never fall back to every anchor)"""
+    if limit == 'ANCHORS':
+        asel = set(sel_anchors)
+        return [a for a in anchor_list if a.id in asel]
+    if limit != 'GROUP':
+        return brushAnchors(P, sel_items, anchor_list)
+    groups = {}; loose = []
+    for iid in sel_items:
+        it = P.items.get(iid)
+        if it is None or it.type == 'head':
+            continue
+        g = it if it.type == 'group' else _nearestGroup(P, it)
+        if g is not None:
+            groups[g.id] = g
+        else:
+            loose.append(it)
+    if sel_anchors:
+        asel = set(sel_anchors)
+        for c in P.curves():
+            if any(a.id in asel for a in c.anchors):
+                g = _nearestGroup(P, c)
+                if g is not None:
+                    groups[g.id] = g
+                else:
+                    loose.append(c)
+    keep = set()
+    for g in groups.values():
+        for c in curvesIn(P, g):
+            keep.update(a.id for a in c.anchors)
+    for it in loose:
+        if it.type == 'curve':
+            keep.update(a.id for a in it.anchors)
+        else:
+            for cid in (getattr(it, 'a', None), getattr(it, 'b', None)):   # (a wall outside any group: its two curves)
+                c = P.items.get(cid) if cid is not None else None
+                if c is not None and c.type == 'curve':
+                    keep.update(a.id for a in c.anchors)
+    return [a for a in anchor_list if a.id in keep and not isRingAnchor(P, a)]
 
 
 def brushVisible(P, sel_items, sel_anchors, drawing=None, active_group=None):
