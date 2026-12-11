@@ -500,6 +500,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         # (the popover of the header, Object > HairMesh, the N panel: a modal keeps the region it started in, and it paints
         # and draws its circle in the viewport's own)
         view = context.region if context.region is not None and context.region.type == 'WINDOW' else next(r for r in context.area.regions if r.type == 'WINDOW')
+        self.region_ptr = view.as_pointer()                         # (fork.10: the quarter of a quad view, or the window, it works in: brush_follow moves it)
         with context.temp_override(region=view):
             context.window_manager.modal_handler_add(self)
         self.header(context)
@@ -1459,6 +1460,8 @@ def draw_circle():
         _arm(ctx)
     if op is None or ctx.area is None or ctx.area != op.area or not pointer.shows('brush'):
         return                                                      # (shows: one circle on the screen, the modal's on top)
+    if ctx.region is not None and ctx.region.as_pointer() != getattr(op, 'region_ptr', None):
+        return                                                      # (fork.10: a quad view's other quarters share the area: the circle in the session's own)
     import gpu
     from .draw import polyline2d
     bp = props(ctx)
@@ -2006,7 +2009,55 @@ def draw_shells(ctx, root, P):
         gpu.state.depth_test_set('NONE'); gpu.state.blend_set('NONE')
 
 
-CLASSES = (HairMeshBrushProps, HAIRMESH_OT_brush)
+def follow_target(op, region_ptr, lock_drawing=False):
+    """fork.10, pure: whether the running session `op` moves to the 3D View region `region_ptr` the pointer is now over
+    (another quarter of a quad view, another 3D View, a Floating Viewport window): never in the middle of a stroke, an
+    adjust or a lock being drawn, never to its own region"""
+    return (op is not None and op.stroke is None and op.adjust is None and not lock_drawing
+            and region_ptr is not None and region_ptr != getattr(op, 'region_ptr', None))
+
+
+class HAIRMESH_OT_brush_follow(bpy.types.Operator):
+    """Move the running brush to the 3D View under the cursor (another quarter of a quad view, another 3D View, a Floating Viewport window)"""
+    bl_idname = 'hairmesh.brush_follow'
+    bl_label = 'HairMesh Brush: Follow the Cursor'
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        op = STATE.get('op')
+        return op is not None and op.stroke is None and op.adjust is None and context.region is not None and context.region.type == 'WINDOW'
+
+    def invoke(self, context, event):
+        # (fork.10: the session is a modal of one window, painting in one region: the window-level modal of the quad view's
+        # area passes a move over another quarter on (over_ui), and a Floating Viewport window never sends it anything. The
+        # tool's keymap sees the move there: the session ends and a new one of the same kind starts here)
+        from . import ops_draw, tool
+        op = STATE.get('op')
+        region = context.region
+        if event is None or region is None or context.region_data is None or not tool.is_active(context) or not owner.visible(context) \
+                or over_ui(context, event):
+            return {'PASS_THROUGH'}
+        lock_drawing = op is not None and op.kind == 'LOCK' and ops_draw._running[0] is not None
+        if not follow_target(op, region.as_pointer(), lock_drawing):
+            return {'PASS_THROUGH'}
+        kind = op.kind; bp = props(context)
+        try:
+            stop(context)
+            bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind=kind, weight=bp.brush_weight_kind, rib=bp.brush_rib_kind)
+            new = STATE.get('op')
+            if new is not None:
+                new.mouse = (event.mouse_region_x, event.mouse_region_y)
+                new._pointer(context, True)
+        except Exception:                                           # (every move of the mouse: logged, the move goes on)
+            errorlog.record('brush: follow the cursor')
+            traceback.print_exc()
+        if context.area is not None:
+            context.area.tag_redraw()
+        return {'PASS_THROUGH'}
+
+
+CLASSES = (HairMeshBrushProps, HAIRMESH_OT_brush, HAIRMESH_OT_brush_follow)
 
 
 @bpy.app.handlers.persistent
