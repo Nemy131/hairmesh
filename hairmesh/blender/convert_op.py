@@ -218,9 +218,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
 
     def _next_name(self, i):
         if not hasattr(self, '_names'):
-            ticked = {g for g in self.P.settings.convChecked if g in self.P.items}
-            self._names = [self.P.items[g].name + ' mesh' for g in self.P.settings.convChecked
-                           if g in self.P.items and (CV.collect(self.P, g, ticked, ['surface']) or CV.collect(self.P, g, ticked, ['crown']))]
+            self._names = [g.name + ' mesh' for g, _w, _c in CV.conversionPlan(self.P)]   # fork.15: includes patch-only groups
         return self._names[i] if i < len(self._names) else ''
 
 

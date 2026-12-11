@@ -1627,7 +1627,7 @@ ONLY_COL = 1.0                                                      # its Only T
 MESH_COL = 1.0                                                      # its column of the mesh icon (a group that makes a mesh of its own)
 LIST_PAD = 1.6                                                      # what a list takes from its width (its scroll bar, its margins)
 TREE_MIN = 4                                                        # the fewest tree rows the Conversion tab shows (the wheel scrolls past them)
-TREE = {'P': None, 'entries': {}, 'walls': {}, 'room': ROOM}        # what the list's filter_items found for its draw_item (every draw of the list writes it anew; the model, no RNA)
+TREE = {'P': None, 'entries': {}, 'walls': {}, 'patches': {}, 'room': ROOM}   # what the list's filter_items found for its draw_item (every draw of the list writes it anew; the model, no RNA; fork.15: +patches)
 
 
 def conversion_tree(context, P):
@@ -1677,14 +1677,15 @@ def tree_step_col(P, entries):
     return max([STEP_COL, *(fit.label_need(tree_step_text(P, e[0]), False) for e in entries)])
 
 
-def tree_entry_row(P, entry, room=ROOM, walls=None, step_col=None):
+def tree_entry_row(P, entry, room=ROOM, walls=None, step_col=None, patches=None):
     """one group of the Conversion list as a 'cols' row: the arrow, the checkbox with the name, its walls and, closed, how
     many of the groups inside are ticked (ops_groups.tick_parts, whole in the checkbox's tooltip), the mesh icon where
     it makes a mesh of its own, its own loop step ("≠" when it differs from the project's, U4) and Only This. A list has
     no second line: a narrow panel drops the step, then the count. `walls`: ops_groups.wall_counts, for a list of rows"""
     g, depth, state, via, kids, opened, inside, makes, total = entry
     walls = ops_groups.wall_counts(P) if walls is None else walls
-    _parts, op = ops_groups.tick_parts(P, g, state, via, inside, makes, walls)
+    patches = ops_groups.patch_counts(P) if patches is None else patches   # fork.15
+    _parts, op = ops_groups.tick_parts(P, g, state, via, inside, makes, walls, patches)
     said = f'{g.name} ({walls.get(g.id, 0)})' + (f' · {inside}/{total}' if total else '')
     st = tree_step_text(P, g)
     col = max(STEP_COL, fit.label_need(st, False)) if step_col is None else step_col
@@ -1719,6 +1720,7 @@ class HAIRMESH_UL_conversion(bpy.types.UIList):
         TREE['P'] = P
         TREE['entries'] = {e[0].id: e for e in conversion_tree(context, P)} if P is not None else {}
         TREE['walls'] = ops_groups.wall_counts(P) if P is not None else {}
+        TREE['patches'] = ops_groups.patch_counts(P) if P is not None else {}   # fork.15
         TREE['step_col'] = tree_step_col(P, TREE['entries'].values()) if P is not None else STEP_COL
         pos = {gid: i for i, gid in enumerate(TREE['entries'])}
         name = self.filter_name.lower()                             # (the list's own search field)
@@ -1732,7 +1734,7 @@ class HAIRMESH_UL_conversion(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index=0):
         e = TREE['entries'].get(item.gid)
         if e is not None:
-            draw_item(layout, data, tree_entry_row(TREE['P'], e, TREE['room'], TREE['walls'], TREE.get('step_col')), TREE['room'] - LIST_PAD)
+            draw_item(layout, data, tree_entry_row(TREE['P'], e, TREE['room'], TREE['walls'], TREE.get('step_col'), TREE.get('patches')), TREE['room'] - LIST_PAD)
 
 
 NO_GROUPS = 'No groups to open or close yet'
@@ -1785,7 +1787,7 @@ def meshes_text(P, room=ROOM):
     if not plan:
         ticked = set(P.settings.convChecked)
         return ('Convert makes no mesh: nothing ticked.' if not any(g.id in ticked for g in G.groupsOf(P)) else
-                'Convert makes no mesh: the ticked groups have no walls.')
+                'Convert makes no mesh: the ticked groups have no walls or patches.')   # fork.15
     names = [g.name for g, _n, _k in plan]
     return capped(f'Convert makes {len(names)} mesh{"" if len(names) == 1 else "es"}: ', names, room)
 

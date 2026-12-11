@@ -1256,6 +1256,75 @@ def mirrorData(P, data, axis, weld=None):
     return M.MeshData(pos=[*data.pos, *(mirrorPt(P, data.pos[i], axis) for i in used)], faces=[*data.faces, *([at[i] for i in f][::-1] for f in keep)])
 
 
+def patchJoinEps(P):
+    """fork.15: join tolerance for patch boundary vertices onto the converted mesh (1e-4 * defaultStep).
+    The vertices of walls and patches on a shared curve both lie on that curve's samples, so a coincident
+    point differs only by float noise; 1e-4 of the loop step is far below the smallest spacing between two
+    distinct vertices of a converted mesh (about one step) and far above float noise, and it scales with
+    the project like the step does."""
+    return 1e-4 * defaultStep(P)
+
+
+def joinPatch(base, d, eps):
+    """fork.15: join patch MeshData `d` into `base`, welding only boundary vertices of `d` (d.bmap.values())
+    to the nearest vertex of `base` within Euclidean distance `eps` via a spatial hash. Does not modify inputs.
+    Sets `.joined`, `.open`, `.dropped` and `.sides` ({side index: (joined, total)}) on the returned MeshData."""
+    bmap = getattr(d, 'bmap', None) or {}
+    bverts = set(bmap.values())
+    grid = {}
+    if base.pos and eps > 0:
+        for bi, p in enumerate(base.pos):
+            key = (math.floor(p.x / eps), math.floor(p.y / eps), math.floor(p.z / eps))
+            grid.setdefault(key, []).append(bi)
+    vmap = {}
+    new_pos = [p.clone() for p in base.pos]
+    joined = 0
+    open_ = 0
+    joined_vs = set()
+    for vi, p in enumerate(d.pos):
+        if vi in bverts:
+            best = -1
+            best_d = eps
+            if grid:
+                cx = math.floor(p.x / eps)
+                cy = math.floor(p.y / eps)
+                cz = math.floor(p.z / eps)
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for dz in (-1, 0, 1):
+                            for bi in grid.get((cx + dx, cy + dy, cz + dz), ()):
+                                dist = p.distanceTo(base.pos[bi])
+                                if dist <= best_d and (best < 0 or dist < best_d):
+                                    best = bi
+                                    best_d = dist
+            if best >= 0:
+                vmap[vi] = best
+                joined += 1
+                joined_vs.add(vi)
+                continue
+            open_ += 1
+        vmap[vi] = len(new_pos)
+        new_pos.append(p.clone())
+    faces = [list(f) for f in base.faces]
+    dropped = 0
+    for f in d.faces:
+        g = [vmap[i] for i in f]
+        if len(set(g)) != len(g):
+            dropped += 1
+            continue
+        faces.append(g)
+    side_counts = {}
+    for (si, _k), vi in bmap.items():
+        jc, tc = side_counts.get(si, (0, 0))
+        side_counts[si] = (jc + (1 if vi in joined_vs else 0), tc + 1)
+    out = M.MeshData(pos=new_pos, faces=faces)
+    out.joined = joined
+    out.open = open_
+    out.dropped = dropped
+    out.sides = {si: side_counts[si] for si in sorted(side_counts)}
+    return out
+
+
 def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):
     # port of buildConvMesh (hair-modeler.clean.html:9323); crown_data(P, k) -> MeshData | None (crown.py, subphase e)
     surfs = [s for s in (P.items.get(i) for i in mesh.srcSurfs) if s]
@@ -1274,6 +1343,20 @@ def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):
         pieces = [d for d in (crown_data(P, k) for k in crs) if d]   # crowns: their own piece each
         if pieces:
             mesh.data = concatMeshes([mesh.data, *pieces])
+    pts = [pt for pt in (P.items.get(i) for i in (mesh.srcPatches or ())) if pt is not None and pt.type == 'patch']
+    if pts:                                                         # fork.15: join patches before Symmetry mirrors
+        from . import patches as PT
+        eps = patchJoinEps(P)
+        J = 0; O = 0; sides = {}
+        for pt in pts:
+            d = PT.patchData(P, pt)
+            if d is None or not d.faces:
+                continue
+            mesh.data = joinPatch(mesh.data, d, eps)
+            J += mesh.data.joined; O += mesh.data.open
+            sides[pt.id] = {si: [jc, tc] for si, (jc, tc) in mesh.data.sides.items()}
+        if dbg is not None:
+            dbg['patchJoin'] = {'joined': J, 'open': O, 'sides': sides}
     g = P.items.get(mesh.parent); sym = symOf(P, g) if g else None
     mesh.symBaked = bool(sym)
     if sym:
@@ -1299,14 +1382,28 @@ def fillConvs(P, mesh):
 def conversionPlan(P, gids=None):
     """ours (U7 A, docs/fase-3-ux-revisao.md): the meshes Convert makes, without building any — the loop of
     startConversion (14243) on ids alone: [(group, walls, crowns)] for each ticked group whose collect (13214) finds a
-    wall or a crown, in the order convert_groups makes them (tests: the same names)"""
+    wall, crown or patch (fork.15), in the order convert_groups makes them (tests: the same names)"""
     gids = [i for i in (gids if gids is not None else P.settings.convChecked) if i in P.items]
     checked = set(gids)
     out = []
     for gid in gids:
         surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
-        if surfs or crs:
+        pts = collect(P, gid, checked, ['patch'])                   # fork.15
+        if surfs or crs or pts:
             out.append((P.items[gid], len(surfs), len(crs)))
+    return out
+
+
+def conversionPlanPatches(P, gids=None):
+    """fork.15: {group id: number of patches} for each group planned by conversionPlan"""
+    gids = [i for i in (gids if gids is not None else P.settings.convChecked) if i in P.items]
+    checked = set(gids)
+    out = {}
+    for gid in gids:
+        surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
+        pts = collect(P, gid, checked, ['patch'])
+        if surfs or crs or pts:
+            out[gid] = len(pts)
     return out
 
 
@@ -1323,7 +1420,7 @@ def meshPieces(P, g):
 
 def convert_groups(P, T, gids=None, dbg_per_mesh=None, crown_data=None, register=False):
     """port of startConversion (hair-modeler.clean.html:9335), minus UI: one mesh per ticked group (default: the
-    project's convChecked), groups whose own content has no surface or crown skipped. Returns the MeshItems; with
+    project's convChecked), groups whose own content has no surface, crown or patch skipped. Returns the MeshItems; with
     register=True they are added to the project like addItem does (pending until confirmed)."""
     gids = [i for i in (gids if gids is not None else P.settings.convChecked) if i in P.items]
     checked = set(gids)
@@ -1333,9 +1430,11 @@ def convert_groups(P, T, gids=None, dbg_per_mesh=None, crown_data=None, register
     meshes = []
     for gid in gids:
         surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
-        if not surfs and not crs:
+        pts = collect(P, gid, checked, ['patch'])                   # fork.15
+        if not surfs and not crs and not pts:
             continue
-        mesh = M.MeshItem(id=P.uid, type='mesh', name=P.items[gid].name + ' mesh', parent=gid, pending=True, srcSurfs=[s.id for s in surfs], srcCrowns=[k.id for k in crs])
+        mesh = M.MeshItem(id=P.uid, type='mesh', name=P.items[gid].name + ' mesh', parent=gid, pending=True,
+                          srcSurfs=[s.id for s in surfs], srcCrowns=[k.id for k in crs], srcPatches=[p.id for p in pts])   # fork.15
         P.uid += 1
         dbg = {'mergeOpts': {}, 'mergeWhy': {}}
         buildConvMesh(P, mesh, T, dbg, crown_data)

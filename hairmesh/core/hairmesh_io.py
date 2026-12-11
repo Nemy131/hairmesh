@@ -367,7 +367,8 @@ def _item_from_dict(o, proj):
     if t == 'mesh':
         d = o.get('data')
         data = M.MeshData(pos=[_v3(p) for p in d['pos']], faces=[list(f) for f in d['faces']]) if d else None
-        return M.MeshItem(**c, data=data, pending=bool(o.get('pending')), srcSurfs=list(o.get('srcSurfs') or []), srcCrowns=list(o.get('srcCrowns') or []), symBaked=bool(o.get('symBaked')),
+        return M.MeshItem(**c, data=data, pending=bool(o.get('pending')), srcSurfs=list(o.get('srcSurfs') or []), srcCrowns=list(o.get('srcCrowns') or []),
+                          srcPatches=list(o.get('srcPatches') or []), symBaked=bool(o.get('symBaked')),  # fork.15
                           smoothN=bool(o.get('smoothN')))
     return M.Item(**c)
 
@@ -532,6 +533,8 @@ def snapshot(proj, mesh_data=True):
             d = it.data
             o.update(data={'pos': [p.toArray() for p in d.pos], 'faces': [list(f) for f in d.faces]} if d and mesh_data else None,   # projectData (9378): arrays, not V3
                      pending=it.pending, srcSurfs=list(it.srcSurfs), srcCrowns=list(it.srcCrowns or []), symBaked=bool(it.symBaked))
+            if it.srcPatches:                                       # fork.15: omitted when empty so files without patches stay byte-identical
+                o['srcPatches'] = list(it.srcPatches)
             if it.smoothN:
                 o['smoothN'] = True                                 # 1.0.2 (1321)
         elif t == 'tube':
