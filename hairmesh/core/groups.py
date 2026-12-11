@@ -247,29 +247,47 @@ def itemsToMoveTogether(P, ids, target_id=None, zone='into'):
     def add(iid):
         if iid not in moving and iid in P.items:
             moving.add(iid); out.append(iid)
-    idset = set(ids)
-    walls = [sf for sf in P.surfaces() if sf.id in idset]           # the walls given: their curves come along
-    patches = [pt for pt in P.patches() if pt.id in idset]          # fork.14: the patches given: their side curves come along
-    for sf in P.surfaces():
-        if sf.id in moving:
-            continue
-        a_in = sf.a in moving; b_in = sf.b in moving
-        a_there = sf.a in P.items and P.items[sf.a].parent == new_parent
-        b_there = sf.b in P.items and P.items[sf.b].parent == new_parent
-        if (a_in or b_in) and (a_in or a_there) and (b_in or b_there):
-            add(sf.id)
-    for pt in P.patches():                                          # fork.14: a patch whose side curves all go moves too
-        if pt.id in moving or not pt.sides:
-            continue
-        cids = [sd['c'] for sd in pt.sides if 'c' in sd]
-        if cids and any(c in moving for c in cids) and all(c in moving or (c in P.items and P.items[c].parent == new_parent) for c in cids):
-            add(pt.id)
-    for sf in walls:
-        add(sf.a); add(sf.b)
-    for pt in patches:                                              # fork.14: a moving patch brings its side curves
-        for sd in pt.sides:
-            if 'c' in sd:
-                add(sd['c'])
+            return True
+        return False
+
+    def add_curve(cid):
+        if cid not in moving and cid in P.items and P.items[cid].parent != new_parent:
+            moving.add(cid); out.append(cid)
+            return True
+        return False
+    surfs = P.surfaces()
+    pts = P.patches()
+    given = set(ids)
+    grew = True                                                     # fork.14: iterate wall / patch / curve rules to a fixed point
+    while grew:
+        grew = False
+        for sf in surfs:
+            if sf.id in moving:
+                continue
+            a_in = sf.a in moving; b_in = sf.b in moving
+            a_there = sf.a in P.items and P.items[sf.a].parent == new_parent
+            b_there = sf.b in P.items and P.items[sf.b].parent == new_parent
+            if (a_in or b_in) and (a_in or a_there) and (b_in or b_there) and add(sf.id):
+                grew = True
+        for pt in pts:                                              # fork.14: a patch whose side curves all go moves too
+            if pt.id in moving or not pt.sides:
+                continue
+            cids = [sd['c'] for sd in pt.sides if 'c' in sd]
+            if cids and any(c in moving for c in cids) and all(c in moving or (c in P.items and P.items[c].parent == new_parent) for c in cids):
+                if add(pt.id):
+                    grew = True
+        for sf in surfs:
+            if sf.id in moving:
+                put = add if sf.id in given else add_curve          # (the walls given bring both curves, as before; walls the rules added, those not there yet)
+                if put(sf.a):
+                    grew = True
+                if put(sf.b):
+                    grew = True
+        for pt in pts:                                              # fork.14: a moving patch brings its side curves
+            if pt.id in moving:
+                for sd in pt.sides:
+                    if 'c' in sd and add_curve(sd['c']):
+                        grew = True
     return out
 
 
@@ -485,12 +503,13 @@ def detachGroup(P, g):
                     a.att = None; a.attPos = None; att += 1; mapping[a] = a
     if not mapping:
         return None
-    if P.patches():                                                 # fork.14: keep inside patches on detached anchors, drop ones split across the boundary
+    pts = P.patches()
+    if pts:                                                         # fork.14: keep inside patches on detached anchors, drop ones split across the boundary
         from .edit import deleteItem
         from .patches import remapSides
         inside_ids = {c.id for c in inside}
         amap = {a.id: n.id for a, n in mapping.items() if a is not n}
-        for pt in P.patches():
+        for pt in pts:
             if pt.id not in P.items:
                 continue
             use_map = amap if amap and pt.sides and all(sd.get('c') in inside_ids for sd in pt.sides) else None
@@ -782,9 +801,10 @@ def looseCurveIds(P):
             used.add(it.part); used.add(it.low)
             for r in crownCurves(P, it):
                 used.add(r['c'].id)
-    if P.patches():                                                 # fork.14: curves bounding a patch are not free curves
-        from .patches import patchCurveIds
-        used |= patchCurveIds(P)
+        elif it.type == 'patch':                                    # fork.14: curves bounding a patch are not free curves
+            for sd in it.sides:
+                if 'c' in sd:
+                    used.add(sd['c'])
     # a curve the walls now run along through service curves (Unite / Recalculate glued locks copy its segments into JC /
     # EC curves) — every segment of it on a service curve of a wall — is no free curve: it is the walls' own edge
     onWall = set()

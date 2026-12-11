@@ -10,11 +10,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from hairmesh.core import (                                         # noqa: E402
+    crowntool as CT,
+    curves as CM,
     duplicate as DP,
     edit,
     groups as G,
     hairmesh_io as IO,
     patches as PT,
+    selection as SEL,
     symmetry as SYM,
     walls as WL,
     weld as WD,
@@ -114,15 +117,29 @@ check('validPatch / usesCurve / patchCurveIds 기본',
       PT.validPatch(P, pt) and PT.usesCurve(pt, cs[0].id) and not PT.usesCurve(pt, 99999)
       and PT.patchCurveIds(P) == {c.id for c in cs})
 check('fixPatches 멱등성', PT.fixPatches(P) == [])
-# remapSides prefers the curve with fewest anchor steps between a0 and a1
-c_long = curve(P, [C0, edit.newAnchor(P, V3(-0.3, 1.6, -1)), edit.newAnchor(P, V3(0.3, 1.6, -1)), C1])
-c_short = curve(P, [C0, C1])
-pt.dirty = False
+# C2 fallback: freshly loaded project (no recorded run, original curve already broken) prefers fewest anchor steps
+P_fb, _, [F0, F1, F2, F3], fcs, fpt = quad_scene()
+c_long = curve(P_fb, [F0, edit.newAnchor(P_fb, V3(-0.3, 1.6, -1)), edit.newAnchor(P_fb, V3(0.3, 1.6, -1)), F1])
+c_short = curve(P_fb, [F0, F1])
+P_fb2 = IO.load_project_text(json.dumps(IO.project_to_dict(P_fb)))
+fpt2 = P_fb2.patches()[0]
+fpt2.dirty = False
+P_fb2.items[fcs[0].id].anchors = [P_fb2.anchors[F0.id], edit.newAnchor(P_fb2, V3(-0.5, 1.8, -1))]   # side 0 broken without _RUNS
+ok_fb = PT.remapSides(P_fb2, fpt2)
+check('remapSides(폴백, 기록 없음): 더 짧은 앵커 간격 커브 선택 및 dirty',
+      ok_fb and fpt2.sides[0]['c'] == c_short.id and fpt2.dirty is True,
+      (ok_fb, fpt2.sides[0]['c'], c_short.id, c_long.id))
+verify_scene(P_fb2, 'remapSides 폴백 최소 간격', expect_count=1)
+
+# C2: deleting a side curve deletes the patch even when another curve passes through both corners
+P, _, [C0, C1, C2, C3], cs, pt = quad_scene()
+ext0 = edit.newAnchor(P, V3(-2, 1.5, -1)); ext1 = edit.newAnchor(P, V3(2, 1.5, -1))
+x_mid = edit.newAnchor(P, V3(0, 1.9, -1))
+cross = curve(P, [ext0, C0, x_mid, C1, ext1])
 edit.deleteItem(P, cs[0].id)
-check('remapSides: 더 짧은 앵커 간격 커브 선택 및 dirty',
-      pt.id in P.items and pt.sides[0]['c'] == c_short.id and pt.dirty is True,
-      (pt.sides[0]['c'] if pt.id in P.items else None, c_short.id, c_long.id))
-verify_scene(P, 'remapSides 최소 간격', expect_count=1)
+check('C2 deleteItem(변 커브 삭제 + 두 모서리 통과 다른 커브): 패치 삭제',
+      cs[0].id not in P.items and cross.id in P.items and pt.id not in P.items)
+verify_scene(P, 'C2 변 삭제(다른 커브 통과)', expect_count=0)
 
 
 # ======================= 1. weld / weldInto / unweld / mergeCoincident =======================
@@ -251,6 +268,24 @@ assert pt is not None and msg is None, msg
 WD.splitAtAnchor(P, C0)
 check('splitAtAnchor(모서리, 기존 커브 유지): 패치 유지', pt.id in P.items and pt.sides[0]['c'] == q0.id)
 verify_scene(P, 'splitAtAnchor 모서리 유지', expect_count=1)
+
+# 3d. C2: splitAtAnchor merging identical pieces (shared Y-trunk) keeps the patch on the surviving piece
+P = edit.new_project()
+C0 = edit.newAnchor(P, V3(-1, 1.5, -1)); C1 = edit.newAnchor(P, V3(1, 1.5, -1))
+C2 = edit.newAnchor(P, V3(1, 1.5, 1)); C3 = edit.newAnchor(P, V3(-1, 1.5, 1))
+m0 = mid(P, C0, C1, 0.2)
+y1 = edit.newAnchor(P, V3(-2, 2.0, -1)); x1 = edit.newAnchor(P, V3(-2, 1.5, -1))
+other = curve(P, [y1, C0, m0, C1])                                  # created first -> survives identical-piece merge
+q0 = curve(P, [x1, C0, m0, C1])                                     # shares [C0, m0, C1] with other -> deleted on merge
+q1 = curve(P, [C1, C2]); q2 = curve(P, [C2, C3]); q3 = curve(P, [C3, C0])
+pt, msg = PT.makePatch(P, [q0, q1, q2, q3], rows=2, cols=3)
+assert pt is not None and msg is None, msg
+old_q0 = q0.id
+WD.splitAtAnchor(P, C0)
+check('C2 splitAtAnchor(동일 조각 병합): 생존 조각으로 리맵 후 패치 유지',
+      old_q0 not in P.items and pt.id in P.items and pt.sides[0]['c'] == other.id,
+      (old_q0 in P.items, pt.id in P.items, pt.sides[0]['c'] if pt.id in P.items else None, other.id))
+verify_scene(P, 'C2 splitAtAnchor 동일 조각 병합', expect_count=1)
 
 
 # ======================= 4. deleteAnchors =======================
@@ -383,6 +418,27 @@ check('detachGroup: 그룹 내부 패치 리맵 후 유지',
       res is not None and pt.id in P.items and pt.sides[0]['a0'] != C0.id and pt.sides[0]['a0'] == cs[0].anchors[0].id)
 verify_scene(P, 'detachGroup 내부 패치', expect_count=1)
 
+# C4: fixed point — moving a patch brings its side curves AND any wall between two of them; idempotent
+P, g1, corners, cs, pt = quad_scene(parent='G1')
+g2 = G.createGroup(P, None, 'G2')
+w01 = WL.makeSurface(P, cs[0], cs[1])
+mv_p = G.itemsToMoveTogether(P, [pt.id], g2.id, 'into')
+mv_p2 = G.itemsToMoveTogether(P, mv_p, g2.id, 'into')
+check('C4 itemsToMoveTogether(패치 -> 변 커브 -> 사이 벽 동반 & 멱등)',
+      mv_p[0] == pt.id and w01.id in mv_p and set(mv_p) == {pt.id, w01.id, *(c.id for c in cs)}
+      and mv_p2 == mv_p, (mv_p, mv_p2))
+
+# C4: moving a wall whose curves are 2 side curves while the other 2 side curves are already in target -> patch moves too & idempotent
+G.moveItems(P, [cs[2].id, cs[3].id], g2.id, 'into')
+mv_w = G.itemsToMoveTogether(P, [w01.id], g2.id, 'into')
+mv_w2 = G.itemsToMoveTogether(P, mv_w, g2.id, 'into')
+check('C4 itemsToMoveTogether(벽 -> 커브 2개 + 대상의 나머지 2개 -> 패치 동반 & 멱등)',
+      mv_w == [w01.id, cs[0].id, cs[1].id, pt.id] and mv_w2 == mv_w, (mv_w, mv_w2))
+G.moveItems(P, mv_w, g2.id, 'into')
+check('C4 moveItems 후 벽/커브/패치 모두 G2',
+      w01.parent == g2.id and pt.parent == g2.id and all(c.parent == g2.id for c in cs))
+verify_scene(P, 'C4 itemsToMoveTogether 고정점', expect_count=1)
+
 
 # ======================= 8. groups.looseCurveIds =======================
 P, _, corners, cs, pt = quad_scene()
@@ -428,6 +484,86 @@ edit.deleteItem(P, s_hole.id)
 check('fillHole 벽 삭제: 패치가 쓰는 HC 유지, 안 쓰는 HC 삭제',
       s_hole.id not in P.items and hc_a.id in P.items and hc_b.id not in P.items and pt_h.id in P.items)
 verify_scene(P, 'fillHole HC 공유', expect_count=1)
+
+
+# ======================= 10. C3 hooks (detachFromConnector, crownMakeSymmetric, syncPathCurves, extrudeUndo) =======================
+# 10a. detachFromConnector: side 0 marked conn='low', detach corner C1 -> patch deleted (no zombie)
+P, _, [C0, C1, C2, C3], cs, pt = quad_scene()
+cs[0].conn = 'low'
+sel = SEL.Selection()
+toast = CT.detachFromConnector(P, sel, C1)
+check('C3 detachFromConnector(변이 커넥터): 좀비 없이 패치 삭제',
+      toast is not None and pt.id not in P.items, (toast, pt.id in P.items))
+verify_scene(P, 'C3 detachFromConnector 변 커넥터', expect_count=0)
+
+# 10b. detachFromConnector: separate connector through corner C0 -> patch follows to n and stays valid
+P, _, [C0, C1, C2, C3], cs, pt = quad_scene()
+conn = curve(P, [edit.newAnchor(P, V3(-2, 1.5, -1)), C0, edit.newAnchor(P, V3(-1, 1.5, -2))])
+conn.conn = 'low'
+sel = SEL.Selection()
+toast = CT.detachFromConnector(P, sel, C0)
+n_id = sel.anchors[0] if sel.anchors else None
+check('C3 detachFromConnector(별도 커넥터): 패치가 새 앵커 n을 따라 생존',
+      toast is not None and n_id is not None and n_id != C0.id
+      and pt.id in P.items and pt.sides[0]['a0'] == n_id and pt.sides[3]['a1'] == n_id,
+      (toast, n_id, [(sd['a0'], sd['a1']) for sd in pt.sides] if pt.id in P.items else None))
+verify_scene(P, 'C3 detachFromConnector 별도 커넥터', expect_count=1)
+
+# 10c. crownMakeSymmetric: rebuilding low.anchors leaves no zombie patch
+P = edit.new_project()
+sel = SEL.Selection()
+k, _ = CT.createCrown(P, sel, sym=False, head_shown=False)
+low = P.items[k.low]
+neg = [a for a in low.anchors if a.pos.x < P.S.center.x - 0.1]
+a0, a1 = neg[0], neg[1]
+b0 = edit.newAnchor(P, a0.pos.clone().add(V3(0, -1, 0)))
+b1 = edit.newAnchor(P, a1.pos.clone().add(V3(0, -1, 0)))
+e1 = curve(P, [a1, b1]); e2 = curve(P, [b1, b0]); e3 = curve(P, [b0, a0])
+pt, msg = PT.makePatch(P, [low, e1, e2, e3], rows=2, cols=2)
+assert pt is not None and msg is None, msg
+CT.crownMakeSymmetric(P, sel, k, 1, silent=True)
+verify_scene(P, 'C3 crownMakeSymmetric')
+
+# 10d. syncPathCurves: edge curve with path used as a side loses a corner -> patch deleted (no zombie)
+P = edit.new_project()
+A0 = edit.newAnchor(P, V3(-2, 1.5, -1))
+C0 = edit.newAnchor(P, V3(-1, 1.5, -1)); C1 = edit.newAnchor(P, V3(1, 1.5, -1))
+A1 = edit.newAnchor(P, V3(2, 1.5, -1))
+C2 = edit.newAnchor(P, V3(1, 1.5, 1)); C3 = edit.newAnchor(P, V3(-1, 1.5, 1))
+src = curve(P, [A0, C0, C1, A1])
+ec = curve(P, [A0, C0, C1, A1])
+ec.junc = True; ec.path = [[src.id, A0.id, A1.id]]
+q1 = curve(P, [C1, C2]); q2 = curve(P, [C2, C3]); q3 = curve(P, [C3, C0])
+pt, msg = PT.makePatch(P, [ec, q1, q2, q3], rows=2, cols=3)
+assert pt is not None and msg is None, msg
+src.anchors = [A0, C1, A1]; src.dirty = True
+ch = CM.syncPathCurves(P)
+check('C3 syncPathCurves(EC 변 앵커 변경): 좀비 없이 패치 삭제',
+      ec in ch and pt.id not in P.items, (len(ch), pt.id in P.items))
+verify_scene(P, 'C3 syncPathCurves', expect_count=0)
+
+# 10e. extrudeUndo: extrudeEnd on a side curve's end corner then extrudeUndo -> patch valid (never zombie)
+P, _, [C0, C1, C2, C3], cs, pt = quad_scene()
+n = edit.extrudeEnd(P, cs[0], C0)
+edit.extrudeUndo(P, [n])
+check('C3 extrudeUndo(변 끝 모서리 익스트루드 취소): 패치 유지',
+      pt.id in P.items and n.id not in P.anchors and cs[0].anchors[0] is C0)
+verify_scene(P, 'C3 extrudeUndo 유지', expect_count=1)
+
+# 10f. extrudeUndo: patch corner IS the extruded anchor -> extrudeUndo deletes patch (no zombie)
+P = edit.new_project()
+C0 = edit.newAnchor(P, V3(-1, 1.5, -1)); C1 = edit.newAnchor(P, V3(1, 1.5, -1))
+C2 = edit.newAnchor(P, V3(1, 1.5, 1)); C3 = edit.newAnchor(P, V3(-1, 1.5, 1))
+q0 = curve(P, [C0, C1])
+n = edit.extrudeEnd(P, q0, C1)
+n.pos.set(2, 1.5, -1)
+q1 = curve(P, [n, mid(P, n, C2), C2]); q2 = curve(P, [C2, C3]); q3 = curve(P, [C3, C0])
+pt, msg = PT.makePatch(P, [q0, q1, q2, q3], rows=2, cols=3)
+assert pt is not None and msg is None, msg
+edit.extrudeUndo(P, [n])
+check('C3 extrudeUndo(패치 모서리가 취소된 앵커): 좀비 없이 패치 삭제',
+      n.id not in P.anchors and pt.id not in P.items)
+verify_scene(P, 'C3 extrudeUndo 삭제', expect_count=0)
 
 
 bad = [n for ok, n in RESULTS if not ok]

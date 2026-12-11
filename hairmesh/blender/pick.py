@@ -486,7 +486,10 @@ def mirror_soup(root, P):
     from . import live, session
     tubes = [(kid, v) for kid, v in live.shown_previews(root, P).items()
              if (k := P.items.get(kid)) is not None and k.type == 'tube' and v[1] is not None and v[1]['faces'] and edit.isVisible(P, k)] if P.tubes() else []
-    key = (P.gen, P.rev, live.revision(root), tuple((kid, v[0]) for kid, v in tubes))
+    pts = P.patches()
+    patches = [(pid, v[1]) for pid, v in live.patch_previews(root, P, pts=pts).items()
+               if (pt := P.items.get(pid)) is not None and v[1] is not None and v[1].faces and edit.isVisible(P, pt)] if pts else []
+    key = (P.gen, P.rev, live.revision(root), tuple((kid, v[0]) for kid, v in tubes), tuple((pid, id(d)) for pid, d in patches))
     st = session.state(root, P)
     c = st.get('mirror_soup')
     if c is not None and c[0] == key:
@@ -517,6 +520,13 @@ def mirror_soup(root, P):
             t = tri_arrays([(p.x, p.y, p.z) for p in data['pos']], data['faces'])
             if len(t[2]):
                 runs.append(('xyz'.index(pl[0]), pl[1], t[2], t[3], t[4], kid))
+    for pid, data in patches:                                       # fork.14: mirrored halves of visible patches
+        pt = P.items[pid]
+        pl = plane_of(pt)
+        if pl is not None and not live._patch_on_plane(P, pt, pl[0]):
+            t = tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)
+            if len(t[2]):
+                runs.append(('xyz'.index(pl[0]), pl[1], t[2], t[3], t[4], pid))
     out = None
     if runs:
         V0, E1, E2, I = [], [], [], []
@@ -527,7 +537,7 @@ def mirror_soup(root, P):
         V0 = np.concatenate(V0); E1 = np.concatenate(E1); E2 = np.concatenate(E2); I = np.concatenate(I)
         corners = np.concatenate([V0, V0 + E1, V0 + E2])
         out = ((corners.min(axis=0), corners.max(axis=0), V0, E1, E2), I)
-    st['mirror_soup'] = (key, out)
+    st['mirror_soup'] = (key, out, tuple(d for _, d in patches))    # fork.14: keep patch MeshData alive so id(d) in key is never reused
     return out
 
 
@@ -710,7 +720,7 @@ def topo_hits(root, P, o, d):
     return best
 
 
-_patch_tris = {}                                                    # fork.14: patch id -> (preview key, tri_arrays)
+_patch_tris = {}                                                    # fork.14: patch id -> (MeshData, tri_arrays)
 
 
 def patch_hits(root, P, o, d):
@@ -718,19 +728,20 @@ def patch_hits(root, P, o, d):
     nearest, or None"""
     from ..core import edit
     from . import live
-    if not P.patches():
+    pts = P.patches()
+    if not pts:
         return None
-    prev = live.patch_previews(root, P)
+    prev = live.patch_previews(root, P, pts=pts)
     for pid in [i for i in _patch_tris if i not in prev]:
         del _patch_tris[pid]
     best = None
-    for pid, (key, data) in prev.items():
+    for pid, (_key, data) in prev.items():
         pt = P.items.get(pid)
         if data is None or not data.faces or pt is None or not edit.isVisible(P, pt):
             continue
         c = _patch_tris.get(pid)
-        if c is None or c[0] != key:
-            c = (key, tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)); _patch_tris[pid] = c
+        if c is None or c[0] is not data:
+            c = (data, tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)); _patch_tris[pid] = c
         h = ray_tris(o, d, c[1])
         if h is not None and (best is None or h[0] < best[1]):
             best = (pid, h[0])
@@ -1044,14 +1055,15 @@ class Occluder:
                 if c is None or c[0] != key:
                     c = (key, tri_arrays([(p.x, p.y, p.z) for p in data['pos']], data['faces'])); _topo_tris[kid] = c
                 self.surfs.append(('topo', kid, c[1]))
-        if P.patches():                                             # fork.14: Patches occlude like walls/crowns
+        pts = P.patches()
+        if pts:                                                     # fork.14: Patches occlude like walls/crowns
             from . import live
-            for pid, (key, data) in live.patch_previews(root, P).items():
+            for pid, (_key, data) in live.patch_previews(root, P, pts=pts).items():
                 pt = P.items.get(pid)
                 if data is not None and data.faces and pt is not None and edit.isVisible(P, pt):
                     c = _patch_tris.get(pid)
-                    if c is None or c[0] != key:
-                        c = (key, tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)); _patch_tris[pid] = c
+                    if c is None or c[0] is not data:
+                        c = (data, tri_arrays([(p.x, p.y, p.z) for p in data.pos], data.faces)); _patch_tris[pid] = c
                     self.surfs.append(('patch', pid, c[1]))
         from ..core import conversion as CONV
         self.meshes = bool(CONV.meshes(P))                          # (no converted mesh: mesh_hits is skipped per ray)
@@ -1110,6 +1122,8 @@ class Occluder:
             return it.a in ids or it.b in ids
         if it.type in ('cap', 'mesh'):
             return any((s := self.P.items.get(sid)) is not None and (s.a in ids or s.b in ids) for sid in (getattr(it, 'srcSurfs', None) or ()))
+        if it.type == 'patch':                                      # fork.14: a patch does not hide its own boundary curves' lock
+            return any(sd.get('c') in ids for sd in it.sides)
         return False
 
     def seen_shell(self, L, q):

@@ -252,9 +252,8 @@ def separateAtX(P, J, silent=False, regen=None):
         deleteItem(P, s.id)                                         # (its own edge curves go with it, unused now)
     for c in P.curves():
         c.dirty = True
-    if P.patches():                                                 # fork.14: verify patches after separating X
-        from .patches import fixPatches
-        fixPatches(P)
+    from .patches import fixPatches                                 # fork.14: verify patches after separating X
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     if regen is not None:
         regen()                                                     # (if (S.conv) regenConversion(), 6883)
@@ -455,9 +454,8 @@ def xPathWalls(P, cs, regen=None):
         wall(side(units[i], units[i + 1]), side(units[i + 1], units[i]))
     for c in P.curves():
         c.dirty = True
-    if P.patches():                                                 # fork.14: verify patches after building X walls
-        from .patches import fixPatches
-        fixPatches(P)
+    from .patches import fixPatches                                 # fork.14: verify patches after building X walls
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     if regen is not None:
         regen()                                                     # (if (S.conv) regenConversion(), 8101)
@@ -504,9 +502,8 @@ def xZoneWalls(P, c1, c2, regen=None):
             made.append(s)
     for c in P.curves():
         c.dirty = True
-    if P.patches():                                                 # fork.14: verify patches after splitting X zones
-        from .patches import fixPatches
-        fixPatches(P)
+    from .patches import fixPatches                                 # fork.14: verify patches after splitting X zones
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     if regen is not None:
         regen()

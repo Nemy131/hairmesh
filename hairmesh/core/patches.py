@@ -10,6 +10,7 @@ is a side. 4 sides: a bilinearly blended Coons patch, opposite sides paired by n
 three Coons blocks meeting at one inner point. Pure Python; selection, undo, preview and Convert are the caller's
 (phase 2/3)."""
 import math
+import weakref
 
 from .curves import rebuildCurve
 from .edit import addItem, deleteItem
@@ -29,6 +30,25 @@ BAD_FLIP = 'Flip must be on or off (True / False, 1 / 0)'
 BAD_KEY = 'Unknown patch property: {key}'
 PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip')
 SMOOTH_ITERS = 10                                                   # Jacobi passes over the inner edges of a 3-sided patch
+_RUNS = weakref.WeakKeyDictionary()                                 # fork.14: Patch -> [tuple of anchor ids per side]
+
+
+def _runIds(c, i0, i1):
+    """fork.14: tuple of anchor ids along curve c from index i0 to i1 inclusive"""
+    if i0 <= i1:
+        return tuple(a.id for a in c.anchors[i0:i1 + 1])
+    return tuple(a.id for a in c.anchors[i1:i0 + 1][::-1])
+
+
+def _recordRuns(P, pt):
+    """fork.14: record the current anchor-id run of each side of a valid patch pt in _RUNS"""
+    runs = []
+    for sd in pt.sides:
+        r = _run(P, sd)
+        if r is None:
+            return
+        runs.append(_runIds(*r))
+    _RUNS[pt] = runs
 
 
 def countsError(nsides, rows, cols):
@@ -141,6 +161,7 @@ def makePatch(P, curves, rows=None, cols=None):
     if msg:
         return None, msg
     pt = addItem(P, 'patch', cs[0].parent, {'sides': sides, 'rows': rows, 'cols': cols, 'bulge': 0.0, 'flip': False, 'dirty': True})
+    _recordRuns(P, pt)
     P.rev += 1
     return pt, None
 
@@ -411,6 +432,7 @@ def patchData(P, pt):
         pos = [p.clone().addScaledVector(nr[v].normalize(), k * w[v]) if w[v] else p for v, p in enumerate(pos)]
     data = M.MeshData(pos=pos, faces=faces)
     data.bmap = bmap
+    _recordRuns(P, pt)
     return data
 
 
@@ -419,9 +441,11 @@ def usesCurve(pt, cid):
     return any(sd.get('c') == cid for sd in pt.sides)
 
 
-def patchCurveIds(P):
+def patchCurveIds(P, pts=None):
     """fork.14: set of curve ids used by any patch's sides"""
-    return {sd['c'] for pt in P.patches() for sd in pt.sides if 'c' in sd}
+    if pts is None:
+        pts = P.patches()
+    return {sd['c'] for pt in pts for sd in pt.sides if 'c' in sd}
 
 
 def validPatch(P, pt):
@@ -439,21 +463,31 @@ def validPatch(P, pt):
 
 def remapSides(P, pt, amap=None, skip=()):
     """fork.14: remap corner anchor ids through `amap` (old -> new) and re-home any side whose curve is broken or in
-    `skip` onto another curve holding both corners (fewest anchor steps apart). Marks pt.dirty when anything changes.
-    Returns True when the patch is valid afterwards and uses no curve in `skip`."""
+    `skip` onto another curve holding the same anchor run (or, when no prior run is known, fewest anchor steps apart).
+    Marks pt.dirty when anything changes. Returns True when the patch is valid afterwards and uses no curve in `skip`."""
     changed = False
     if amap:
         for sd in pt.sides:
             a0 = amap.get(sd['a0'], sd['a0']); a1 = amap.get(sd['a1'], sd['a1'])
             if a0 != sd['a0'] or a1 != sd['a1']:
                 sd['a0'] = a0; sd['a1'] = a1; changed = True
+    prev_runs = _RUNS.get(pt)
+    if prev_runs is not None and len(prev_runs) != len(pt.sides):
+        prev_runs = None
     skip_set = set(skip) if skip else ()
-    for sd in pt.sides:
-        if sd['c'] not in skip_set and _run(P, sd) is not None:
+    for idx, sd in enumerate(pt.sides):
+        cur = _run(P, sd)
+        if sd['c'] not in skip_set and cur is not None:
             continue
         a0 = sd['a0']; a1 = sd['a1']
         if a0 == a1:
             continue
+        want = None
+        if cur is not None:
+            want = _runIds(*cur)
+        elif prev_runs is not None:
+            want = tuple(amap.get(x, x) for x in prev_runs[idx]) if amap else prev_runs[idx]
+        want_rev = want[::-1] if want is not None else None
         best = None; best_span = None
         for c in P.curves():
             if c.id in skip_set:
@@ -464,6 +498,10 @@ def remapSides(P, pt, amap=None, skip=()):
             i1 = next((i for i, a in enumerate(c.anchors) if a.id == a1), -1)
             if i1 < 0 or i1 == i0:
                 continue
+            if want is not None:
+                cand = _runIds(c, i0, i1)
+                if cand != want and cand != want_rev:
+                    continue
             span = abs(i1 - i0)
             if best_span is None or span < best_span:
                 best = c; best_span = span
@@ -473,13 +511,17 @@ def remapSides(P, pt, amap=None, skip=()):
         pt.dirty = True
     if skip_set and any(sd.get('c') in skip_set for sd in pt.sides):
         return False
-    return validPatch(P, pt)
+    if validPatch(P, pt):
+        _recordRuns(P, pt)
+        return True
+    return False
 
 
-def fixPatches(P, amap=None, skip=()):
+def fixPatches(P, amap=None, skip=(), pts=None):
     """fork.14: remapSides on every patch; any patch no longer valid is deleted via edit.deleteItem. Returns the ids of
     deleted patches; idempotent and a fast no-op when P has no patches."""
-    pts = P.patches()
+    if pts is None:
+        pts = P.patches()
     if not pts:
         return []
     gone = []
