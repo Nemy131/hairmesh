@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fork (Nemy131/hairmesh) 1.2.0+fork.8: live test of the anchor Brush's Affect (Selection / Selected Groups / Selected
-# Anchors) in a real Blender window with simulated events: a stroke over the whole Wolfcut example moves only the
+# Anchors; fork.13: All) in a real Blender window with simulated events: a stroke over the whole Wolfcut example moves only the
 # anchors the Affect allows. Blender 5.3.0 only:
 #   powershell -ExecutionPolicy Bypass -File tests/run_live.ps1 -Test tests/bl_live_brush_limit_test.py -Log <log>
 # Environment: HM_SRC = the hairmesh add-on folder (default: ../hairmesh), HM_EXAMPLE = the Wolfcut .hairmesh.
@@ -180,7 +180,17 @@ def gen_main():
              ('GROUP 앵커 선택', 'GROUP', Selection([], sel_anchors[:1]), allowed_group),
              ('ANCHORS 앵커 선택', 'ANCHORS', Selection([], sel_anchors), set(sel_anchors)),
              ('GROUP 선택 없음', 'GROUP', Selection([], []), set()),
-             ('ANCHORS 선택 없음', 'ANCHORS', Selection([inner.id], []), set()))
+             ('ANCHORS 선택 없음', 'ANCHORS', Selection([inner.id], []), set()),
+             ('ALL 커브 선택 (fork.13)', 'ALL', Selection([inner.id], []), 'shown'),
+             ('ALL wall 선택 (fork.13)', 'ALL', Selection([wall.id], []), 'shown'),
+             ('ALL 앵커 선택 (fork.13)', 'ALL', Selection([], sel_anchors), 'shown'),
+             ('ALL 선택 없음 (fork.13)', 'ALL', Selection([], []), 'shown'))
+    edit = m('core.edit')
+
+    def shown_anchors(P, sel):
+        """the anchors the viewport shows with `sel` (the draw's anchorList), a disc's rings left out"""
+        hair = {c.id for c in G.shownCurves(P, sel.items, sel.anchors)[0]}
+        return {a.id for a in edit.anchorList(P, sel.items, sel.anchors, shown=hair) if not edit.isRingAnchor(P, a)}
     for label, limit, sel, allowed in cases:
         hm.subtool = 'SELECT'; yield from wait(5)
         sel_mod.store(hm, sel); yield from wait(5)
@@ -193,11 +203,27 @@ def gen_main():
             yield from wait(5)
         if not check(f'{label}: Brush 실행', BRU.running('ANCHOR') is not None):
             continue
+        own = None
+        if allowed == 'shown':                                      # (All: every anchor on screen, whatever is selected)
+            _r, P = root_and_P()
+            own = set(sel.anchors)
+            for i in sel.items:
+                it = P.items[i]
+                cids = [i] if it.type == 'curve' else [it.a, it.b] if it.type == 'surface' else []
+                own |= {a.id for cid in cids for a in P.items[cid].anchors}
+            allowed = shown_anchors(P, sel)
+            log(label, '화면의 앵커', len(allowed), '/ 전체', len(positions()))
         before = positions(); sig = text_sig()
         yield from stroke(x, y)
         mv = moved(before, positions())
+        if own is not None:                                         # (an anchor attached to a moved curve follows it: _drag_sync, not the brush)
+            _r, P = root_and_P()
+            moved_curves = {c.id for c in P.curves() if any(a.id in mv for a in c.anchors)}
+            allowed = allowed | {a.id for c in P.curves() for a in c.anchors if a.id in mv and a.att is not None and a.att.c in moved_curves}
         if allowed:
             check(f'{label}: 움직인 앵커 ⊆ 허용 범위, 1개 이상', mv and mv <= allowed, f'움직임 {len(mv)}, 범위 밖 {len(mv - allowed)}, 허용 {len(allowed)}')
+            if own is not None:
+                check(f'{label}: 선택 밖 앵커도 움직임', mv - own, f'선택 밖 {len(mv - own)}, 선택 {len(own)}')
         else:
             check(f'{label}: 아무것도 안 움직임', not mv and text_sig() == sig, f'움직임 {len(mv)}')
     hm.subtool = 'SELECT'; yield from wait(5)

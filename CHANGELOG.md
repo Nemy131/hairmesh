@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0+fork.13 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.12 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Brush Affect: All.** The anchor Brush's **Affect** (D pop-up > Brush, under Mode) has a fourth choice, **All**:
+  the stroke moves every anchor shown in the viewport, whatever is selected (curves, walls, anchors, groups or
+  nothing), so a curve no longer has to be deselected to brush its neighbours. Not the ring anchors of a NURBS disc,
+  as with nothing selected. What a group's display mode hides (an Auto group while another is selected) is not shown
+  and stays out. The brush header shows "All". The saved Affect of older files and settings is unchanged.
+
 ## 1.2.0+fork.12 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.11 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

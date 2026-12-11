@@ -261,6 +261,9 @@ brush goes with the pointer to the 3D View it is over (fork.10).
 **Affect** (fork.8), under Mode: **Selection** works as above. **Selected Groups** moves only the anchors of the
 groups of the selection (a selected group with its nested groups, or the group right above a selected curve, wall or
 anchor). **Selected Anchors** moves only the selected anchors. With nothing that fits selected, these two move nothing.
+**All** (fork.13) ignores the selection: every anchor shown in the viewport moves (not a NURBS disc's ring), whatever
+is selected; curves a group's display mode hides are not shown and stay out. The header shows the Affect when it is not
+Selection.
 
 ## Edges
 
