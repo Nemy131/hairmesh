@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.15: live test of Patch conversion (phase 2b: make_patch -> tick group ->
+# Fork (Nemy131/hairmesh) 1.2.0+fork.16: live test of Patch conversion (phase 2b: make_patch -> tick group ->
 # hairmesh.convert -> mesh object & srcPatches & patchJoin stats -> hairmesh.confirm_conversion -> screenshot).
 # Blender 5.3.0 only:
 #   powershell -ExecutionPolicy Bypass -File tests/run_live.ps1 -Test tests/bl_live_patch_convert_test.py -Log <log>

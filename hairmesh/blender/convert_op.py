@@ -218,7 +218,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
 
     def _next_name(self, i):
         if not hasattr(self, '_names'):
-            self._names = [g.name + ' mesh' for g, _w, _c in CV.conversionPlan(self.P)]   # fork.15: includes patch-only groups
+            self._names = [g.name + ' mesh' for g, _w, _c in CV.conversionPlan(self.P)]   # fork.16: includes patch-only groups
         return self._names[i] if i < len(self._names) else ''
 
 

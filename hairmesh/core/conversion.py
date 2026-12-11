@@ -30,7 +30,7 @@ from .curves import rebuildCurve
 from .hairmesh_io import defaultStep
 from .rowbase import settings_conv
 
-SOURCE_TYPES = ['surface', 'curve', 'guide', 'crown', 'patch']      # what Convert hides (startConversion 10021; fork.15: +patch)
+SOURCE_TYPES = ['surface', 'curve', 'guide', 'crown', 'patch']      # what Convert hides (startConversion 10021; fork.16: +patch)
 
 
 def new_token():
@@ -75,7 +75,7 @@ def startConversionSteps(P, T, crown_data=None, reuse=None, replace=True):
             rebuildCurve(P, c)
     checked = set(gids)
     plan = [(gid, CV.collect(P, gid, checked, ['surface']), CV.collect(P, gid, checked, ['crown']),
-             CV.collect(P, gid, checked, ['patch'])) for gid in gids]   # fork.15
+             CV.convPatches(P, gid, checked)) for gid in gids]      # fork.16
     plan = [x for x in plan if x[1] or x[2] or x[3]]
     conv = {'entries': [], 'hidden': [], 'replaced': [], 'shown': []}
     old = [m for m in meshes(P) if not m.pending] if replace else []
@@ -84,7 +84,7 @@ def startConversionSteps(P, T, crown_data=None, reuse=None, replace=True):
         T = T()
     for n, (gid, surfs, crs, pts) in enumerate(plan):
         mesh = edit.addItem(P, 'mesh', gid, {'pending': True, 'srcSurfs': [s.id for s in surfs], 'srcCrowns': [k.id for k in crs],
-                                             'srcPatches': [p.id for p in pts]})   # fork.15
+                                             'srcPatches': [p.id for p in pts]})   # fork.16
         mesh.name = P.items[gid].name + ' mesh'
         got = reuse(mesh) if reuse is not None else None
         if got is not None:
@@ -129,16 +129,21 @@ def restoreConv(P):
             m.visible = False
 
 
+def _src_ids(m):
+    """fork.16: all source item ids (walls, crowns, patches) recorded on mesh item m"""
+    return (*(m.srcSurfs or ()), *(m.srcCrowns or ()), *(m.srcPatches or ()))
+
+
 def replacedBy(P, m, entries):
     """ours (3.7, lot 3.7-estab): the confirmed mesh m is replaced by the pending meshes `entries` — it is the mesh of
-    a group they convert, or every wall it converted that still exists (3.8a: one cut in two, or deleted with its
-    curve, covers nothing) is converted by them (a sub-group's mesh under a converted parent). A Shift+D copy is not
-    (convertedHere)."""
+    a group they convert, or every source (wall, crown or patch; fork.16) it converted that still exists (3.8a: one cut
+    in two, or deleted with its curve, covers nothing) is converted by them (a sub-group's mesh under a converted
+    parent). A Shift+D copy is not (convertedHere)."""
     es = [P.items[i] for i in entries if i in P.items]
     if m.parent in {e.parent for e in es}:
         return True
-    alive = [s for s in m.srcSurfs or () if s in P.items]
-    covered = {s for e in es for s in e.srcSurfs}
+    alive = [s for s in _src_ids(m) if s in P.items]                # fork.16: walls + crowns + patches
+    covered = {s for e in es for s in _src_ids(e)}                  # fork.16
     return bool(alive) and covered.issuperset(alive) and convertedHere(P, m)
 
 
@@ -197,15 +202,15 @@ def adoptions(P):
     replaced = [P.items[i] for i in c.get('replaced') or () if i in P.items]
     out = {}
     for e in entries:                                               # (two passes: every mesh of the same group first,
-        mine = set(e.srcSurfs or ())                                # the one sharing the most walls with it; a tie, the first)
+        mine = set(_src_ids(e))                                     # the one sharing the most sources with it; a tie, the first; fork.16)
         same = [r for r in replaced if r.parent == e.parent and r.id not in out.values()]
         if same:
-            out[e.id] = max(same, key=lambda r: len(mine.intersection(r.srcSurfs or ()))).id
+            out[e.id] = max(same, key=lambda r: len(mine.intersection(_src_ids(r)))).id
     for r in replaced:
         if r.id in out.values():
             continue
-        alive = [s for s in r.srcSurfs or () if s in P.items]
-        e = next((e for e in entries if e.id not in out and alive and set(e.srcSurfs or ()).issuperset(alive)), None)
+        alive = [s for s in _src_ids(r) if s in P.items]            # fork.16
+        e = next((e for e in entries if e.id not in out and alive and set(_src_ids(e)).issuperset(alive)), None)
         if e is not None:
             out[e.id] = r.id
     return out
@@ -258,7 +263,7 @@ def cancelConversion(P):
     back = []
     for iid in c.get('shown') or ():
         it = P.items.get(iid)
-        if it is not None and not any(P.items.get(s) is not None and edit.eyesOpen(P, P.items[s]) for s in [*(it.srcSurfs or ()), *(it.srcCrowns or ()), *(it.srcPatches or ())]):   # fork.15
+        if it is not None and not any(P.items.get(s) is not None and edit.eyesOpen(P, P.items[s]) for s in [*(it.srcSurfs or ()), *(it.srcCrowns or ()), *(it.srcPatches or ())]):   # fork.16
             back.append(it)
     for it in back:
         it.visible = True
@@ -321,7 +326,7 @@ def crownSignature(P, k):
 
 
 def patchSignature(P, pt):
-    """fork.15: what patchData (patches.py) reads for patch pt — sides, counts, bulge, flip, side curves'
+    """fork.16: what patchData (patches.py) reads for patch pt — sides, counts, bulge, flip, side curves'
     sample digests and P.S.center — so a mesh with patches has a signature like crowns."""
     from .rowhist import _sample_digest
     cache = {}
@@ -352,7 +357,7 @@ def meshSignature(P, mesh, grid_rev):
     sym = CV.symOf(P, g) if g is not None else None
     units = CV.mergeUnits(P, live, mesh.parent) if live else []
     crowns = [crownSignature(P, k) if (k := P.items.get(i)) is not None and k.type == 'crown' else None for i in mesh.srcCrowns or ()]
-    patches = [patchSignature(P, pt) if (pt := P.items.get(i)) is not None and pt.type == 'patch' else None for i in mesh.srcPatches or ()]   # fork.15
+    patches = [patchSignature(P, pt) if (pt := P.items.get(i)) is not None and pt.type == 'patch' else None for i in mesh.srcPatches or ()]   # fork.16
     return _j([walls, [[s.id for s in u] for u in units], [_conv_peek(P, u[0]) for u in units],
                _conv_peek(P, live[0]) if live else settings_conv(P), defaultStep(P),
                [sym, P.S.center.toArray()] if sym else None, *([crowns] if crowns else []), *([patches] if patches else [])])
@@ -376,7 +381,7 @@ def meshSources(P, mesh, owners=None):
     have = {h.id for h in out}
     out += [P.items[s] for s in (mesh.srcSurfs or ()) if s not in have and s in P.items and P.items[s].type == 'surface']
     have = {h.id for h in out}
-    for p in (mesh.srcPatches or ()):                               # fork.15: source patches wherever they live now
+    for p in (mesh.srcPatches or ()):                               # fork.16: source patches wherever they live now
         if p not in have and p in P.items and P.items[p].type == 'patch':
             have.add(p); out.append(P.items[p])
     return out
