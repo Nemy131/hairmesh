@@ -219,6 +219,20 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | LMB | Release on the Head: Create the Crown |
 | Esc | Cancel |
 
+### Patch (fork)
+
+| Key | Action |
+|---|---|
+| Wheel | Columns |
+| Shift+Wheel | Rows |
+| Ctrl+Wheel | Bulge |
+| F | Flip |
+| LMB | Anchor: Corner |
+| Enter / Space / RMB | Confirm |
+| Esc | Cancel |
+
+The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or numpad + / −.
+
 ### Brush
 
 | Key | Action |

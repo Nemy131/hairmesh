@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Riel
 """The N panel (sidebar tab "HairMesh"), the same tabs as the HairMesh Menu (U5 / U6, 15/10/2026): Outliner (the
 HairMesh Outliner, ops_outliner), Selection (the properties of the selection: anchors first, else the last selected
-item — curve, wall, group — as the original's renderProps, 12548; sub-panels Anchors / Curve / Wall / Group), Conversion,
+item — curve, wall, patch, group — as the original's renderProps, 12548; sub-panels Anchors / Curve / Wall / Patch / Group), Conversion,
 Project (with the tool switch), Options, Shortcuts. The rows come from the same descriptions as the pop-up (tool.py)."""
 import bpy
 
@@ -155,6 +155,28 @@ class HAIRMESH_PT_wall(bpy.types.Panel):
         _rows(layout, context, tool.wall_rows(context, P, sf, room(context)))     # the same sheet as the HairMesh Menu
 
 
+class HAIRMESH_PT_patch(bpy.types.Panel):
+    """fork.16: The patch panel: the last selected patch, while no anchors are selected."""
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'HairMesh'
+    bl_label = 'Patch'
+    bl_parent_id = 'HAIRMESH_PT_selection'
+
+    @classmethod
+    def poll(cls, context):
+        return _last_is(context, 'patch')
+
+    def draw(self, context):
+        layout = self.layout
+        root, P, sel = select.current(context)
+        pt = select.last_item(P, sel) if P is not None else None
+        if pt is None or pt.type != 'patch':
+            layout.label(text='The selected patch is gone', icon='INFO')
+            return
+        _rows(layout, context, tool.patch_rows(context, P, pt, room(context)))    # the same sheet as the HairMesh Menu
+
+
 class HAIRMESH_PT_group(bpy.types.Panel):
     """The group panel of the selected group (the last selected item when it is a
     group, chosen in the HairMesh Outliner)."""
@@ -278,7 +300,7 @@ class HAIRMESH_PT_shortcuts(bpy.types.Panel):
         _rows(self.layout, context, [[tool.buttons(context, ('op', 'preferences.addon_show', 'Edit Shortcuts in Preferences...', 'PREFERENCES', {'module': prefs.PACKAGE}))]], sub=False)
 
 
-_CLASSES = (HAIRMESH_PT_selection, HAIRMESH_PT_scissors, HAIRMESH_PT_anchors, HAIRMESH_PT_curve, HAIRMESH_PT_wall, HAIRMESH_PT_group, HAIRMESH_PT_conversion,
+_CLASSES = (HAIRMESH_PT_selection, HAIRMESH_PT_scissors, HAIRMESH_PT_anchors, HAIRMESH_PT_curve, HAIRMESH_PT_wall, HAIRMESH_PT_patch, HAIRMESH_PT_group, HAIRMESH_PT_conversion,
             HAIRMESH_PT_options, HAIRMESH_PT_project, HAIRMESH_PT_shortcuts)
 
 
