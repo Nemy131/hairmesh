@@ -39,20 +39,23 @@ wheel_cases = (
     ('WHEELDOWNMOUSE', True,  False, False, 'rows-'),
     ('WHEELUPMOUSE',   False, True,  False, 'bulge+'),
     ('WHEELDOWNMOUSE', False, True,  False, 'bulge-'),
-    ('WHEELUPMOUSE',   False, False, True,  'pass'),
-    ('WHEELDOWNMOUSE', False, False, True,  'pass'),
+    ('WHEELUPMOUSE',   False, False, True,  'other'),          # (fork.16 review C1: Alt + wheel swallowed)
+    ('WHEELDOWNMOUSE', False, False, True,  'other'),
 )
 for ev, sh, ct, al, want in wheel_cases:
     got = T.action(ev, 'PRESS', shift=sh, ctrl=ct, alt=al)
     check(f'action {ev} sh={sh} ct={ct} al={al} -> {want}', got == want, got)
 
 check('action F PRESS -> flip', T.action('F', 'PRESS') == 'flip', T.action('F', 'PRESS'))
-check('action Shift+F PRESS -> pass', T.action('F', 'PRESS', shift=True) == 'pass')
-check('action Ctrl+F PRESS -> pass', T.action('F', 'PRESS', ctrl=True) == 'pass')
-check('action Alt+F PRESS -> pass', T.action('F', 'PRESS', alt=True) == 'pass')
+check('action Shift+F PRESS -> other', T.action('F', 'PRESS', shift=True) == 'other')
+check('action Ctrl+F PRESS -> other', T.action('F', 'PRESS', ctrl=True) == 'other')
+check('action Alt+F PRESS -> other', T.action('F', 'PRESS', alt=True) == 'other')
 
 check('action LEFTMOUSE PRESS -> corner', T.action('LEFTMOUSE', 'PRESS') == 'corner')
 check('action Alt+LEFTMOUSE PRESS -> pass', T.action('LEFTMOUSE', 'PRESS', alt=True) == 'pass')
+check('action LEFTMOUSE DOUBLE_CLICK -> corner (review C4)', T.action('LEFTMOUSE', 'DOUBLE_CLICK') == 'corner')
+check('action Alt+RIGHTMOUSE PRESS -> pass', T.action('RIGHTMOUSE', 'PRESS', alt=True) == 'pass')
+check('KEYS: Space confirms too (review C6)', any(n == ('Enter', 'Space', 'RMB') and w == 'Confirm' for n, w in T.KEYS), T.KEYS)
 
 for ev in ('RET', 'NUMPAD_ENTER', 'SPACE', 'RIGHTMOUSE'):
     got = T.action(ev, 'PRESS')
@@ -60,9 +63,14 @@ for ev in ('RET', 'NUMPAD_ENTER', 'SPACE', 'RIGHTMOUSE'):
 
 check('action ESC PRESS -> cancel', T.action('ESC', 'PRESS') == 'cancel')
 
-for ev in ('MIDDLEMOUSE', 'NUMPAD_5', 'MOUSEMOVE', 'TRACKPADPAN'):
+for ev in ('MIDDLEMOUSE', 'NUMPAD_5', 'NUMPAD_PLUS', 'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'TRACKPADPAN', 'TIMER', 'TIMER_REPORT', 'NDOF_MOTION', 'LEFT_CTRL'):
     got = T.action(ev, 'PRESS')
     check(f'action {ev} -> pass', got == 'pass', got)
+# review C1: every other key or click over the viewport is the tool's (swallowed), so X / Delete / G / R / S / Shift+D /
+# Ctrl+Z / D / N do not run while it is open
+for ev, kw in (('X', {}), ('DEL', {}), ('G', {}), ('R', {}), ('S', {}), ('D', {'shift': True}), ('Z', {'ctrl': True}), ('D', {}), ('N', {}), ('A', {}), ('TAB', {})):
+    got = T.action(ev, 'PRESS', **kw)
+    check(f'action {ev} {kw} -> other', got == 'other', got)
 
 for ev in ('WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'F', 'RET', 'NUMPAD_ENTER', 'SPACE', 'LEFTMOUSE', 'RIGHTMOUSE', 'ESC'):
     got = T.action(ev, 'RELEASE')

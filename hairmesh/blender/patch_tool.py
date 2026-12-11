@@ -9,7 +9,6 @@ live in core/patchtool.py."""
 import bpy
 
 from ..core import curves as CM, edit, patches, patchtool as PT
-from ..core.selection import Selection
 from . import draw as drawmod, errorlog, live, owner, pick, select, session, state, wording
 from .ops_select import PICK_ANCHOR_PX
 
@@ -22,6 +21,24 @@ CORNER_RING_W = 2.0                                                 # ring line 
 
 def _region(area):
     return next((r for r in area.regions if r.type == 'WINDOW'), None) if area is not None else None
+
+
+def _region_at(area, mx, my):
+    """fork.16 review C3: the WINDOW region of `area` under the pointer (window pixels): in a Quad View each quadrant is a
+    region of its own with its own view (region.data), not the space's region_3d; None off all of them"""
+    for r in (area.regions if area is not None else ()):
+        if r.type == 'WINDOW' and r.x <= mx < r.x + r.width and r.y <= my < r.y + r.height:
+            return r
+    return None
+
+
+def _rv3d(area, region):
+    """the view of `region` itself (ops_fill.view_of): a quadrant's own; the space's only where the region has none"""
+    return region.data if getattr(region, 'data', None) is not None else area.spaces.active.region_3d
+
+
+CHANGED = 'Patch tool cancelled: the project changed meanwhile (an undo or another tool)'
+SAVED = 'Patch tool cancelled: the project was saved meanwhile; the patch is back as it was'
 
 
 def _view3d(context):
@@ -103,6 +120,7 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
                 self.corners = tuple(junction_ids)
         self.root_name = root.name
         self.P = P
+        self.text_key = session._sha(session._text_of(root) or '')   # review C1: what the project text was (_changed)
         self.old_sel = old_sel
         self.area_ptr = area.as_pointer()                           # (never the area itself: it may be freed while the modal runs)
         self.popup = getattr(context, 'region_popup', None)         # (the D that started it: what is over it stays the D's)
@@ -114,13 +132,29 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
         self._say(area)
         return {'RUNNING_MODAL'}
 
-    def _inside(self, context, area, region, mx, my):
-        """the cursor over the viewport itself: not over a panel, a header or another area, nor over the D that started
-        the tool (a click there is the D's: a button, a tab)"""
+    def _inside(self, context, area, mx, my):
+        """the WINDOW region (a Quad View's quadrant: review C3) under the cursor when it is over the viewport itself —
+        not over a panel, a header or another area, nor over the D that started the tool (a click there is the D's) —,
+        else None"""
         from . import brush
-        if brush.over_ui_at(area, region, mx, my):
-            return False
-        return not brush.over_popup(self, context, mx, my)
+        region = _region_at(area, mx, my)
+        if region is None or brush.over_ui_at(area, region, mx, my) or brush.over_popup(self, context, mx, my):
+            return None
+        return region
+
+    def _changed(self, root):
+        """review C1: None while the project is as the tool left it; 'gone' (no root), 'replaced' (another model: an
+        undo, a reload) or 'saved' (its text written by something else while the tool ran: a field, a button of the D)"""
+        if root is None or not session.is_root(root):
+            return 'gone'
+        try:
+            if session.get_project(root) is not self.P:
+                return 'replaced'
+            if session._sha(session._text_of(root) or '') != self.text_key:
+                return 'saved'
+        except Exception:
+            return 'gone'
+        return None
 
     def _where(self, context):
         """(area, its WINDOW region), looked up again at every event among the window's areas; None once the area is
@@ -135,11 +169,21 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
         area.tag_redraw()
 
     def _revert(self, context):
-        """put the model and selection back as invoke found them (no save, no undo step); idempotent"""
+        """put the model and selection back as invoke found them (no save, no undo step); idempotent. Review C1: a model
+        replaced meanwhile (an undo) is not touched; one saved meanwhile (with the tool's half-made state in it) is put
+        back and saved again. Returns what _changed said."""
         if getattr(self, '_done', True):
-            return
+            return None
         self._done = True
         root = bpy.data.objects.get(self.root_name) if getattr(self, 'root_name', None) else None
+        how = self._changed(root)
+        if how in ('gone', 'replaced'):
+            if how == 'replaced':
+                try:
+                    live.update(context, root)
+                except Exception:
+                    pass
+            return how
         P = getattr(self, 'P', None)
         if P is not None:
             if self.mode == 'NEW' and self.pt is not None:
@@ -153,9 +197,14 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
             pass
         if root is not None and session.is_root(root):
             try:
-                live.update(context, root, commit=False)
+                if how == 'saved' and P is not None:
+                    session.save_project(root, P)                   # (the text holds the half-made patch: write it back as it was)
+                    live.update(context, root)
+                else:
+                    live.update(context, root, commit=False)
             except Exception:
-                pass
+                errorlog.record('patch tool: putting the project back')
+        return how
 
     def _end(self, context):
         state.remove(DRAW)
@@ -167,9 +216,9 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
             live.modal_keys.clear(context)                          # (the area is gone: the status bar alone)
 
     def _cancel(self, context):
-        self._revert(context)
+        how = self._revert(context)
         self._end(context)
-        self.report({'INFO'}, 'Patch cancelled')
+        self.report({'WARNING'} if how else {'INFO'}, SAVED if how == 'saved' else CHANGED if how else 'Patch cancelled')
         return {'CANCELLED'}
 
     def cancel(self, context):                                      # (Blender ends the modal: File > New / Open, the window closed)
@@ -193,22 +242,21 @@ def _step(op, context, event):
         op._revert(context)
         op._end(context)
         return {'CANCELLED'}
-    area, region = w
+    area, _first = w
+    root = bpy.data.objects.get(op.root_name) if getattr(op, 'root_name', None) else None
+    if op._changed(root):                                           # review C1: saved / undone / gone meanwhile: cancel safely
+        return op._cancel(context)
+    P = op.P
     act = PT.action(event.type, event.value, event.shift, event.ctrl, event.alt)
     if act == 'cancel':                                             # (Esc cancels wherever the cursor is, as ops_mergepick)
         return op._cancel(context)
-    if not op._inside(context, area, region, event.mouse_x, event.mouse_y):
-        return {'PASS_THROUGH'}
+    region = op._inside(context, area, event.mouse_x, event.mouse_y)
+    if region is None:
+        return {'PASS_THROUGH'}                                     # (over a panel, a header, another area, the D)
     if act == 'pass':
-        return {'PASS_THROUGH'}
-    if act is None:
-        return {'RUNNING_MODAL'}
-    root = bpy.data.objects.get(op.root_name) if getattr(op, 'root_name', None) else None
-    P = op.P
-    if root is None or P is None or not session.is_root(root):
-        op._revert(context)
-        op._end(context)
-        return {'CANCELLED'}
+        return {'PASS_THROUGH'}                                     # (navigation only: ops_draw.NAV_EVENTS, the pointer, timers)
+    if act is None or act == 'other':
+        return {'RUNNING_MODAL'}                                    # (review C1: no other key or click runs while the tool is open)
     if act in ('cols+', 'cols-', 'rows+', 'rows-', 'bulge+', 'bulge-', 'flip'):
         if op.pt is None:                                           # (ignored while PENDING: no patch yet)
             return {'RUNNING_MODAL'}
@@ -221,7 +269,7 @@ def _step(op, context, event):
             op._say(area)
         return {'RUNNING_MODAL'}
     if act == 'corner':
-        rv3d = area.spaces.active.region_3d
+        rv3d = _rv3d(area, region)                                  # (review C3: the quadrant's own view)
         if rv3d is None:
             return {'RUNNING_MODAL'}
         x, y = event.mouse_x - region.x, event.mouse_y - region.y
@@ -260,10 +308,17 @@ def _step(op, context, event):
             op.report({'INFO'}, wording.core(patches.CORNER_COUNT))
             return {'RUNNING_MODAL'}
         pt = op.pt
+        if op.mode == 'EDIT' and op.snap is not None and PT.snapshot(pt) == op.snap:
+            op._done = True                                         # (review C8: nothing changed: no undo step)
+            op._end(context)
+            op.report({'INFO'}, 'Patch unchanged')
+            return {'CANCELLED'}
         op._done = True
         op._end(context)
         msg = f'Patch: {len(pt.sides)} sides, {pt.rows} x {pt.cols}'
-        return select.commit(context, root, P, Selection([pt.id], []), op.report, msg)
+        keep = op.old_sel.copy()                                    # (review C8: the selection as it was, the patch added last)
+        keep.items = [i for i in keep.items if i != pt.id] + [pt.id]
+        return select.commit(context, root, P, keep, op.report, msg)
     return {'RUNNING_MODAL'}
 
 

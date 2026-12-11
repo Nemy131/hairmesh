@@ -617,23 +617,28 @@ loop step); the header shows the sides, rows × columns and the bulge, and the s
 | Ctrl+Wheel | Bulge ± 0.05 (−1 to 1) |
 | F | Flip (the faces and the bulge the other way) |
 | LMB on an anchor of the loop | Add or remove a corner |
-| Enter / Space / RMB | Confirm: the whole creation or edit is one undo step |
+| Enter / Space / RMB | Confirm: the whole creation or edit is one undo step (an edit that changed nothing leaves none); the selection stays as it was, with the patch added |
 | Esc | Cancel: a new patch is removed, an edited one gets its old values back; no undo step is left |
 
-The middle mouse, the trackpad and the numpad keep navigating the view while the tool runs.
+The middle mouse, the trackpad and the numpad keep navigating the view while the tool runs; as the wheel sets the
+columns, zoom with Ctrl + middle-mouse drag or numpad + / −. Every other key and click over the viewport is ignored
+until you confirm or cancel (the sheet's fields too: they say to finish the tool first).
 
 **Corners.** The loop anchors show as small dots and the corners as larger rings. Every place where the loop passes
 from one curve to another is always a corner (clicking it says so); a click on a middle anchor of a curve adds a corner
-there, a second click removes it. A patch has 3 or 4 corners. Two curves that meet at both ends (an arch over a base)
-have only 2 corners: the tool waits until you click two middle anchors (one on each curve) and then makes a 4-sided
-patch. Adding or removing a corner sets the rows and columns to their defaults again.
+there, a click on such a corner removes it. A patch has 3 or 4 corners: a fifth is refused, and a corner cannot be
+removed below 3. Two curves that meet at both ends (an arch over a base) have only 2 corners, so the tool starts with no
+patch: the first click on a middle anchor makes a 3-sided patch, the second a 4-sided one. The two anchors may be on the
+same curve or one on each. Adding or removing a corner sets the rows and columns to their defaults again. On a closed
+curve a side always takes the shorter way round; if the loop needs the other way, add a corner on that curve.
 
 **3 sides.** A 3-sided patch is all quads: three blocks meeting at one inner point. Its columns must be even, at least
 2 and fewer than twice the rows; the wheel steps the columns by 2 and stops at these limits.
 
 **Editing later.** Select the patch (click its grid). Its sheet in the Selection tab (and the N panel's Patch panel)
-shows **Rows**, **Columns**, **Bulge** and **Flip**, each an undo step, and **Edit Patch**, which starts the Patch tool
-again on it.
+shows **Rows**, **Columns**, **Bulge** and **Flip**, each an undo step and applied to every selected patch (a 3-sided
+patch the value does not suit is left as it was, with a message), and **Edit Patch**, which starts the Patch tool again
+on it.
 
 **Convert.** Patches go into their group's converted mesh and join the walls at shared corners. Known limits: a side
 that runs along a wall joins it only at the corners when their subdivisions differ (to be improved); splitting a side

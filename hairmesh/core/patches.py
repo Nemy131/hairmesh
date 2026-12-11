@@ -31,13 +31,26 @@ BAD_KEY = 'Unknown patch property: {key}'
 JUNCTION_CORNER = 'A curve junction must stay a corner'             # fork.16
 CORNER_COUNT = 'A patch needs 3 or 4 corners'                       # fork.16
 NOT_ON_LOOP = "Click an anchor on the patch's boundary"             # fork.16
+SEAM_RUN = 'A side would go the other way round a closed curve: add a corner on that curve'   # fork.16
 PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip')
 SMOOTH_ITERS = 10                                                   # Jacobi passes over the inner edges of a 3-sided patch
 _RUNS = weakref.WeakKeyDictionary()                                 # fork.14: Patch -> [tuple of anchor ids per side]
 
 
+def _cycle(c):
+    """fork.16: n, the number of distinct anchors of a closed curve (its first anchor repeated at the end: anchors[n] is
+    anchors[0]), else None"""
+    A = c.anchors
+    return len(A) - 1 if c.closed and len(A) >= 4 and A[0] is A[len(A) - 1] else None
+
+
 def _runIds(c, i0, i1):
-    """fork.14: tuple of anchor ids along curve c from index i0 to i1 inclusive"""
+    """fork.14: tuple of anchor ids along curve c from index i0 to i1 inclusive. fork.16: on a closed curve the indices
+    may run past the seam (below 0 or above n, _cycle): index k is anchor k mod n"""
+    n = _cycle(c)
+    if n is not None and (min(i0, i1) < 0 or max(i0, i1) > n):
+        step = 1 if i1 >= i0 else -1
+        return tuple(c.anchors[k % n].id for k in range(i0, i1 + step, step))
     if i0 <= i1:
         return tuple(a.id for a in c.anchors[i0:i1 + 1])
     return tuple(a.id for a in c.anchors[i1:i0 + 1][::-1])
@@ -118,6 +131,23 @@ def toggleCornerIds(loop_ids, junction_ids, corners, anchor_id, need=True):
     return out, None
 
 
+def _followsLoop(P, sides, loop_ids):
+    """fork.16: whether every side's run (_run: on a closed curve the shorter way round) is the stretch of the loop
+    from its a0 to its a1 in loop order — else the patch would take the other way round a closed curve"""
+    L = list(loop_ids); n = len(L)
+    at = {aid: i for i, aid in enumerate(L)}
+    for sd in sides:
+        r = _run(P, sd)
+        if r is None or sd['a0'] not in at or sd['a1'] not in at:
+            return False
+        i = at[sd['a0']]; want = [L[i]]
+        while L[i] != sd['a1']:
+            i = (i + 1) % n; want.append(L[i])
+        if list(_runIds(*r)) != want:
+            return False
+    return True
+
+
 def _recordRuns(P, pt):
     """fork.14: record the current anchor-id run of each side of a valid patch pt in _RUNS"""
     runs = []
@@ -171,16 +201,39 @@ def sidesOf(P, loop, corners=None):
     return sides, None
 
 
+def _cands(c, a0, a1):
+    """fork.16: the ways (i0, i1) along curve c from anchor id a0 to a1, the preferred first. An open curve has one (the
+    first index of each). A closed curve (_cycle: anchors[n] is anchors[0]) has two: forward and backward round the
+    ring, either of them across the seam (then an index runs below 0 or above n; _runIds and _runPoints read it mod n);
+    the one through fewer anchors comes first (a tie: the forward one). [] when an anchor is missing or a0 is a1."""
+    n = _cycle(c)
+    if n is None:
+        i0 = next((i for i, a in enumerate(c.anchors) if a.id == a0), -1)
+        i1 = next((i for i, a in enumerate(c.anchors) if a.id == a1), -1)
+        return [] if i0 < 0 or i1 < 0 or i0 == i1 else [(i0, i1)]
+    p0 = next((i for i in range(n) if c.anchors[i].id == a0), -1)
+    p1 = next((i for i in range(n) if c.anchors[i].id == a1), -1)
+    if p0 < 0 or p1 < 0 or p0 == p1:
+        return []
+    fw = (p0, p1 if p1 > p0 else p1 + n)
+    bw = (p0, p1 if p1 < p0 else p1 - n)
+    if p0 == 0 and p1 > p0:
+        bw = (n, p1)                                                # (the seam anchor as the end index: no wrap needed)
+    if p1 == 0 and p0 > p1:
+        fw = (p0, n)
+    return sorted([fw, bw], key=lambda r: abs(r[1] - r[0]))        # (stable: the forward one on a tie)
+
+
 def _run(P, sd):
-    """(curve, i0, i1): the anchor indices of side sd on its curve, or None when the curve or an anchor is gone"""
+    """(curve, i0, i1): the anchor indices of side sd on its curve, or None when the curve or an anchor is gone.
+    fork.16: on a closed curve the shorter way round (_cands), possibly across the seam"""
     c = P.items.get(sd['c'])
     if c is None or c.type != 'curve':
         return None
-    i0 = next((i for i, a in enumerate(c.anchors) if a.id == sd['a0']), -1)
-    i1 = next((i for i, a in enumerate(c.anchors) if a.id == sd['a1']), -1)
-    if i0 < 0 or i1 < 0 or i0 == i1:
+    cs = _cands(c, sd['a0'], sd['a1'])
+    if not cs:
         return None
-    return c, i0, i1
+    return (c, *cs[0])
 
 
 def _runPoints(P, sd):
@@ -194,8 +247,17 @@ def _runPoints(P, sd):
         rebuildCurve(P, c)
     lo, hi = min(i0, i1), max(i0, i1)
     last = c.samples[len(c.samples) - 1]                           # (sampleCurve's closing sample: the end anchor again)
-    pts = [s.p for s in c.samples if lo <= s.seg < hi and s is not last]
-    pts = [c.anchors[lo].pos.clone(), *(p.clone() for p in pts[1:]), c.anchors[hi].pos.clone()]
+    n = _cycle(c)
+    if n is not None and (lo < 0 or hi > n):                        # fork.16: across a closed curve's seam, segment k is k mod n
+        by = {}
+        for s in c.samples:
+            if s is not last:
+                by.setdefault(s.seg, []).append(s.p)
+        pts = [p for k in range(lo, hi) for p in by.get(k % n, ())]
+        pts = [c.anchors[lo % n].pos.clone(), *(p.clone() for p in pts[1:]), c.anchors[hi % n].pos.clone()]
+    else:
+        pts = [s.p for s in c.samples if lo <= s.seg < hi and s is not last]
+        pts = [c.anchors[lo].pos.clone(), *(p.clone() for p in pts[1:]), c.anchors[hi].pos.clone()]
     if i0 > i1:
         pts.reverse()
     return pts
@@ -257,6 +319,8 @@ def makePatch(P, curves, rows=None, cols=None, corners=None):
         return None, msg
     k = next((i for i, sd in enumerate(sides) if sd['c'] == cs[0].id), 0)
     sides = sides[k:] + sides[:k]
+    if not _followsLoop(P, sides, [a.id for a in loop[0]]):        # fork.16: a closed curve's run the loop's way
+        return None, SEAM_RUN
     rows, cols = defaultCounts(P, sides, rows, cols)                # fork.16
     msg = countsError(len(sides), rows, cols)
     if msg:
@@ -290,6 +354,8 @@ def toggleCorner(P, pt, anchor_id):
     old_i = idx_of[pt.sides[0]['a0']]
     k = next((j for j, u in enumerate(cidx) if u >= old_i), 0)
     new_sides = new_sides[k:] + new_sides[:k]
+    if not _followsLoop(P, new_sides, loop_ids):
+        return False, SEAM_RUN
     rows, cols = defaultCounts(P, new_sides)
     msg = countsError(len(new_sides), rows, cols)
     if msg:
@@ -629,16 +695,12 @@ def remapSides(P, pt, amap=None, skip=()):
         for c in P.curves():
             if c.id in skip_set:
                 continue
-            i0 = next((i for i, a in enumerate(c.anchors) if a.id == a0), -1)
-            if i0 < 0:
-                continue
-            i1 = next((i for i, a in enumerate(c.anchors) if a.id == a1), -1)
-            if i1 < 0 or i1 == i0:
-                continue
+            ways = _cands(c, a0, a1)                                # fork.16: both ways round a closed curve
             if want is not None:
-                cand = _runIds(c, i0, i1)
-                if cand != want and cand != want_rev:
-                    continue
+                ways = [r for r in ways if _runIds(c, *r) in (want, want_rev)]
+            if not ways:
+                continue
+            i0, i1 = ways[0]
             span = abs(i1 - i0)
             if best_span is None or span < best_span:
                 best = c; best_span = span
@@ -673,5 +735,5 @@ def fixPatches(P, amap=None, skip=(), pts=None):
 
 __all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons',
            'usesCurve', 'patchCurveIds', 'validPatch', 'remapSides', 'fixPatches',
-           'JUNCTION_CORNER', 'CORNER_COUNT', 'NOT_ON_LOOP',                                        # fork.16
+           'JUNCTION_CORNER', 'CORNER_COUNT', 'NOT_ON_LOOP', 'SEAM_RUN',                                        # fork.16
            'loopInfo', 'patchLoop', 'toggleCornerIds', 'defaultCounts', 'toggleCorner']             # fork.16

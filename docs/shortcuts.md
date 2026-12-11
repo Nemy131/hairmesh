@@ -228,8 +228,10 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Ctrl+Wheel | Bulge |
 | F | Flip |
 | LMB | Anchor: Corner |
-| Enter / RMB | Confirm |
+| Enter / Space / RMB | Confirm |
 | Esc | Cancel |
+
+The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or numpad + / −.
 
 ### Brush
 

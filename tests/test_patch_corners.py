@@ -282,6 +282,50 @@ del P_brk.items[bc[1].id]
 check('patchLoop: 깨진 변 → None', PT.patchLoop(P_brk, pt_brk) is None)
 check('toggleCorner: 깨진 패치 → (False, NO_LOOP)', PT.toggleCorner(P_brk, pt_brk, B0.id) == (False, WL.NO_LOOP))
 
+# ---- fork.16 review C2: a closed curve (its first anchor repeated at the end) whose seam lies inside a side ----
+import math                                                         # noqa: E402
+Pr = edit.new_project()
+R = [edit.newAnchor(Pr, V3(math.cos(t), 1.5, math.sin(t))) for t in [i * math.pi / 3 for i in range(6)]]
+ring = edit.makeCurve(Pr, None); ring.anchors = R + [R[0]]; ring.closed = True; ring.dirty = True
+cm = edit.newAnchor(Pr, V3(0.6, 1.5, 0.0))
+chord = curve(Pr, [R[5], cm, R[1]])
+info, msg = PT.loopInfo(Pr, [ring, chord])
+check('닫힌 커브: loopInfo가 이음매 쪽 짧은 호로 루프를 찾음', msg is None and info[0] == (R[0].id, R[1].id, cm.id, R[5].id), info)
+loop_ids, junc = info
+# the seam anchor as a corner: the ring's side R[5] -> R[0] must be the one-step arc, not the long way back
+nc, msg = PT.toggleCornerIds(loop_ids, junc, junc, R[0].id, need=False)
+ptA, msg = PT.makePatch(Pr, [ring, chord], corners=nc)
+check('닫힌 커브: 이음매 앵커 코너 -> 3변 Patch', ptA is not None and len(ptA.sides) == 3, msg)
+if ptA is not None:
+    runs = [PT._runIds(*PT._run(Pr, sd)) for sd in ptA.sides]
+    check('닫힌 커브: 각 변의 run이 루프 순서와 같음(긴 호 아님)', all(len(r) <= 3 for r in runs) and PT._followsLoop(Pr, ptA.sides, loop_ids), runs)
+    check('닫힌 커브: patchLoop가 루프를 다시 만듦', PT.patchLoop(Pr, ptA) == (loop_ids, junc), PT.patchLoop(Pr, ptA))
+    dA = PT.patchData(Pr, ptA)
+    check('닫힌 커브: patchData 유효', dA is not None and len(dA.faces) > 0)
+    edit.deleteItem(Pr, ptA.id)
+# the seam strictly inside a side: corners R[1], R[5] (junctions) and the chord's middle -> the ring side R[5] -> R[1]
+# runs across the seam (R[5], R[0], R[1])
+nc2, msg = PT.toggleCornerIds(loop_ids, junc, junc, cm.id, need=False)
+ptB, msg = PT.makePatch(Pr, [ring, chord], corners=nc2)
+check('닫힌 커브: 이음매가 변 안에 있는 3변 Patch', ptB is not None and len(ptB.sides) == 3, msg)
+if ptB is not None:
+    ringSide = next(sd for sd in ptB.sides if sd['c'] == ring.id)
+    check('닫힌 커브: 이음매를 지나는 변의 run = R5, R0, R1', PT._runIds(*PT._run(Pr, ringSide)) == (R[5].id, R[0].id, R[1].id), PT._runIds(*PT._run(Pr, ringSide)))
+    L = PT.sideLength(Pr, ringSide)
+    check('닫힌 커브: 그 변의 길이가 짧은 호(< 2.5)', 0 < L < 2.5, L)
+    dB = PT.patchData(Pr, ptB)
+    check('닫힌 커브: 이음매 변 Patch patchData 유효', dB is not None, ptB.sides)
+    ok, msg = PT.toggleCorner(Pr, ptB, R[0].id)
+    check('닫힌 커브: 이음매 앵커를 코너로 추가 -> 4변', ok and len(ptB.sides) == 4 and PT.validPatch(Pr, ptB), (ok, msg))
+    d2 = IO.project_to_dict(Pr)
+    P2 = IO.load_project_text(json.dumps(d2))
+    if P2 is not None:
+        q = P2.items.get(ptB.id)
+        check('닫힌 커브: 저장/불러오기 후에도 같은 run', q is not None and [PT._runIds(*PT._run(P2, sd)) for sd in q.sides] == [PT._runIds(*PT._run(Pr, sd)) for sd in ptB.sides])
+# a side forced the long way round is refused by the loop check
+fake = [{'c': ring.id, 'a0': R[1].id, 'a1': R[5].id}]
+check('닫힌 커브: 루프와 다른 방향의 변은 _followsLoop False', not PT._followsLoop(Pr, fake, (R[1].id, R[2].id, R[3].id, R[4].id, R[5].id, cm.id)))
+
 bad = [n for ok, n in RESULTS if not ok]
 print(f'SUMMARY 통과 {len(RESULTS) - len(bad)} / 실패 {len(bad)}')
 sys.exit(1 if bad else 0)

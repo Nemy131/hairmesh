@@ -98,7 +98,19 @@ def setup():
         repo.use_custom_directory = True
     with ov():
         bpy.ops.preferences.addon_enable(module=OUR)
+    cube = bpy.data.objects.get('Cube')                             # (review: factory startup's Cube hid the lower part of the shots)
+    if cube is not None:
+        bpy.data.objects.remove(cube, do_unlink=True)
     return OUR in bpy.context.preferences.addons
+
+
+def evw(t, v, wx, wy, **k):
+    """x, y: window pixels (a Quad View's quadrant is a region of its own)"""
+    win.event_simulate(type=t, value=v, x=int(round(wx)), y=int(round(wy)), **k)
+
+
+def press(t, x, y, **k):
+    ev(t, 'PRESS', x, y, **k); ev(t, 'RELEASE', x, y, **k)
 
 
 def project_state():
@@ -282,6 +294,21 @@ def gen_main():
           hdr)
     shot_win('patch_tool_modal')
 
+    # review C1: other keys and clicks are the tool's while it runs (X, Delete, G, Ctrl+Z, D), the sheet's fields refuse
+    n_items = len(P.items); P_run = P
+    for k_ in ('X', 'DEL', 'G'):
+        press(k_, cx, cy); yield from wait(3)
+    press('Z', cx, cy, ctrl=True); yield from wait(3)
+    press('D', cx, cy); yield from wait(4)
+    root, P = project_state()
+    check('모달 중 X/Del/G/Ctrl+Z/D는 소비됨(모달 유지, 모델 그대로)',
+          state.has(patch_tool_mod.DRAW) and P is P_run and len(P.items) == n_items and len(P.patches()) == 1 and all(cid in P.items for cid in cids),
+          f'running={state.has(patch_tool_mod.DRAW)} same={P is P_run} items={len(P.items)}/{n_items}')
+    rows_b = pt.rows
+    with ov():
+        hm.patch_rows = rows_b + 3
+    check('모달 중 시트 Rows 변경은 거부됨', pt.rows == rows_b and state.has(patch_tool_mod.DRAW), f'{rows_b} -> {pt.rows}')
+
     # c. Wheel x2 (cols+2), Shift+Wheel x1 (rows+1), Ctrl+Wheel x3 (bulge 0.15), F (flip True), RET (confirm)
     for _ in range(2):
         ev('WHEELUPMOUSE', 'PRESS', cx, cy)
@@ -312,7 +339,7 @@ def gen_main():
           pt.rows == want_rows and pt.cols == want_cols and abs(pt.bulge - 0.15) < 1e-9 and pt.flip is True,
           f'rows={pt.rows}/{want_rows} cols={pt.cols}/{want_cols} bulge={pt.bulge} flip={pt.flip}')
     sel_now = sel_mod.load(hm).prune(P)
-    check('확정 후 Patch가 선택됨', sel_now.items == [pid] and not sel_now.anchors, (sel_now.items, sel_now.anchors))
+    check('확정 후 원래 선택(4커브) 유지 + Patch 추가', sel_now.items == cids + [pid] and not sel_now.anchors, (sel_now.items, sel_now.anchors))
     ob = live.live_objects(root).get(gid)
     n_faces = patch_face_count(ob, pid)
     check('라이브 메시에 Patch 면이 rows*cols개', ob is not None and n_faces == want_rows * want_cols,
@@ -489,9 +516,158 @@ def gen_main():
               f'sides={len(pt2.sides) if pt2 else None} faces={len(d2.faces) if d2 else None}')
 
 
+def gen_more():
+    """review: EDIT corner toggle + Esc, no-change Enter, a save meanwhile, the D pop-up path, a Quad View quadrant"""
+    root, P = project_state()
+    PT = m('core.patches'); coords = m('blender.coords'); state = m('blender.state'); patch_tool_mod = m('blender.patch_tool')
+    Selection = m('core.selection').Selection; sel_mod = m('blender.select'); session = m('blender.session'); IO = m('core.hairmesh_io')
+    hm = bpy.context.scene.hairmesh
+    pts = [p for p in P.patches() if p.name and len(p.sides) == 4 and P.items.get(p.sides[0]['c']) is not None and P.items[p.sides[0]['c']].parent != P.patches()[0].parent]
+    two = [p for p in P.patches() if p.parent == P.patches()[-1].parent]
+    if not check('추가 검사용 2곡선 Patch 있음', two, len(P.patches())):
+        return
+    pid2 = two[-1].id
+    _a, region = view3d()
+    cx, cy = region.width // 2, region.height // 2
+
+    def cur():
+        r_, P_ = project_state()
+        return r_, P_, P_.items.get(pid2)
+
+    def vals(q):
+        return (q.rows, q.cols, q.bulge, q.flip, [dict(sd) for sd in q.sides]) if q is not None else None
+
+    def saved_vals(r_):
+        txt = bpy.data.texts.get(r_.get('hairmesh_text') or '')
+        Q = IO.load_project_text(txt.as_string()) if txt is not None else None
+        return vals(Q.items.get(pid2)) if Q is not None else None
+
+    def middle_corner(P_, q):
+        """a corner of q that is no curve junction (the click on it removes it)"""
+        lp = PT.patchLoop(P_, q)
+        return next((sd['a0'] for sd in q.sides if sd['a0'] not in lp[1]), None) if lp else None
+
+    def select_only(r_, P_):
+        with ov():
+            sel_mod.commit(bpy.context, r_, P_, Selection([pid2], []))
+
+    # i. EDIT: click a middle corner (3 sides), Esc -> the 4 sides back
+    root, P, q = cur(); select_only(root, P); yield from redraw()
+    root, P, q = cur(); before = vals(q)
+    aid = middle_corner(P, q)
+    ev('MOUSEMOVE', 'NOTHING', cx, cy); yield from wait(3)
+    with ov():
+        r = bpy.ops.hairmesh.patch_tool('INVOKE_DEFAULT')
+    yield from redraw()
+    xy = view3d_utils.location_3d_to_region_2d(region, view3d()[0].spaces.active.region_3d, root.matrix_world @ Vector(coords.to_blender(P.anchors[aid].pos))) if aid else None
+    if xy is not None:
+        ev('MOUSEMOVE', 'NOTHING', xy.x, xy.y); yield from wait(2)
+        press('LEFTMOUSE', xy.x, xy.y); yield from redraw()
+    root, P, q = cur()
+    check('EDIT: 중간 코너 클릭 -> 3변', r == {'RUNNING_MODAL'} and q is not None and len(q.sides) == 3, f'{r} aid={aid} sides={len(q.sides) if q else None}')
+    press('ESC', cx, cy); yield from redraw()
+    root, P, q = cur()
+    check('EDIT: 코너 토글 후 Esc -> 4변·값 복원(메모리·저장본)', not state.has(patch_tool_mod.DRAW) and vals(q) == before and saved_vals(root) == before,
+          f'{vals(q)[:4] if q else None} / {before[:4]}')
+
+    # j. EDIT, nothing changed, Enter -> no undo step (one undo then takes the patch's creation away)
+    ev('MOUSEMOVE', 'NOTHING', cx, cy); yield from wait(3)
+    with ov():
+        bpy.ops.hairmesh.patch_tool('INVOKE_DEFAULT')
+    yield from redraw()
+    press('RET', cx, cy); yield from redraw()
+    check('EDIT 변경 없이 Enter -> 모달 종료', not state.has(patch_tool_mod.DRAW))
+    with ov():
+        bpy.ops.ed.undo()
+    yield from redraw(); yield from wait(5)
+    root, P, q = cur()
+    check('EDIT 변경 없는 Enter는 undo 스텝을 남기지 않음(Undo 1회 = Patch 생성 취소)', q is None, vals(q)[:4] if q else None)
+    with ov():
+        bpy.ops.ed.redo()
+    yield from redraw(); yield from wait(5)
+    root, P, q = cur()
+    if not check('Redo로 2곡선 Patch 복원', q is not None and vals(q) == before, vals(q)[:4] if q else None):
+        return
+
+    # k. a save by something else while the tool runs -> the tool cancels and the patch is saved back as it was
+    select_only(root, P); yield from redraw()
+    ev('MOUSEMOVE', 'NOTHING', cx, cy); yield from wait(3)
+    with ov():
+        bpy.ops.hairmesh.patch_tool('INVOKE_DEFAULT')
+    yield from redraw()
+    press('WHEELUPMOUSE', cx, cy); yield from redraw()
+    root, P, q = cur()
+    changed_now = q is not None and q.cols == before[1] + 1
+    with ov():
+        session.save_project(root, P)                               # (as a button of the D or another tool would)
+    ev('MOUSEMOVE', 'NOTHING', cx + 5, cy); yield from redraw()
+    root, P, q = cur()
+    check('모달 중 외부 저장 -> 모달 안전 취소, 값·저장본 원래대로', changed_now and not state.has(patch_tool_mod.DRAW) and vals(q) == before and saved_vals(root) == before,
+          f'changed={changed_now} running={state.has(patch_tool_mod.DRAW)} now={vals(q)[:4] if q else None} saved={(saved_vals(root) or ())[:4]}')
+
+    # l. the D pop-up open (its Edit Patch button's path: the tool runs under the pop-up), wheel over the viewport, Esc
+    px, py = int(region.width * 0.3), int(region.height * 0.75)
+    ev('MOUSEMOVE', 'NOTHING', px, py); yield from wait(3)
+    press('D', px, py); yield from wait(12)
+    with ov():
+        flat = tool_rows = m('blender.tool').flat_items(m('blender.tool').patch_rows(bpy.context, P, q))
+    has_btn = any(it[0] == 'op' and it[1] == 'hairmesh.patch_tool' and it[2] == 'Edit Patch' for it in flat)
+    with ov():
+        r = bpy.ops.hairmesh.patch_tool('INVOKE_DEFAULT')
+    yield from redraw()
+    wx, wy = int(region.width * 0.8), int(region.height * 0.4)
+    ev('MOUSEMOVE', 'NOTHING', wx, wy); yield from wait(2)
+    press('WHEELUPMOUSE', wx, wy); yield from redraw()
+    root, P, q = cur()
+    ok_l = r == {'RUNNING_MODAL'} and q is not None and q.cols == before[1] + 1
+    press('ESC', wx, wy); yield from redraw()
+    root, P, q = cur()
+    check('D 팝업 열린 채 Edit Patch 경로: 휠 반영, Esc 복원', has_btn and ok_l and not state.has(patch_tool_mod.DRAW) and vals(q) == before, f'btn={has_btn} {r} ok={ok_l}')
+    press('ESC', px, py); yield from wait(6)
+
+    # m. Quad View: a click in a quadrant (its own view, region.data) toggles the corner under it
+    with ov():
+        bpy.ops.screen.region_quadview()
+    yield from wait(10)
+    area = view3d()[0]
+    front = Euler((math.pi / 2.0, 0.0, 0.0)).to_quaternion()
+    quads = [r_ for r_ in area.regions if r_.type == 'WINDOW' and r_.data is not None]
+    qr = next((r_ for r_ in quads if r_.data != area.spaces.active.region_3d and r_.data.view_rotation.rotation_difference(front).angle < 0.05), None)
+    if check('Quad View: 정면 사분면 찾음', len(quads) == 4 and qr is not None, f'quads={len(quads)}'):
+        root, P, q = cur()
+        d = PT.patchData(P, q)
+        cen = m('core.vec3').V3()
+        for p_ in d.pos:
+            cen.add(p_)
+        cen.divideScalar(len(d.pos))
+        qr.data.view_location = root.matrix_world @ Vector(coords.to_blender(cen))
+        qr.data.view_distance = P.S.scale * 1.1 * coords.root_scale(root)
+        qr.data.update()
+        area.tag_redraw(); yield from wait(8)
+        aid = middle_corner(P, q)
+        pq = view3d_utils.location_3d_to_region_2d(qr, qr.data, root.matrix_world @ Vector(coords.to_blender(P.anchors[aid].pos))) if aid else None
+        evw('MOUSEMOVE', 'NOTHING', qr.x + qr.width // 2, qr.y + qr.height // 2); yield from wait(3)
+        with ov():
+            r = bpy.ops.hairmesh.patch_tool('INVOKE_DEFAULT')
+        yield from redraw()
+        if pq is not None:
+            evw('MOUSEMOVE', 'NOTHING', qr.x + pq.x, qr.y + pq.y); yield from wait(2)
+            evw('LEFTMOUSE', 'PRESS', qr.x + pq.x, qr.y + pq.y); evw('LEFTMOUSE', 'RELEASE', qr.x + pq.x, qr.y + pq.y); yield from redraw()
+        root, P, q = cur()
+        check('Quad View 사분면 클릭 -> 그 사분면 뷰로 코너 토글(3변)', r == {'RUNNING_MODAL'} and q is not None and len(q.sides) == 3, f'{r} pq={pq} sides={len(q.sides) if q else None}')
+        shot_win('patch_tool_quadview')
+        evw('ESC', 'PRESS', qr.x + 10, qr.y + 10); evw('ESC', 'RELEASE', qr.x + 10, qr.y + 10); yield from redraw()
+        root, P, q = cur()
+        check('Quad View Esc -> 복원', not state.has(patch_tool_mod.DRAW) and vals(q) == before)
+    with ov():
+        bpy.ops.screen.region_quadview()
+    yield from wait(6)
+
+
 def gen_all():
     try:
         yield from gen_main()
+        yield from gen_more()
     except Exception:
         check('예외 없음', False, traceback.format_exc().replace('\n', ' / '))
     check('처리되지 않은 예외 0건', not ERRORS, ' || '.join(e[-400:] for e in ERRORS))
