@@ -426,9 +426,13 @@ For the order of work, see [Workflow](workflow.md#conversion). What each control
   it), the loops are placed as on the simple tube around the detail and carried over to the detailed curves, so they no
   longer run in chevrons along it. Untick it to get the loops of older versions. It is also in a group's sheet.
 - **Merge Shared Trunks** is a checkbox. Where locks run along welded curves (a common trunk), it welds their
-  coincident vertices and removes the double walls.
-- **Merge Distance** is how far apart the vertices of such locks may lie to be welded into one. Convert reads it only
-  with Merge Shared Trunks on; when nothing reads it now, the field is dimmed and its tooltip says why. **Auto** sets it back to a quarter of the loop step.
+  coincident vertices and removes the double walls. The live preview follows it too, before any Convert: where two
+  locks meet along curves welded only at their anchors and a thin gap opens between them, the facing edge vertices of
+  the two locks are moved together so the gap closes (only the positions change; the faces, clicks and selection stay
+  as they were). A gap that stays open is wider than the merge distance (raise **Merge Distance** or **Pick** it on
+  the gap) or has no vertex facing another across it (Convert, which also fills holes, may still close it). Untick it and the preview shows the walls as before.
+- **Merge Distance** is how far apart the vertices of such locks may lie to be welded into one. Convert and the live
+  preview read it only with Merge Shared Trunks on; when nothing reads it now, the field is dimmed and its tooltip says why. **Auto** sets it back to a quarter of the loop step.
   **Pick** starts a circle at the cursor in the 3D View: click to set the distance to the circle's diameter, measured
   where it is. Ctrl+wheel and Ctrl + right drag change the circle's size; **Esc** or the right button cancels.
 - **Match Project** (in a group's sheet, beside its Loop Step) recalculates that group, and the groups inside it, with

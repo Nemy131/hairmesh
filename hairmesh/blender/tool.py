@@ -1427,6 +1427,7 @@ def group_rows(context, P, room=ROOM):
             match = (*match[:3], 'ERROR', *match[4:])
         locks, _crowns = E.convReaders(P, {g.id}); step_ok = E.stepReaders(P, {g.id}); lock_ok = locks > 0
         mwhy = E.mergeWhy(P, g); cont_ok = E.containerActs(P, g)
+        live_merge = mwhy is not None and mwhy[0] in ('off', 'from') and E.liveMergeActs(P, g)
         tips_ok = lock_ok and E.gradualActs(P, {g.id})                # (Gradual tapers only a closed lock)
         # (G13: each value named outside its field, one to a row; the Loop Step joined to Match, the button that fills it;
         # G15: a gap between the switch, the values and the checkboxes)
@@ -1439,8 +1440,8 @@ def group_rows(context, P, room=ROOM):
                 [field('Relax', ('prop', 'group_relax', '', *dim(lock_ok)))],
                 [GAP],
                 [('prop', 'group_proxy', 'Detail Proxy', *dim(lock_ok))],   # (1.0.3: read by the row tables, as the sliders above)
-                [buttons(context, ('prop', 'group_merge_trunks', 'Merge Shared Trunks', *dim(mwhy is None)), ('prop', 'group_container', 'Container', *dim(cont_ok)))]]   # (lot 1.2a, decision 16: Merge Shared Trunks a checkbox, as Detail Proxy; Container one too since rule 7 of lot 1.2b)
-        why = ' '.join(x for x in (conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state), None if tips_ok or not lock_ok else E.GRADUAL_WHY) if x)
+                [buttons(context, ('prop', 'group_merge_trunks', 'Merge Shared Trunks', *dim(mwhy is None or live_merge)), ('prop', 'group_container', 'Container', *dim(cont_ok)))]]   # (lot 1.2a, decision 16: Merge Shared Trunks a checkbox, as Detail Proxy; Container one too since rule 7 of lot 1.2b)
+        why = ' '.join(x for x in (conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state, live_merge), None if tips_ok or not lock_ok else E.GRADUAL_WHY) if x)
         rows.append(block('group_conversion', 'Conversion — This Group Only', 'MOD_REMESH', conv, True, why or None))   # 1c (21/10/2026): selecting a group does not tick it; these sliders edit it alone (setGroupConv), the Conversion tab the ticked groups
     on, ax, plane = G.symInfo(P, g)
     axis_ok = on                                                    # (the switch always acts, as the original's checkbox: the live mirror)
@@ -1463,7 +1464,7 @@ def group_rows(context, P, room=ROOM):
     return align_fields(rows), g.name
 
 
-def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state):
+def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state, live_merge):
     """why the conversion values of a group's sheet are dimmed, and where to do what was probably wanted (part 1 of
     the lot ux7; core/effects.py: a lock reads the values of the group above its first curve, convOf 1845)"""
     out = []
@@ -1478,15 +1479,25 @@ def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state):
             out.append('No lock reads these values: a lock takes them from the group of its first curve.')
         if step_ok:
             out.append('The Loop Step still acts (' + {'crown': 'its crown', 'curves': 'Optimize Anchors on its curves', 'project': 'the project loop step'}.get(step_ok, 'the locks') + ').')
-        mwhy = None                                                 # (Merge: said by the first sentence; Container below, it has its own reasons)
-    elif mwhy is not None:
+        if not live_merge:
+            mwhy = None                                             # (Merge: said by the first sentence; Container below, it has its own reasons)
+    if mwhy is not None:
         if mwhy[0] == 'off':
-            out.append(f'{"Merge and Container act" if not cont_ok else "Merge acts"} on Convert: tick {g.name} (Conversion tab).')
+            if live_merge:
+                out.append(f'Merge: the live preview welds with it. Convert reads it when {g.name} is ticked.')
+                if not cont_ok:
+                    out.append(f'Container acts on Convert: tick {g.name} (Conversion tab).')
+            else:
+                out.append(f'{"Merge and Container act" if not cont_ok else "Merge acts"} on Convert: tick {g.name} (Conversion tab).')
             cont_ok = True                                          # (said)
         elif mwhy[0] == 'one':
             out.append('Merge: one lock here, nothing to merge.')
         elif mwhy[0] == 'from':
-            out.append(f'Merge: the mesh of {mwhy[1].name} takes it from {mwhy[2].name if mwhy[2] else "the project"}.')
+            source = mwhy[2].name if mwhy[2] else 'the project'
+            if live_merge:
+                out.append(f'Merge: the live preview welds with it. Convert takes it from {source} for the mesh of {mwhy[1].name}.')
+            else:
+                out.append(f'Merge: the mesh of {mwhy[1].name} takes it from {source}.')
     if not cont_ok:
         m = E.meshOf(P, g)
         if not G.subGroups(P, g)[1:]:
@@ -1852,7 +1863,7 @@ def merge_dist_why(P):
             return 'No lock yet: locks made outside any group will use the project defaults.'
         return 'No lock reads the project defaults: every lock is in a group with its own values (tick the groups to edit them).'
     if not G.convValue(P, 'mergeTrunks'):
-        return 'Convert reads the merge distance only with Merge Shared Trunks on.'
+        return 'Convert and the live preview read the merge distance only with Merge Shared Trunks on.'
     return None
 
 

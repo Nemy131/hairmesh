@@ -80,6 +80,7 @@ from ..core import scene as SC
 from ..core import surfaces as SF
 from ..core.meshdata import clean_mesh
 from ..core.names import group_name, unique_names
+from ..core.rowbase import convOf
 from . import errorlog, modal_keys, naming, owner, session, slow
 from .coords import to_blender
 
@@ -1483,11 +1484,25 @@ def rebuild(context, root, P=None):
         ps = [pt for pt in by_patch.get(gid, ()) if own(P, pt) and patches_[pt.id][1] is not None and patches_[pt.id][1].faces]   # fork.14
         sym = CV.symOf(P, grp) if grp is not None else None         # (lot 1.2e: syncMirrors 14044 — the walls and modifiers of a group with Symmetry, its own or above, mirrored)
         mirror = (sym.get('axis') or 'x', getattr(P.S.center, sym.get('axis') or 'x')) if sym is not None else None
+        vis_walls = [sf for sf in surfs if g.get(sf.id) is not None and own(P, sf)]
         want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if own(P, sf)}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
                 + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '')
                 + (json.dumps([[pt.id, patch_fps[pt.id][1]] for pt in ps]) if ps else '')
                 + (f'|mirror {mirror[0]} {mirror[1]!r} weld {CV.seamWeldDist(P, sym)!r}' if mirror else ''))
-        if ob is not None and ob.data is not None and ob.data.get(SHOWN_KEY) == want and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts):   # (the second test: a mesh of a file older than TUBES_KEY, refilled once)
+        locks = ()
+        trunk_key = ''
+        if vis_walls:
+            try:
+                CP = convOf(P, vis_walls[0])
+                tol = CV.liveTrunkTol(P, CP)
+                if tol is not None:
+                    locks = CV.lockGroups(P, vis_walls)
+                    if len(locks) > 1:
+                        trunk_key = f'|trunks {tol!r}'
+            except Exception:
+                errorlog.record('live: trunk weld')
+                trunk_key = '|trunks-failed'
+        if ob is not None and ob.data is not None and ob.data.get(SHOWN_KEY) == want + trunk_key and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts):   # (the second test: a mesh of a file older than TUBES_KEY, refilled once)
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
             naming.rename_data(ob, name)
@@ -1496,15 +1511,23 @@ def rebuild(context, root, P=None):
                 _paint_clear(ob.data)                               # (colors that came back with an undo, or in a file saved with the brush on)
             out[gid] = ob
             continue                                                # it shows these very grids: the mesh stays
+        welded = {}
+        if len(locks) > 1:
+            try:
+                with slow.part('live trunk weld', name):
+                    welded = CV.liveTrunkWeld(P, vis_walls, g, CP, locks=locks)
+            except Exception:
+                errorlog.record('live: trunk weld')
+                welded = {}
+                trunk_key = '|trunks-failed'                         # the next rebuild retries instead of reusing this mesh
         verts = []; faces = []; owners = []; spots = []; halves = []
-        for sf in surfs:
-            d = g.get(sf.id)
-            if d is None or not own(P, sf):
-                continue
+        for sf in vis_walls:
+            d = g[sf.id]
+            pos = welded.get(sf.id, d.pos)
             base = len(verts)
             if mirror is None or not CV.wallOnPlane(P, sf, mirror[0]):   # (ours, lot 1.4c: a wall lying in the plane is not mirrored onto itself, as Apply Symmetry does not copy it)
-                halves.append((d.pos, d.faces, sf.id, None, base))
-            verts.extend(to_blender(p) for p in d.pos)
+                halves.append((pos, d.faces, sf.id, None, base))
+            verts.extend(to_blender(p) for p in pos)
             faces.extend([v + base for v in f] for f in d.faces)
             owners.extend([sf.id] * len(d.faces))
         for k in ks:
@@ -1571,7 +1594,7 @@ def rebuild(context, root, P=None):
             if ob.name != name and bpy.data.objects.get(name) is None:
                 ob.name = name
             naming.rename_data(ob, name)
-            ob.data[SHOWN_KEY] = want
+            ob.data[SHOWN_KEY] = want + trunk_key
             if spots:
                 ob.data[TUBES_KEY] = json.dumps(spots)
             elif TUBES_KEY in ob.data:

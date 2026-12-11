@@ -282,8 +282,8 @@ CONV_DESC = {'step': 'Distance between neighboring loops along the lock (0: the 
              'loopOrient': 'Set the direction of the loops: 0 — horizontal (aligned across locks); 1 — perpendicular to the lock. Steep parts stay aligned across locks either way',
              'tipMode': 'Point: all columns meet in one vertex. Gradual: one column is removed per loop towards the tip (one triangle per loop)',
              'relax': 'Evens out the loop spacing along every curve (guide and shared loops stay in place)',
-             'mergeTrunks': 'Where locks run along welded curves (a common trunk), weld their coincident vertices and remove the double walls: facing walls both go, same-facing walls keep one',
-             'mergeDist': 'Set how far apart vertices of locks welded along a trunk may lie to be welded into one. Auto: a quarter of the loop step (0 or the button beside). Lock tips are never welded. Convert reads it with Merge Shared Trunks on',
+             'mergeTrunks': 'Where locks run along welded curves (a common trunk), Convert welds their coincident vertices and removes the double walls: facing walls both go, same-facing walls keep one. The live preview welds the touching edges of those locks too',
+             'mergeDist': 'Set how far apart vertices of locks welded along a trunk may lie to be welded into one. Auto: a quarter of the loop step (0 or the button beside). Lock tips are never welded. Convert and the live preview read it with Merge Shared Trunks on',
              # (1.0.3: the checkbox #detailProxy, hair-modeler.clean.html:574 there)
              'proxy': 'Place the loops of a lock with detail on it (a dent, a groove, curves forking inside it: X / Y) as on the simple tube around the detail, and carry them over to the detailed curves: straight rings instead of chevrons. Loops get up to 15% denser there. Places where locks part (welded trunks, forks) are not touched; a simple tube is built as before'}
 
@@ -309,20 +309,22 @@ def _after_group(root, P, touch=None):
 
 
 def _conv_touch(P, g, key, scope):
-    """(the curves whose locks a conversion parameter changes, whether the row tables must be built at all): the
+    """(the curves whose locks a conversion parameter changes, whether to update the preview): the
     locks that read the group (and, from the Conversion tab, the ticked groups and those inside them, else the
     project defaults; its step is the project loop step too, which the trunk backfill reads, 2726) — effects.convTouch.
     Nothing to rebuild for a value no lock reads (part 2 of the lot ux8: the dimmed sliders of a group without walls
-    of its own rebuilt its 59 curves), nor for Merge Shared Trunks and Merge Distance (Convert alone reads them)."""
+    of its own rebuilt its 59 curves). Merge Shared Trunks and Merge Distance refill the mesh with the cached rows."""
     from ..core import effects as E
+    if key in ('mergeTrunks', 'mergeDist'):
+        return [], True
     every = lambda: [c.id for c in P.curves()]                      # noqa: E731
     if scope == 'group':
         t = E.convTouch(P, {g.id}, {key})
-        return (every() if t is None else t), bool(t is None or t or P.conv)   # (3.7: a pending conversion reads every value — Merge Shared Trunks too: regenConversion, 13191)
+        return (every() if t is None else t), bool(t is None or t or P.conv)   # (3.7: a pending conversion reads every value: regenConversion, 13191)
     targets = G.convTargets(P)
     project = key == 'step' or not targets                          # setConv (13186): S takes it (the step always)
     t = E.convTouch(P, {x.id for x in targets}, {key}, project=project)
-    return (every() if t is None else t), bool(t is None or t or project and key not in ('mergeTrunks', 'mergeDist') or P.conv)
+    return (every() if t is None else t), bool(t is None or t or project or P.conv)
 
 
 def _get_group_name(self):
