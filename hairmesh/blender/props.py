@@ -225,7 +225,7 @@ def _set_smooth(self, v):
     from ..core import edit
     from . import select
     root, P, sel = _current()
-    anchors = select.anchors_of(P, sel) if P is not None else []
+    anchors = [a for a in select.anchors_of(P, sel) if not a.man] if P is not None else []   # (fork: handles edited by hand keep Smoothness 1)
     if not anchors:
         return
     v = f32(v)                                                      # the slider's float32 as the short decimal the original would store

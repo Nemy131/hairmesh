@@ -357,7 +357,7 @@ def detachFromConnector(P, sel, a):
     users = [c for c in edit.curvesWith(P, a) if not c.conn and not c.ring and c.id not in crownC]
     if not users:
         return None
-    n = edit.newAnchor(P, a.pos); n.smooth = a.smooth
+    n = edit.newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man
     for c in users:
         c.anchors = [n if x is a else x for x in c.anchors]
         o = c.ovr.pop(a.id, None)
@@ -435,7 +435,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
 
     def mirA(a):
         if id(a) not in amap:
-            n = edit.newAnchor(P, mir(a.pos)); n.smooth = a.smooth; amap[id(a)] = n; pairs.append([a.id, n.id])
+            n = edit.newAnchor(P, mir(a.pos)); n.smooth = a.smooth; n.man = a.man; amap[id(a)] = n; pairs.append([a.id, n.id])
         return amap[id(a)]
 
     def toMid(a):
@@ -495,7 +495,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
             if _has(part.anchors, a):
                 return a                                            # on the parting line (the plane) — shared
             if a.att is not None:
-                mm = edit.newAnchor(P, mir(a.pos))
+                mm = edit.newAnchor(P, mir(a.pos)); mm.man = a.man   # (fork: its frozen handles are copied below)
                 mm.att = Attachment(c=a.att.c, t=nearestT(low, mir(a.pos)) if a.att.c == low.id else a.att.t); mm.attPos = None
                 return mm
             return mirA(a)

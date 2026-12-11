@@ -67,6 +67,7 @@ class Anchor:
     attPos: Vec3 | None = None
     attSig: Any = field(default=None, repr=False)        # ours (lot 1.4c, never in the file): the anchors of the curve it is attached to at the last sync (attach._pass)
     sec: float | None = None             # a.sec (1.0.1, file key `sc`): the cross-section an anchor of a converted modifier's edge lies in (lockSecs, 1599)
+    man: bool = False                    # fork (file key `hd`): its handles were edited by hand (core/handleedit.py): frozen in c.ovr, smoothness 1, Smoothness leaves it
 
 
 @dataclass(eq=False, kw_only=True)

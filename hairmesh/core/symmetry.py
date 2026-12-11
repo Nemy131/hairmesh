@@ -289,7 +289,7 @@ def _applyOne(P, g, later, pending, made=None):
         n = amap.get(a.id)
         if n is None:
             if a.att is not None:                                   # (ours, lot 1.4c: an attached end, its own anchor: attached below)
-                n = newAnchor(P, mirrorPt(P, a.pos, ax)); n.smooth = a.smooth
+                n = newAnchor(P, mirrorPt(P, a.pos, ax)); n.smooth = a.smooth; n.man = a.man
                 if a.sec is not None:
                     n.sec = a.sec
                 held.append((n, a))
@@ -301,7 +301,7 @@ def _applyOne(P, g, later, pending, made=None):
                 if a.id in on_crown:
                     loose[a.id] = a.pos.x - P.S.center.x
                     loose_sym.add(bool((on_crown[a.id].p.get('sym') or {}).get('on')))
-                n = newAnchor(P, mirrorPt(P, a.pos, ax)); n.smooth = a.smooth
+                n = newAnchor(P, mirrorPt(P, a.pos, ax)); n.smooth = a.smooth; n.man = a.man
                 if a.sec is not None:
                     n.sec = a.sec                                   # 1.0.1 (9877)
             amap[a.id] = n
