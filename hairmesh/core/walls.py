@@ -310,6 +310,8 @@ def segmentsToCurves(P, lst):
                 p['flip'] = w.p['flip']
             if w.p.get('bfade') is not None:
                 p['bfade'] = w.p['bfade']
+            if w.p.get('tfade') is not None:
+                p['tfade'] = w.p['tfade']
             madeS.append(addItem(P, 'surface', w.parent, {'a': chain[i].id, 'b': chain[i + 1].id, 'dirty': True, 'p': p}))
         if hasTwin(w):
             t = twinWall(w)
@@ -349,7 +351,7 @@ def averageCurve(P, c1, c2):
 
 # ---- the surface panel (8732-8822): what its controls do to the model ----
 SEG_KEYS = ('segOff', 'segSpread')
-WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'flip', 'bfade', 'jfade', 'b2segs', 'b2bulge', 'b2flip')
+WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'flip', 'bfade', 'jfade', 'tfade', 'b2segs', 'b2bulge', 'b2flip')
 
 
 def setWallProp(P, sf, key, value):

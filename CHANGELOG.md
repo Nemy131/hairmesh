@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0+fork.15 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.14 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Bulge Fade (Tip).** The wall sheet has a **Bulge Fade (Tip)** slider (0 by default = no fade, so existing walls
+  look the same) giving the share of the lock length, measured from the free tip, over which the bulge fades smoothly
+  to 0. The tip is the end of the wall's two curves at their last anchors (Reverse Direction changes it); if the two
+  curves run in opposite directions the lock's reference direction decides, and a crown-rooted wall fades at the end
+  opposite the root. It works with Bulge Fade (Root) and Bulge Fade (Junction) (their factors multiply) and applies to
+  the Second Surface as well. It is saved with the project, copied by Segments to Curves and kept on Unite Locks' new
+  junction walls; it is dimmed when Width Segments is 0 and there is no Second Surface, or when Bulge is 0. With
+  several walls selected it applies to all of them.
+
 ## 1.2.0+fork.14 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.13 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
