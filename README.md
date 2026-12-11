@@ -20,6 +20,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **Brush Affect** (fork.8): the anchor Brush can move only the selected groups or only the selected anchors. Selection
   limits it to the selected curves, walls and anchors (walls and anchors: fork.11). All (fork.13) ignores the selection:
   every anchor shown.
+- **Brush Mirror** (fork.14): the anchor Brush's Mirror (X / Y / Z) moves the mirrored anchors on the other side too,
+  for halves made real by Apply Symmetry or drawn symmetric by hand.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
