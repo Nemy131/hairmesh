@@ -9,7 +9,7 @@ Pure: reads the model, never changes it (no groupConv filling, no label set). Ea
 rule, cited per function. Where an exact answer would need the whole build, the answer leans to "it acts" (a control
 is never dimmed while it may still change something): the per-lock conversion values count a group as read when any
 curve or wall of a lock sits directly in it, where the build reads the group of the lock's first curve alone."""
-from .js import truthy
+from .js import js_or, nullish, truthy
 
 
 def nearestGroup(P, it):
@@ -452,8 +452,16 @@ def fadeActs(P, sf, which):
     crown's lower connector) scales the bulge and blends the root row onto the connector, so it acts with 2+ width
     segments, or through a second surface of 2+ segments with a bulge (twinWall 4217 copies bfade); the junction fade
     (jfade) only scales the bulge (it also blends the root row on a crown-rooted wall) and the second surface does not
-    copy it: it acts with 2+ segments and a bulge, or 2+ segments on a crown-rooted wall"""
-    from .surfaces import wallCrownRoot
+    copy it: it acts with 2+ segments and a bulge, or 2+ segments on a crown-rooted wall; the tip fade (tfade) only
+    scales the bulge, also of the second surface (twinWall copies it): acts with 2+ segments and a bulge, or through a
+    second surface of 2+ segments with a bulge"""
+    from .surfaces import hasTwin, wallCrownRoot
+    if which == 'tfade':
+        segs = max(1, int(sf.p.get('segs') or 0))
+        bulge = sf.p.get('bulge')
+        b2segs = sf.p.get('b2segs')
+        b2bulge = sf.p.get('b2bulge')
+        return bool(segs >= 2 and truthy(bulge) or hasTwin(sf) and js_or(b2segs, 1) >= 2 and truthy(nullish(b2bulge, bulge)))
     if wallCrownRoot(P, sf) is not None:
         return True                                                 # (the review: the fade also weighs the blend onto the connector, delta * (1 - f), whose edge values are not exactly 0)
     if which == 'bfade':
