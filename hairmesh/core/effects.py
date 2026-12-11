@@ -187,13 +187,14 @@ def _units(P, surfs, root, flip=None):
 def _meshes(P):
     """the meshes Convert makes with the current ticks (startConversion 14243, collect 13214): [(group, walls)] — the
     loop of convert.conversionPlan, keeping the walls"""
-    from .convert import collect
+    from .convert import collect, convPatches
     gids = [i for i in P.settings.convChecked if i in P.items]
     checked = set(gids)
     out = []
     for gid in gids:
         surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
-        if surfs or crs:
+        pts = convPatches(P, gid, checked)                          # fork.16
+        if surfs or crs or pts:
             out.append((P.items[gid], surfs))
     return out
 
