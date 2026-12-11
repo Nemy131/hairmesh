@@ -517,6 +517,8 @@ def syncPathCurves(P):
         if len(L) != len(c.anchors) or any(a is not c.anchors[k] for k, a in enumerate(L)):
             c.anchors = L; c.dirty = True; changed.append(c)
     if changed:
+        from .patches import fixPatches                             # fork.14: drop patches whose edge curve lost a corner
+        fixPatches(P)
         P.gen += 1; P.rev += 1                                      # (a curve's anchors changed: the memos keyed on gen go)
     return changed
 

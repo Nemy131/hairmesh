@@ -193,9 +193,8 @@ def weldBand(P, a, b, ta, tb):
     for x in old:
         if id(x) not in used:
             P.anchors.pop(x.id, None)
-    if P.patches():                                                 # fork.14: drop patches whose corner anchors were replaced
-        from .patches import fixPatches
-        fixPatches(P)
+    from .patches import fixPatches                                 # fork.14: drop patches whose corner anchors were replaced
+    fixPatches(P)
     P.gen += 1                                                      # (the curves' anchors changed: memos key on gen)
     markAnchorsDirty(P, common); a.dirty = True; b.dirty = True
 
@@ -302,9 +301,8 @@ def unionSelectedLocks(P, sel_items, tables=None, allPairs=False):
         return [], UNION_NO_OVERLAP, nWeld
     for c in P.curves():
         c.dirty = True
-    if P.patches():                                                 # fork.14: verify patches after uniting locks
-        from .patches import fixPatches
-        fixPatches(P)
+    from .patches import fixPatches                                 # fork.14: verify patches after uniting locks
+    fixPatches(P)
     P.gen += 1; P.rev += 1
     return made, unionMessage(nY, nX, nWeld), nWeld
 
@@ -358,9 +356,8 @@ def weldRejoins(P, cs, tol):
                     if not any(index_of(c.anchors, h['a']) >= 0 for c in P.curves()):
                         P.anchors.pop(h['a'].id, None)
                     amap[h['a'].id] = a.id
-                if P.patches():                                     # fork.14: follow rejoined anchor onto X's new anchor
-                    from .patches import fixPatches
-                    fixPatches(P, amap=amap)
+                from .patches import fixPatches                     # fork.14: follow rejoined anchor onto X's new anchor
+                fixPatches(P, amap=amap)
                 P.gen += 1                                          # (the curves' anchors changed: memos key on gen)
                 X.dirty = True; Y.dirty = True; n += 1; i += len(hits)
                 i += 1

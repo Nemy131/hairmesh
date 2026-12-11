@@ -1089,24 +1089,30 @@ def _patch_fp(d):
     return _stamp((pts, d.faces))
 
 
-def _patch_on_plane(P, pos, axis):
-    """fork.14: every vertex of the patch lies in the mirror plane (not mirrored onto itself, like wallOnPlane)"""
-    c0 = getattr(P.S.center, axis); eps = CV.planeEps(P)
-    return all(abs(getattr(p, axis) - c0) < eps for p in pos)
+def _patch_on_plane(P, pt, axis):
+    """fork.14: all side curves of the patch lie in the mirror plane (same rule as Apply Symmetry and wallOnPlane)"""
+    return bool(pt.sides) and all(CV.curveOnPlane(P, P.items.get(sd.get('c')), axis) for sd in pt.sides)
 
 
-def patch_previews(root, P):
+def patch_previews(root, P, pts=None):
     """fork.14: every patch's quad grid (core.patches.patchData) for the live objects and picking, kept per patch
     while what it reads stays the same. {patch id: (key, MeshData or None)}"""
     from ..core import curves as CM, patches as PT
     st = session.state(root, P)
     cache = st.setdefault('patch_prev', {})
+    fp_cache = st.setdefault('patch_fp', {})
+    if pts is None:
+        pts = P.patches()
     out = {}
-    for pt in P.patches():
+    fps = {}
+    refs = []
+    for pt in pts:
         for sd in pt.sides:
             c = P.items.get(sd.get('c'))
-            if c is not None and c.type == 'curve' and (c.dirty or len(c.samples) < 2):
-                CM.rebuildCurve(P, c)
+            if c is not None and c.type == 'curve':
+                if c.dirty or len(c.samples) < 2:
+                    CM.rebuildCurve(P, c)
+                refs.append(c.samples)
         key = _patch_key(P, pt)
         c = cache.get(pt.id)
         if c is None or c[0] != key:
@@ -1119,9 +1125,14 @@ def patch_previews(root, P):
                 d = None
             c = (key, d)
         out[pt.id] = c
+        d = c[1]
+        if d is not None:
+            fe = fp_cache.get(pt.id)
+            fps[pt.id] = fe if fe is not None and fe[0] is d else (d, _patch_fp(d))
     st['patch_prev'] = out
+    st['patch_fp'] = fps
     # (the keys hold id(c.samples): the lists themselves are kept while their key is, so no new list reuses an id)
-    st['patch_refs'] = [c.samples for c in (P.items.get(sd.get('c')) for pt in P.patches() for sd in pt.sides) if c is not None and c.type == 'curve']
+    st['patch_refs'] = refs
     return out
 
 
@@ -1438,9 +1449,11 @@ def rebuild(context, root, P=None):
     for t in P.tubes():
         by_topo.setdefault(t.parent, []).append(t); by_group.setdefault(t.parent, [])
     topo = {**topo, **tubes}                                        # (1.2a: a flat lock's ribbon is the overlay's, draw.py: never here)
-    patches_ = patch_previews(root, P)                              # (fork.14: a Patch's quad grid in its group's live object)
+    pts = P.patches()
+    patches_ = patch_previews(root, P, pts=pts)                     # (fork.14: a Patch's quad grid in its group's live object)
+    patch_fps = st.get('patch_fp') or {}
     by_patch = {}
-    for pt in P.patches():
+    for pt in pts:
         by_patch.setdefault(pt.parent, []).append(pt)
         by_group.setdefault(pt.parent, [])
     root_col = next((c for c in bpy.data.collections if c.get('hairmesh_root') == root.name), None) or context.scene.collection
@@ -1472,7 +1485,7 @@ def rebuild(context, root, P=None):
         mirror = (sym.get('axis') or 'x', getattr(P.S.center, sym.get('axis') or 'x')) if sym is not None else None
         want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if own(P, sf)}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
                 + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '')
-                + (json.dumps([[pt.id, _patch_fp(patches_[pt.id][1])] for pt in ps]) if ps else '')
+                + (json.dumps([[pt.id, patch_fps[pt.id][1]] for pt in ps]) if ps else '')
                 + (f'|mirror {mirror[0]} {mirror[1]!r} weld {CV.seamWeldDist(P, sym)!r}' if mirror else ''))
         if ob is not None and ob.data is not None and ob.data.get(SHOWN_KEY) == want and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts):   # (the second test: a mesh of a file older than TUBES_KEY, refilled once)
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
@@ -1512,7 +1525,7 @@ def rebuild(context, root, P=None):
         for pt in ps:                                               # fork.14: patch quad grids (with Symmetry / Weld Seam via halves)
             d = patches_[pt.id][1]
             base = len(verts)
-            if mirror is None or not _patch_on_plane(P, d.pos, mirror[0]):
+            if mirror is None or not _patch_on_plane(P, pt, mirror[0]):
                 halves.append((d.pos, d.faces, pt.id, None, base))
             verts.extend(to_blender(p) for p in d.pos)
             faces.extend([v + base for v in f] for f in d.faces)
@@ -1674,7 +1687,7 @@ def _reset_caches():
     cancel()
     deferred.forget()
     draw.invalidate()
-    pick._patch_tris.clear()                                        # fork.14: patch_previews keys hold id(c.samples)
+    pick._patch_tris.clear()                                        # fork.14: drop cached patch MeshData / triangles
     _reported.clear()
     _held.clear()                                                   # (4.4, the review: an error mid-drag must not keep a root held for good)
 
