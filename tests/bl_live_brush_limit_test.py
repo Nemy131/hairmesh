@@ -170,7 +170,11 @@ def gen_main():
     sel_anchors = [a.id for a in inner.anchors[:3]]
     log('group', grp.name, 'curves', len(gcurves), 'anchors', len(allowed_group), 'of', len(positions()))
 
+    wall = next(s for s in P.surfaces() if not s.twin)
+    wall_anchors = {a.id for cid in (wall.a, wall.b) for a in P.items[cid].anchors}
     cases = (('SELECTION 커브 선택', 'SELECTION', Selection([inner.id], []), {a.id for a in inner.anchors}),
+             ('SELECTION wall 선택 (fork.11)', 'SELECTION', Selection([wall.id], []), wall_anchors),
+             ('SELECTION 앵커 선택 (fork.11)', 'SELECTION', Selection([], sel_anchors), set(sel_anchors)),
              ('GROUP 커브 선택', 'GROUP', Selection([inner.id], []), allowed_group),
              ('GROUP 그룹 선택', 'GROUP', Selection([grp.id], []), allowed_group),
              ('GROUP 앵커 선택', 'GROUP', Selection([], sel_anchors[:1]), allowed_group),
