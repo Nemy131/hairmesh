@@ -58,7 +58,7 @@ HINTS = {
     'TIP': 'LMB paints where the density works, Ctrl erases, Shift smooths',
     'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
     'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + Alt + drag erases inside it',
-    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves or a NURBS disc selected, only their anchors (Affect: only the selected groups or anchors)'}
+    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves, walls, anchors or a NURBS disc selected, only those anchors (Affect: only the selected groups or anchors)'}
 UNDO = {'ANCHOR': 'HairMesh Brush'}
 MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
 MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
@@ -120,7 +120,7 @@ class HairMeshBrushProps(PropertyGroup):
     brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
     # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
-    brush_anchor_limit: EnumProperty(name='Affect', items=(('SELECTION', 'Selection', 'As before: with curves (or a NURBS disc) selected, only their anchors; with nothing selected, every anchor shown', 0),
+    brush_anchor_limit: EnumProperty(name='Affect', items=(('SELECTION', 'Selection', 'Only what is selected: the anchors of the selected curves, walls (their two curves) or NURBS disc, and the selected anchors; with nothing selected, every anchor shown', 0),
                                                            ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
                                                            ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2)), default='SELECTION')
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
@@ -1219,7 +1219,7 @@ def _end_tip(op, context, root, P, stroke):
 ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer towards its rim.',
                          'Shift + Alt + LMB drag: smooth them.',
                          'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
-                         'With curves or a NURBS disc selected, only their anchors. Affect: Selected Groups or Selected Anchors limits it further.',
+                         'With curves, walls, anchors or a NURBS disc selected, only those anchors. Affect: Selected Groups or Selected Anchors instead.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
                          'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))

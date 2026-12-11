@@ -119,9 +119,33 @@ def _nearestGroup(P, it):
     return p
 
 
+def selectionAnchors(P, sel_items, sel_anchors, anchor_list):
+    """fork.11, Affect: Selection: brushAnchors (selected curves or a NURBS disc: their anchors; nothing selected: every
+    anchor shown), and the selected walls and anchors limit it too: a wall gives its two curves' anchors, a selected
+    anchor itself. With walls or anchors selected the stroke moves only what the selection holds (curves, discs,
+    walls, anchors together), never every anchor"""
+    items = [it for it in (P.items.get(i) for i in sel_items) if it is not None]
+    walls = [it for it in items if it.type == 'surface']
+    if not walls and not sel_anchors:
+        return brushAnchors(P, sel_items, anchor_list)
+    keep = set(sel_anchors)
+    for it in items:
+        if it.type == 'curve':
+            keep.update(a.id for a in it.anchors)
+        elif getattr(it, 'kind', None) == 'disc':
+            for c in discRings(P, it):
+                keep.update(a.id for a in c.anchors)
+    for w in walls:
+        for cid in (w.a, w.b):
+            c = P.items.get(cid)
+            if c is not None and c.type == 'curve':
+                keep.update(a.id for a in c.anchors)
+    return [a for a in anchor_list if a.id in keep]
+
+
 def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
     """fork.8, the Brush's Affect: which anchors of `anchor_list` (edit.anchorList, the ones on screen) the stroke may
-    move. 'SELECTION' (the original): brushAnchors. 'GROUP': every anchor of every curve in the groups of the
+    move. 'SELECTION': selectionAnchors (the original's brushAnchors, fork.11: walls and anchors too). 'GROUP': every anchor of every curve in the groups of the
     selection, nested groups too: a selected group itself, else the nearest group above a selected item or above a
     curve holding a selected anchor (an item outside any group: its own curves). 'ANCHORS': the selected anchors only.
     GROUP and ANCHORS give [] when nothing fits (they never fall back to every anchor)"""
@@ -129,7 +153,7 @@ def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
         asel = set(sel_anchors)
         return [a for a in anchor_list if a.id in asel]
     if limit != 'GROUP':
-        return brushAnchors(P, sel_items, anchor_list)
+        return selectionAnchors(P, sel_items, sel_anchors, anchor_list)
     groups = {}; loose = []
     for iid in sel_items:
         it = P.items.get(iid)
