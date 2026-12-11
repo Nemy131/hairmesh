@@ -111,12 +111,30 @@ def surfaceData(P, sf, T):
             dz[k] = min(dz[k], last - k)
         f0 = fade
         fade = lambda k, f0=f0, dz=dz, Lf=Lf: f0(k) * ease(clamp(dz[k] / Lf, 0, 1))
+    # Bulge fade towards the free tip (p.tfade, share of the lock length, 0 by default): only scales the bulge
+    tfade = sf.p.get('tfade')
+    tf = None
+    if isinstance(tfade, (int, float)) and not isinstance(tfade, bool) and tfade > 0 and R > 1:
+        _br('surfaceData.tfade')
+        if cr:
+            kTip = (R - 1) - kRoot
+        else:
+            ca = P.items.get(sf.a); cb = P.items.get(sf.b)
+            if ca and cb and ca.anchors and cb.anchors:
+                la = ca.anchors[-1].pos; lb = cb.anchors[-1].pos
+                tipA = R - 1 if A[R - 1].distanceTo(la) <= A[0].distanceTo(la) else 0
+                tipB = R - 1 if B[R - 1].distanceTo(lb) <= B[0].distanceTo(lb) else 0
+                kTip = tipA if tipA == tipB else R - 1
+            else:
+                kTip = R - 1
+        Lf2 = js_max(1, (R - 1) * clamp(tfade, 0.02, 1))
+        tf = lambda k, kTip=kTip, Lf2=Lf2: ease(clamp(abs(k - kTip) / Lf2, 0, 1))
     bulge = nullish(sf.p.get('bulge'), math.nan)
     for k in range(R):
-        w = B[k].clone().sub(A[k]); f = fade(k)
+        w = B[k].clone().sub(A[k]); f = fade(k); ft = f if tf is None else f * tf(k)
         for j in range(Mw):
             s = segPos(j / segs, sf.p, segs)
-            q = A[k].clone().addScaledVector(w, s).addScaledVector(nr[k], bulge * f * wd[k] * _sin(math.pi * s))
+            q = A[k].clone().addScaledVector(w, s).addScaledVector(nr[k], bulge * ft * wd[k] * _sin(math.pi * s))
             if delta:
                 q.addScaledVector(delta[j], 1 - f)
             pos.append(q)
@@ -220,7 +238,8 @@ def twinWall(sf):
     p = sf.p
     return M.Surface(id=sf.id, type='surface', name=sf.name, parent=sf.parent, visible=sf.visible, twin=True, a=sf.b, b=sf.a,
                      p={'segs': js_or(p.get('b2segs'), 1), 'bulge': nullish(p.get('b2bulge'), p.get('bulge')),
-                        'flip': nullish(p.get('b2flip'), not truthy(p.get('flip'))), 'bfade': p.get('bfade')})
+                        'flip': nullish(p.get('b2flip'), not truthy(p.get('flip'))), 'bfade': p.get('bfade'),
+                        'tfade': p.get('tfade')})
 
 
 def wallsOf(surfs):

@@ -217,9 +217,9 @@ def closeJunction(P, w, p, q, p0, p1, q0, q1):
     made = []
     for lst, other in pieces:
         c = makeCurve(P, w.parent); c.anchors = dedupe(lst); c.junc = True; c.name = serviceName(P, 'JC')   # 1.0.2 (closeJunction, 3560)
-        # { segs: w.p.segs, bulge: w.p.bulge, flip: w.p.flip, jfade: 0.3 }: a key the wall does not have is undefined
-        # there, which the file does not write
-        sp = {k: w.p[k] for k in ('segs', 'bulge', 'flip') if k in w.p}
+        # { segs: w.p.segs, bulge: w.p.bulge, flip: w.p.flip, tfade: w.p.tfade, jfade: 0.3 }: a key the wall does not
+        # have is undefined there, which the file does not write (tfade is a fork field)
+        sp = {k: w.p[k] for k in ('segs', 'bulge', 'flip', 'tfade') if k in w.p}
         sp['jfade'] = 0.3
         s = addItem(P, 'surface', w.parent, {'a': c.id, 'b': other.id, 'dirty': True, 'p': sp})
         made += [c, s]

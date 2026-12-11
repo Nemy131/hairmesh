@@ -22,12 +22,14 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   every anchor shown.
 - **Brush Mirror** (fork.14): the anchor Brush's Mirror (X / Y / Z) moves the mirrored anchors on the other side too,
   for halves made real by Apply Symmetry or drawn symmetric by hand.
+- **Bulge Fade (Tip)** (fork.15): wall Shape slider (0 = no fade) fading the bulge smoothly to 0 towards the free tip
+  (end opposite the crown root, or at the curves' last anchors), including on the Second Surface.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
   brush moves to the 3D View under the pointer.
-- **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset and Spread from Center change
-  every selected wall (the other wall settings still change the last selected wall only).
+- **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset, Spread from Center and Bulge
+  Fade (Tip) (fork.15) change every selected wall (the other wall settings still change the last selected wall only).
 - **Crown Dome** (fork.4): with Click Creates set to Dome, clicking the head adds a dome of anchors and curves that
   stands just off the surface. Closed curves also stay closed through Apply Symmetry and Duplicate, and a right click
   on their last stretch inserts an anchor.
