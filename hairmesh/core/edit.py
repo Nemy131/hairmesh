@@ -201,9 +201,12 @@ def deleteItem(P, iid, keep=()):
         for k in P.crowns():
             if k.part == iid or k.low == iid:
                 deleteItem(P, k.id)
-        for pt in P.patches():                                      # fork.13: a patch goes with any curve of its boundary, as a wall goes with its curves
-            if any(sd.get('c') == iid for sd in pt.sides):
-                deleteItem(P, pt.id)
+        pts = P.patches()
+        if pts:                                                     # fork.14: keep a patch if another curve now holds that side (joinCurves / splitAtAnchor merge)
+            from .patches import remapSides, usesCurve
+            for pt in pts:
+                if pt.id in P.items and usesCurve(pt, iid) and not remapSides(P, pt, skip={iid}):
+                    deleteItem(P, pt.id)
     if it.type == 'tube':
         for x in P.of_type('xmod'):
             if x.tube == iid:
@@ -267,9 +270,13 @@ def deleteItem(P, iid, keep=()):
     # 1.0.2 (deleteItem, 899): a wall made by Fill hole / Unite goes with its service curves (HC / JC, junc) — once no
     # other wall uses them (not while an edge curve runs along it)
     if it.type == 'surface':
+        pused = ()
+        if P.patches():                                             # fork.14: keep a junc curve while a patch side uses it
+            from .patches import patchCurveIds
+            pused = patchCurveIds(P)
         for cid in (it.a, it.b):
             c = P.items.get(cid)
-            if c is not None and c.junc and cid not in keep and not any(s.a == cid or s.b == cid for s in P.surfaces()) and not pathUsers(P, cid):
+            if c is not None and c.junc and cid not in keep and cid not in pused and not any(s.a == cid or s.b == cid for s in P.surfaces()) and not pathUsers(P, cid):
                 deleteItem(P, cid)
     P.gen += 1; P.rev += 1
 
@@ -285,6 +292,9 @@ def dropOrphanServiceCurves(P):
     used = set()
     for s in P.surfaces():
         used.add(s.a); used.add(s.b)
+    if P.patches():                                                 # fork.14: keep a junc curve while a patch side uses it
+        from .patches import patchCurveIds
+        used |= patchCurveIds(P)
     n = 0
     for c in P.curves():
         if c.id in P.items and c.junc and c.id not in used and not pathUsers(P, c.id) and not any(t.src == c.id for t in P.tubes()):
@@ -936,6 +946,9 @@ def deleteAnchors(P, lst, keep, drawing=None):
             continue
         if all(k == 0 or segOn(c.anchors[k - 1], x, c) for k, x in enumerate(c.anchors)):
             deleteItem(P, c.id)
+    if P.patches():                                                 # fork.14: drop patches that lost a corner anchor
+        from .patches import fixPatches
+        fixPatches(P)
     for c in P.curves():
         c.dirty = True
     P.gen += 1; P.rev += 1

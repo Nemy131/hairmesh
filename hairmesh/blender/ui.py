@@ -48,7 +48,7 @@ class HAIRMESH_PT_selection(bpy.types.Panel):
         if anchors:
             layout.label(text=f'Anchors: {len(anchors)}', icon='DECORATE_KEYFRAME')
         elif it is not None:
-            icon = {'curve': 'CURVE_DATA', 'surface': 'MOD_LATTICE', 'group': 'OUTLINER_COLLECTION'}.get(it.type, 'DOT')
+            icon = {'curve': 'CURVE_DATA', 'surface': 'MOD_LATTICE', 'group': 'OUTLINER_COLLECTION', 'patch': 'MESH_GRID'}.get(it.type, 'DOT')
             n = len(sel.items)
             _rows(layout, context, [[tool.text(it.name + (f'  (+{n - 1} more)' if n > 1 else ''), icon)]], sub=False)
         else:

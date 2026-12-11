@@ -169,6 +169,14 @@ def duplicateSelection(P, sel_items, sel_anchors):
             for c in (it.a, it.b):
                 if c in P.items and c not in in_set:
                     roots.append(c); mark(c)
+        elif it.type == 'patch':                                    # fork.14: a patch takes its side curves, as a wall does
+            for sd in it.sides:
+                c = sd.get('c')
+                if c in P.items and c not in in_set:
+                    roots.append(c); mark(c)
+    for pt in P.patches():                                          # fork.14: all side curves duplicated -> copy the patch too
+        if pt.id not in in_set and pt.sides and all(sd.get('c') in in_set for sd in pt.sides):
+            roots.append(pt.id); mark(pt.id)
     # a curve goes with its modifier and the modifier's extras (Mask, Thickness, Twist, Noise, Curls) (9911-9913)
     for iid in list(in_set):
         if P.items[iid].type == 'curve':
@@ -176,7 +184,7 @@ def duplicateSelection(P, sel_items, sel_anchors):
                 for m in [t] + [x for x in P.of_type('xmod') if x.tube == t.id]:
                     if m.id not in in_set:
                         roots.append(m.id); mark(m.id)
-    amap = {}; imap = {}; new_surfs = []; new_guides = []; new_anchors = []; new_tubes = []
+    amap = {}; imap = {}; new_surfs = []; new_patches = []; new_guides = []; new_anchors = []; new_tubes = []
 
     def cpA(a):
         n = amap.get(a.id)
@@ -237,6 +245,9 @@ def duplicateSelection(P, sel_items, sel_anchors):
                     n.ovr[cpA(a).id] = M.HandleOverride(in_=o.in_.clone() if o.in_ else None, out=o.out.clone() if o.out else None)
         elif it.type == 'surface':
             n = addItem(P, 'surface', parent, {'a': it.a, 'b': it.b, 'p': dict(it.p), 'dirty': True}); new_surfs.append(n)
+        elif it.type == 'patch':                                    # fork.14
+            n = addItem(P, 'patch', parent, {'sides': [dict(sd) for sd in it.sides], 'rows': it.rows, 'cols': it.cols,
+                                             'bulge': it.bulge, 'flip': it.flip, 'dirty': True}); new_patches.append(n)
         elif it.type == 'guide' and it.kind == 'disc':
             rs = discRings(P, it)
             if len(rs) < 2:
@@ -318,6 +329,20 @@ def duplicateSelection(P, sel_items, sel_anchors):
         if t is not None:
             t.dirty = True
     id_of = {aid: n.id for aid, n in amap.items()}
+    if new_patches:                                                 # fork.14: remap copied patch sides and drop any invalid copy
+        from .edit import deleteItem
+        from .patches import validPatch
+        bad_patches = set()
+        for pt in new_patches:
+            for sd in pt.sides:
+                sd['c'] = imap.get(sd['c'], sd['c'])
+                sd['a0'] = id_of.get(sd['a0'], sd['a0'])
+                sd['a1'] = id_of.get(sd['a1'], sd['a1'])
+            if not validPatch(P, pt):
+                deleteItem(P, pt.id)
+                bad_patches.add(pt.id)
+        if bad_patches:
+            made = [n for n in made if n.id not in bad_patches]
     for n in new_anchors:
         if n.att:
             n.att.c = imap.get(n.att.c, n.att.c); n.attPos = None

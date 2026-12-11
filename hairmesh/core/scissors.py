@@ -307,6 +307,9 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
     for h in touched:
         h.dirty = True
     markAnchorsDirty(P, list(dict.fromkeys(a for h in touched for a in h.anchors)))
+    if P.patches():                                                 # fork.14: drop patches whose corner was unwelded by splitEnds
+        from .patches import fixPatches
+        fixPatches(P)
     P.gen += 1; P.rev += 1
     N = len(move)
     went = f' ({N} wall{"s" if N > 1 else ""} went over to it)' if N else ''
@@ -493,6 +496,9 @@ def cutCurves(P, hits, mode):
                 deleteItem(P, (up if mode == 'up' else down).id)    # (its walls go with it)
     for c in P.curves():
         c.dirty = True
+    if P.patches():                                                 # fork.14: verify patches after cutting curves
+        from .patches import fixPatches
+        fixPatches(P)
     P.gen += 1; P.rev += 1
     ids = [i for i in cutIds if i in P.items]
     from .attach import retarget, unmark
@@ -1076,6 +1082,9 @@ def cutWall(P, cut):
     for k in P.curves():
         if any(x is a0 for x in k.anchors) or any(x is a1 for x in k.anchors):
             k.dirty = True
+    if P.patches():                                                 # fork.14: verify patches after cutting a wall
+        from .patches import fixPatches
+        fixPatches(P)
     P.gen += 1; P.rev += 1
     startOnA = F['p']['L'] is F['OA']                               # c runs along the start's curve up to the start, then along the other one
     return {'c': c, 'root': walls[1] if startOnA else walls[0], 'tip': walls[0] if startOnA else walls[1]}

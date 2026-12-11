@@ -247,7 +247,9 @@ def itemsToMoveTogether(P, ids, target_id=None, zone='into'):
     def add(iid):
         if iid not in moving and iid in P.items:
             moving.add(iid); out.append(iid)
-    walls = [sf for sf in P.surfaces() if sf.id in set(ids)]        # the walls given: their curves come along
+    idset = set(ids)
+    walls = [sf for sf in P.surfaces() if sf.id in idset]           # the walls given: their curves come along
+    patches = [pt for pt in P.patches() if pt.id in idset]          # fork.14: the patches given: their side curves come along
     for sf in P.surfaces():
         if sf.id in moving:
             continue
@@ -256,8 +258,18 @@ def itemsToMoveTogether(P, ids, target_id=None, zone='into'):
         b_there = sf.b in P.items and P.items[sf.b].parent == new_parent
         if (a_in or b_in) and (a_in or a_there) and (b_in or b_there):
             add(sf.id)
+    for pt in P.patches():                                          # fork.14: a patch whose side curves all go moves too
+        if pt.id in moving or not pt.sides:
+            continue
+        cids = [sd['c'] for sd in pt.sides if 'c' in sd]
+        if cids and any(c in moving for c in cids) and all(c in moving or (c in P.items and P.items[c].parent == new_parent) for c in cids):
+            add(pt.id)
     for sf in walls:
         add(sf.a); add(sf.b)
+    for pt in patches:                                              # fork.14: a moving patch brings its side curves
+        for sd in pt.sides:
+            if 'c' in sd:
+                add(sd['c'])
     return out
 
 
@@ -473,6 +485,17 @@ def detachGroup(P, g):
                     a.att = None; a.attPos = None; att += 1; mapping[a] = a
     if not mapping:
         return None
+    if P.patches():                                                 # fork.14: keep inside patches on detached anchors, drop ones split across the boundary
+        from .edit import deleteItem
+        from .patches import remapSides
+        inside_ids = {c.id for c in inside}
+        amap = {a.id: n.id for a, n in mapping.items() if a is not n}
+        for pt in P.patches():
+            if pt.id not in P.items:
+                continue
+            use_map = amap if amap and pt.sides and all(sd.get('c') in inside_ids for sd in pt.sides) else None
+            if not remapSides(P, pt, amap=use_map):
+                deleteItem(P, pt.id)
     markAnchorsDirty(P, [*mapping.keys(), *mapping.values()])
     P.gen += 1; P.rev += 1
     return len(mapping) - att, att
@@ -759,6 +782,9 @@ def looseCurveIds(P):
             used.add(it.part); used.add(it.low)
             for r in crownCurves(P, it):
                 used.add(r['c'].id)
+    if P.patches():                                                 # fork.14: curves bounding a patch are not free curves
+        from .patches import patchCurveIds
+        used |= patchCurveIds(P)
     # a curve the walls now run along through service curves (Unite / Recalculate glued locks copy its segments into JC /
     # EC curves) — every segment of it on a service curve of a wall — is no free curve: it is the walls' own edge
     onWall = set()
