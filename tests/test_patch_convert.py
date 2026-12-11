@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.15: unit tests of Patch conversion (phase 2b: model/IO srcPatches,
+# Fork (Nemy131/hairmesh) 1.2.0+fork.16: unit tests of Patch conversion (phase 2b: model/IO srcPatches,
 # convert.py joinPatch / patchJoinEps / conversionPlan / convert_groups / buildConvMesh, conversion.py
 # startConversion / meshSignature / setView / cancelConversion). Pure Python, no bpy:
 #   "<Blender 5.3>/5.3/python/bin/python.exe" -X utf8 tests/test_patch_convert.py
 import json
+import math
 import os
+import random
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,8 +17,10 @@ from hairmesh.core import (                                         # noqa: E402
     conversion as CONV,
     convert as CV,
     edit,
+    effects as E,
     groups as G,
     hairmesh_io as IO,
+    model as M,
     patches as PT,
     rows as RW,
     walls as WL,
@@ -85,6 +90,20 @@ def problems(data):
     return mesh_problems([p.toArray() for p in data.pos], data.faces)
 
 
+def dup_directed_edges(faces):
+    """fork.16: directed edges (u, v) appearing more than once across `faces` (empty = consistent winding)."""
+    seen = set()
+    dups = []
+    for f in faces:
+        n = len(f)
+        for k in range(n):
+            e = (f[k], f[(k + 1) % n])
+            if e in seen:
+                dups.append(e)
+            seen.add(e)
+    return dups
+
+
 # ======================= a) wall + patch sharing side 0 curve =======================
 P, g, wall, pt, T = wall_patch_scene(xoff=2.0, rows=3, step=0.5)
 eps = CV.patchJoinEps(P)
@@ -113,6 +132,8 @@ dmin = min_pair_dist(m.data.pos)
 check('a: eps 이내 중복 정점 없음', dmin > eps, f'min_dist={dmin:.6g}, eps={eps:.6g}')
 probs = problems(m.data)
 check('a: clean faces (mesh_problems == [])', probs == [], probs)
+dups_a = dup_directed_edges(m.data.faces)
+check('a: 방향 중복 엣지 없음 (일관된 와인딩)', dups_a == [], dups_a)
 
 # joinPatch does not mutate inputs
 base_pos0 = [p.toArray() for p in wall_only.pos]
@@ -154,10 +175,9 @@ pcs = [curve(P_po, [A0, A1], g_po.id), curve(P_po, [A1, A2], g_po.id),
 pt_po, msg = PT.makePatch(P_po, pcs, rows=3, cols=4)
 check('c: 패치 전용 그룹 생성', pt_po is not None and msg is None, msg)
 plan = CV.conversionPlan(P_po)
-plan_pts = CV.conversionPlanPatches(P_po)
 check('c: conversionPlan이 패치 전용 그룹 포함(3-튜플 유지)',
-      len(plan) == 1 and len(plan[0]) == 3 and plan[0] == (g_po, 0, 0) and plan_pts == {g_po.id: 1},
-      f'plan={plan}, patches={plan_pts}')
+      len(plan) == 1 and len(plan[0]) == 3 and plan[0] == (g_po, 0, 0),
+      f'plan={plan}')
 T_po = RW.buildRowTables(P_po).T
 dbg_po = {}
 ms_po = CV.convert_groups(P_po, T_po, dbg_per_mesh=dbg_po)
@@ -363,6 +383,218 @@ probs_pp = problems(m_pp.data)
 check('i: 패치+패치 eps 이내 중복 정점 없음 & clean faces',
       dmin_pp > eps_pp and probs_pp == [],
       f'min_dist={dmin_pp:.6g}, eps={eps_pp:.6g}, probs={probs_pp}')
+
+
+# ======================= j) C1: replacedBy & adoptions for patch-only sub-group =======================
+P_j = edit.new_project()
+P_j.settings.step = 0.5
+gA = G.createGroup(P_j, None, 'A')
+gB = G.createGroup(P_j, gA.id, 'B')
+J0 = edit.newAnchor(P_j, V3(0.0, 1.5, 0.0))
+J1 = edit.newAnchor(P_j, V3(1.5, 1.5, 0.0))
+J2 = edit.newAnchor(P_j, V3(1.5, 1.5, 1.5))
+J3 = edit.newAnchor(P_j, V3(0.0, 1.5, 1.5))
+jcs = [curve(P_j, [J0, J1], gB.id), curve(P_j, [J1, J2], gB.id),
+       curve(P_j, [J2, J3], gB.id), curve(P_j, [J3, J0], gB.id)]
+pt_j, msg_j = PT.makePatch(P_j, jcs, rows=2, cols=3)
+assert pt_j is not None and msg_j is None, msg_j
+rebuild_dirty(P_j)
+T_j = RW.buildRowTables(P_j).T
+
+P_j.settings.convChecked = [gB.id]
+entries_b, msg_b = CONV.startConversion(P_j, T_j)
+old_mid = entries_b[0] if entries_b else None
+n_b = CONV.confirmConversion(P_j)
+check('j: 하위 그룹 B 단독 변환 및 확정', msg_b is None and n_b == 1 and old_mid is not None, f'entries={entries_b}, msg={msg_b}')
+
+P_j.settings.convChecked = [gA.id]
+entries_a, msg_a = CONV.startConversion(P_j, T_j)
+new_mid = entries_a[0] if entries_a else None
+ad_j = CONV.adoptions(P_j)
+check('j: 상위 그룹 A 변환 시 adoptions가 새 대기 메시 -> 기존 메시 매핑',
+      msg_a is None and new_mid is not None and ad_j == {new_mid: old_mid},
+      f'adoptions={ad_j}, expected={{{new_mid}: {old_mid}}}')
+n_a = CONV.confirmConversion(P_j)
+ms_j = CONV.meshes(P_j)
+check('j: A 확정 후 패치 포함 메시 정확히 1개만 남음',
+      n_a == 1 and len(ms_j) == 1 and ms_j[0].id == new_mid and pt_j.id in (ms_j[0].srcPatches or ()),
+      f'meshes={[(x.id, x.srcPatches) for x in ms_j]}')
+
+
+# ======================= k) C2: joinPatch NaN / inf robustness =======================
+base_k = M.MeshData(
+    pos=[V3(0.0, 0.0, 0.0), V3(1.0, 0.0, 0.0), V3(1.0, 1.0, 0.0),
+         V3(math.nan, 0.0, 0.0), V3(math.inf, 0.0, 0.0), V3(-math.inf, 0.0, 0.0)],
+    faces=[[0, 1, 2]],
+)
+d_k = M.MeshData(
+    pos=[V3(0.0, 0.0, 0.0), V3(1.0, 0.0, 0.0), V3(1.0, -1.0, 0.0), V3(math.nan, -1.0, 0.0)],
+    faces=[[0, 1, 2, 3]],
+)
+d_k.bmap = {(0, 0): 0, (0, 1): 1, (1, 0): 1, (1, 1): 2, (2, 0): 2, (2, 1): 3, (3, 0): 3, (3, 1): 0}
+err_k = None
+jp_k = None
+try:
+    jp_k = CV.joinPatch(base_k, d_k, 1e-4)
+except Exception as exc:
+    err_k = exc
+check('k: NaN/inf 포함 베이스·패치에서 joinPatch 예외 없음 및 유한 경계 정점 결합',
+      err_k is None and jp_k is not None and jp_k.joined == 2 and jp_k.open == 2
+      and len(jp_k.pos) == len(base_k.pos) + 2 and len(jp_k.faces) == 2,
+      f'err={err_k!r}, joined={jp_k.joined if jp_k else None}, open={jp_k.open if jp_k else None}, verts={len(jp_k.pos) if jp_k else None}')
+
+
+# ======================= l) C3 (fork.16): patch winding follows joined neighbours =======================
+# l1) Synthetic, deterministic: base quad strip on x in [-1, 0], z in [0, 2] whose directed edges along x=0
+# run (z0->z1), (z1->z2); patch 2x1 quad grid on x in [0, 1], z in [0, 2] with side 0 on x=0.
+base_l1 = M.MeshData(
+    pos=[V3(0.0, 0.0, 0.0), V3(0.0, 0.0, 1.0), V3(0.0, 0.0, 2.0),
+         V3(-1.0, 0.0, 0.0), V3(-1.0, 0.0, 1.0), V3(-1.0, 0.0, 2.0)],
+    faces=[[0, 1, 4, 3], [1, 2, 5, 4]],
+)
+pos_l1 = [V3(0.0, 0.0, 0.0), V3(0.0, 0.0, 1.0), V3(0.0, 0.0, 2.0),
+          V3(1.0, 0.0, 0.0), V3(1.0, 0.0, 1.0), V3(1.0, 0.0, 2.0)]
+bmap_l1 = {(0, 0): 0, (0, 1): 1, (0, 2): 2}
+
+# Inconsistent patch: directed edges along x=0 also run (0->1), (1->2) -> must reorient
+d_l1_inc = M.MeshData(pos=[p.clone() for p in pos_l1], faces=[[0, 1, 4, 3], [1, 2, 5, 4]])
+d_l1_inc.bmap = dict(bmap_l1)
+j_l1_inc = CV.PatchJoiner(base_l1, 1e-6)
+st_l1_inc = j_l1_inc.add(d_l1_inc)
+out_l1_inc = j_l1_inc.data()
+dups_l1_inc = dup_directed_edges(out_l1_inc.faces)
+check('l1: 비일관 패치 join 시 reoriented=True, joined=3, 방향 중복 엣지 없음',
+      st_l1_inc['reoriented'] is True and st_l1_inc['joined'] == 3 and dups_l1_inc == [],
+      f'reoriented={st_l1_inc["reoriented"]}, joined={st_l1_inc["joined"]}, dups={dups_l1_inc}')
+
+# Already opposite patch: directed edges along x=0 run (1->0), (2->1) -> no reorient needed
+d_l1_opp = M.MeshData(pos=[p.clone() for p in pos_l1], faces=[list(reversed(f)) for f in d_l1_inc.faces])
+d_l1_opp.bmap = dict(bmap_l1)
+j_l1_opp = CV.PatchJoiner(base_l1, 1e-6)
+st_l1_opp = j_l1_opp.add(d_l1_opp)
+out_l1_opp = j_l1_opp.data()
+dups_l1_opp = dup_directed_edges(out_l1_opp.faces)
+check('l1: 이미 반대 방향 엣지 패치 join 시 reoriented=False, joined=3, 방향 중복 엣지 없음',
+      st_l1_opp['reoriented'] is False and st_l1_opp['joined'] == 3 and dups_l1_opp == [],
+      f'reoriented={st_l1_opp["reoriented"]}, joined={st_l1_opp["joined"]}, dups={dups_l1_opp}')
+
+# User flip=True on inconsistent patch: faces arrive already reversed by user flip; joiner undoes flip, votes, reorients, then re-applies flip
+d_l1_uflip = M.MeshData(pos=[p.clone() for p in pos_l1], faces=[list(reversed(f)) for f in d_l1_inc.faces])
+d_l1_uflip.bmap = dict(bmap_l1)
+j_l1_uflip = CV.PatchJoiner(base_l1, 1e-6)
+st_l1_uflip = j_l1_uflip.add(d_l1_uflip, flip=True)
+out_l1_uflip = j_l1_uflip.data()
+n_pf1 = len(d_l1_inc.faces)
+pf1_false = [list(f) for f in out_l1_inc.faces[-n_pf1:]]
+pf1_true = [list(f) for f in out_l1_uflip.faces[-n_pf1:]]
+check('l1: flip=True 시 패치 면은 flip=False 결과의 정확한 역순',
+      st_l1_uflip['reoriented'] is True and st_l1_uflip['joined'] == 3
+      and pf1_true == [list(reversed(f)) for f in pf1_false],
+      f'reoriented={st_l1_uflip["reoriented"]}, false={pf1_false}, true={pf1_true}')
+
+# l2) Integration: scene (a) with wall flipped so wall faces point opposite to patch preview
+P_l2, g_l2, wall_l2, pt_l2, _ = wall_patch_scene(xoff=2.0, rows=3, step=0.5)
+wall_l2.p['flip'] = True
+rebuild_dirty(P_l2)
+T_l2 = RW.buildRowTables(P_l2).T
+wall_only_l2 = CV.buildGroupMesh(P_l2, [wall_l2], T_l2)
+pd_l2 = PT.patchData(P_l2, pt_l2)
+n_wf2 = len(wall_only_l2.faces)
+n_pf2 = len(pd_l2.faces)
+
+dbg_l2 = {}
+m_l2 = CV.convert_groups(P_l2, T_l2, dbg_per_mesh=dbg_l2)[0]
+pj_l2 = dbg_l2[m_l2.id].get('patchJoin')
+s0_l2 = pj_l2.get('sides', {}).get(pt_l2.id, {}).get(0) if pj_l2 else None
+dups_l2 = dup_directed_edges(m_l2.data.faces)
+n_wall_l2 = sum_normal(m_l2.data.pos, m_l2.data.faces[:n_wf2])
+n_patch_l2 = sum_normal(m_l2.data.pos, m_l2.data.faces[-n_pf2:])
+n_prev_l2 = sum_normal(pd_l2.pos, pd_l2.faces)
+check('l2: 반전된 벽 + 패치 통합 변환 시 공유 변 5/5 결합, 방향 중복 엣지 없음, 패치 법선 == 벽 법선',
+      len(m_l2.data.faces) == n_wf2 + n_pf2 and s0_l2 == [5, 5]
+      and dups_l2 == [] and problems(m_l2.data) == []
+      and n_patch_l2.dot(n_wall_l2) > 0 and n_patch_l2.dot(n_prev_l2) < 0,
+      f's0={s0_l2}, dups={dups_l2}, probs={problems(m_l2.data)}, wall_dot={n_patch_l2.dot(n_wall_l2):.6g}, prev_dot={n_patch_l2.dot(n_prev_l2):.6g}')
+
+pf2_false = [list(f) for f in m_l2.data.faces[-n_pf2:]]
+err_l2_flip = PT.setPatchProp(P_l2, pt_l2, 'flip', True)
+m_l2_flip = CV.convert_groups(P_l2, T_l2)[0]
+pf2_true = [list(f) for f in m_l2_flip.data.faces[-n_pf2:]]
+check('l2: pt.flip=True 시 패치 면은 pt.flip=False 결과의 정확한 역순',
+      err_l2_flip is None and pf2_true == [list(reversed(f)) for f in pf2_false],
+      f'n_pf={n_pf2}, sample_false={pf2_false[0] if pf2_false else None}, sample_true={pf2_true[0] if pf2_true else None}')
+
+
+# ======================= m) C6: broken patch in patch-only group =======================
+P_m = edit.new_project()
+g_m = G.createGroup(P_m, None, 'BrokenPatchOnly')
+P_m.settings.convChecked = [g_m.id]
+M0_ = edit.newAnchor(P_m, V3(0.0, 1.5, 0.0))
+M1_ = edit.newAnchor(P_m, V3(2.0, 1.5, 0.0))
+M2_ = edit.newAnchor(P_m, V3(2.0, 1.5, 2.0))
+M3_ = edit.newAnchor(P_m, V3(0.0, 1.5, 2.0))
+mcs = [curve(P_m, [M0_, M1_], g_m.id), curve(P_m, [M1_, M2_], g_m.id),
+       curve(P_m, [M2_, M3_], g_m.id), curve(P_m, [M3_, M0_], g_m.id)]
+pt_m, msg_m = PT.makePatch(P_m, mcs, rows=2, cols=2)
+assert pt_m is not None and msg_m is None, msg_m
+pt_m.sides[0]['a1'] = -999                                          # break corner continuity without deleting the patch
+rebuild_dirty(P_m)
+T_m = RW.buildRowTables(P_m).T
+plan_m = CV.conversionPlan(P_m)
+ms_m = CV.convert_groups(P_m, T_m)
+check('m: 깨진 패치 전용 그룹은 conversionPlan 및 convert_groups에서 제외',
+      PT.validPatch(P_m, pt_m) is False and plan_m == [] and ms_m == [],
+      f'valid={PT.validPatch(P_m, pt_m)}, plan={plan_m}, meshes={ms_m}')
+
+
+# ======================= n) C4: effects._meshes includes patch-only ticked group =======================
+em_po = E._meshes(P_po)
+em_m = E._meshes(P_m)
+check('n: effects._meshes가 유효 패치 전용 체크 그룹 포함 (깨진 패치는 제외)',
+      len(em_po) == 1 and em_po[0][0] is g_po and em_po[0][1] == [] and em_m == [],
+      f'em_po={em_po}, em_m={em_m}')
+
+
+# ======================= o) C7: PatchJoiner incremental hashing (20000 base verts, 10 patches) =======================
+rng = random.Random(42)
+base_o = M.MeshData(
+    pos=[V3(rng.uniform(-10.0, 10.0), rng.uniform(-10.0, 10.0), rng.uniform(-10.0, 10.0)) for _ in range(20000)],
+    faces=[[0, 1, 2]],
+)
+eps_o = 1e-4
+patches_o = []
+for pi in range(10):
+    b0 = pi * 5
+    pos_p = []
+    for r in range(5):
+        for s in range(5):
+            if r == 0:
+                pos_p.append(base_o.pos[b0 + s].clone())
+            else:
+                pos_p.append(V3(100.0 + pi * 10.0 + s * 0.5, float(r) * 0.5, 0.0))
+    faces_p = [[r * 5 + s, r * 5 + s + 1, (r + 1) * 5 + s + 1, (r + 1) * 5 + s] for r in range(4) for s in range(4)]
+    bmap_p = {}
+    for k in range(5):
+        bmap_p[(0, k)] = k
+        bmap_p[(2, k)] = 20 + (4 - k)
+        bmap_p[(1, k)] = k * 5 + 4
+        bmap_p[(3, k)] = (4 - k) * 5
+    dp = M.MeshData(pos=pos_p, faces=faces_p)
+    dp.bmap = bmap_p
+    patches_o.append(dp)
+t0_o = time.perf_counter()
+joiner_o = CV.PatchJoiner(base_o, eps_o)
+stats_o = [joiner_o.add(dp) for dp in patches_o]
+out_o = joiner_o.data()
+dt_o = time.perf_counter() - t0_o
+wrap_o = CV.joinPatch(base_o, patches_o[0], eps_o)
+st0 = stats_o[0]
+check('o: PatchJoiner 20000정점 베이스 + 10패치 완료 및 첫 패치 통계 == joinPatch 래퍼',
+      len(out_o.faces) == 1 + 10 * 16
+      and st0['joined'] == wrap_o.joined and st0['open'] == wrap_o.open
+      and st0['dropped'] == wrap_o.dropped and st0['sides'] == wrap_o.sides
+      and st0['joined'] >= 5,
+      f'time={dt_o * 1000:.1f}ms, verts={len(out_o.pos)}, faces={len(out_o.faces)}, joined0={st0["joined"]}, open0={st0["open"]}')
 
 
 bad = [n for ok, n in RESULTS if not ok]

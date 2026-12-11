@@ -881,7 +881,7 @@ def wall_counts(P):
 
 
 def patch_counts(P):
-    """fork.15: {group id: the patches inside it, its sub-groups' too}: one pass over the patches, for a list of groups"""
+    """fork.16: {group id: the patches inside it, its sub-groups' too}: one pass over the patches, for a list of groups"""
     out = {}
     for pt in P.patches():
         g = P.parentOf(pt)
@@ -896,9 +896,9 @@ def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None,
     the HairMesh Menu wraps them by width and shows the step in a column of its own: part 2 of the lot ux7) — and the
     item with an empty text"""
     n = (wall_counts(P) if walls is None else walls).get(g.id, 0)
-    k = (patch_counts(P) if patches is None else patches).get(g.id, 0)   # fork.15
+    k = (patch_counts(P) if patches is None else patches).get(g.id, 0)   # fork.16
     parts = [g.name, f'({n} wall{"" if n == 1 else "s"})']
-    if k > 0:                                                       # fork.15
+    if k > 0:                                                       # fork.16
         parts.append(f'({k} patch{"" if k == 1 else "es"})')
     if inside:
         parts.append(f'· {inside} ticked inside')
