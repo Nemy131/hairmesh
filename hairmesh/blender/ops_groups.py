@@ -880,12 +880,28 @@ def wall_counts(P):
     return out
 
 
-def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None):
+def patch_counts(P):
+    """fork.16: {group id: the patches inside it, its sub-groups' too}: one pass over the patches, for a list of groups"""
+    out = {}
+    for pt in P.patches():
+        g = P.parentOf(pt)
+        while g is not None:
+            out[g.id] = out.get(g.id, 0) + 1
+            g = P.parentOf(g)
+    return out
+
+
+def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None, patches=None):
     """tick_item's text as parts — the name, the walls, then what is said about the group (the Conversion tree of
     the HairMesh Menu wraps them by width and shows the step in a column of its own: part 2 of the lot ux7) — and the
     item with an empty text"""
     n = (wall_counts(P) if walls is None else walls).get(g.id, 0)
-    parts = [g.name, f'({n} wall{"" if n == 1 else "s"})'] + ([f'· {inside} ticked inside'] if inside else [])
+    k = (patch_counts(P) if patches is None else patches).get(g.id, 0)   # fork.16
+    parts = [g.name, f'({n} wall{"" if n == 1 else "s"})']
+    if k > 0:                                                       # fork.16
+        parts.append(f'({k} patch{"" if k == 1 else "es"})')
+    if inside:
+        parts.append(f'· {inside} ticked inside')
     if state == 'via':
         kind, unit = where_in(P, g, via)
         parts.append(f'(via {via.name}' + (f', with {unit.name}' if kind == 'with' else '') + ')')

@@ -28,7 +28,7 @@ from .js import js_div, js_num_str, to_precision_number, truthy
 from .vec3 import Vec3
 
 PROJ_RE = re.compile(r'\.(hairmesh|json)\Z', re.IGNORECASE)        # 1280 (JavaScript's $ without the m flag: the very end)
-LEFT_BEHIND = ('head', 'guide', 'mesh', 'imesh')                    # 10432
+LEFT_BEHIND = ('head', 'guide', 'mesh', 'imesh')                    # 10432 (fork.16: meshes are left behind, so MeshItem.srcPatches needs no remap)
 
 
 @dataclass
