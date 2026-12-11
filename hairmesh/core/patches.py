@@ -28,6 +28,9 @@ BAD_TRI = 'A 3-sided patch needs an even number of columns, at least 2 and fewer
 BAD_BULGE = 'Bulge must be a number'
 BAD_FLIP = 'Flip must be on or off (True / False, 1 / 0)'
 BAD_KEY = 'Unknown patch property: {key}'
+JUNCTION_CORNER = 'A curve junction must stay a corner'             # fork.16
+CORNER_COUNT = 'A patch needs 3 or 4 corners'                       # fork.16
+NOT_ON_LOOP = "Click an anchor on the patch's boundary"             # fork.16
 PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip')
 SMOOTH_ITERS = 10                                                   # Jacobi passes over the inner edges of a 3-sided patch
 _RUNS = weakref.WeakKeyDictionary()                                 # fork.14: Patch -> [tuple of anchor ids per side]
@@ -38,6 +41,81 @@ def _runIds(c, i0, i1):
     if i0 <= i1:
         return tuple(a.id for a in c.anchors[i0:i1 + 1])
     return tuple(a.id for a in c.anchors[i1:i0 + 1][::-1])
+
+
+def loopInfo(P, curves):
+    """fork.16: boundary anchors and curve-junction anchors of the closed loop through `curves` (filtered and found
+    exactly as makePatch does). Returns ((loop_ids, junction_ids), None) — tuples of anchor ids in loop order,
+    junction_ids being the anchors where the loop changes curve — or (None, message)."""
+    cs = [c for c in curves if c is not None and c.type == 'curve' and len(c.anchors) >= 2]
+    if len(cs) < 2:
+        return None, FEW_CURVES
+    loop = findLoop(P, cs)
+    if loop is None:
+        return None, NO_LOOP
+    Pth, V = loop
+    n = len(Pth)
+    loop_ids = tuple(a.id for a in Pth)
+    junction_ids = tuple(Pth[i].id for i in range(n) if V[i] is not V[(i + n - 1) % n])
+    return (loop_ids, junction_ids), None
+
+
+def _patchLoopData(P, pt):
+    """fork.16: (loop_ids, via_cids, junction_ids) rebuilt from an existing patch's sides (each side's anchor run
+    concatenated via _run / _runIds without repeating the shared corner, and the side's curve id for each step along
+    it; a junction is a corner where the sides before and after lie on different curves). None when any side is broken
+    or the sides do not form a simple closed loop."""
+    if pt is None or len(pt.sides) < 2:
+        return None
+    n = len(pt.sides)
+    loop_ids = []
+    via_cids = []
+    junction_ids = []
+    for i, sd in enumerate(pt.sides):
+        r = _run(P, sd)
+        if r is None or sd['a1'] != pt.sides[(i + 1) % n]['a0']:
+            return None
+        ids = _runIds(*r)
+        loop_ids.extend(ids[:-1])
+        via_cids.extend([sd['c']] * (len(ids) - 1))
+        if sd['c'] != pt.sides[(i - 1) % n]['c']:
+            junction_ids.append(sd['a0'])
+    if len(set(loop_ids)) != len(loop_ids):
+        return None
+    return tuple(loop_ids), tuple(via_cids), tuple(junction_ids)
+
+
+def patchLoop(P, pt):
+    """fork.16: (loop_ids, junction_ids) rebuilt from an existing patch's sides (each side's anchor run concatenated
+    without repeating the shared corners; a junction is a corner where the sides before and after have different curve
+    ids). None when a side is broken."""
+    data = _patchLoopData(P, pt)
+    return None if data is None else (data[0], data[2])
+
+
+def toggleCornerIds(loop_ids, junction_ids, corners, anchor_id, need=True):
+    """fork.16: pure corner-set toggle on a loop's anchor ids. Rejects anchors not on `loop_ids` (NOT_ON_LOOP) and
+    removing a curve junction in `junction_ids` (JUNCTION_CORNER). Returns (new_corners_tuple, None) in loop order, or
+    (None, message): with need=True the result must have 3 or 4 corners (CORNER_COUNT); with need=False (used while a
+    2-curve loop has no patch yet) any count up to 4 is allowed and > 4 gives CORNER_COUNT."""
+    loop = tuple(loop_ids)
+    if anchor_id not in loop:
+        return None, NOT_ON_LOOP
+    jset = set(junction_ids)
+    cset = set(corners)
+    if anchor_id in cset:
+        if anchor_id in jset:
+            return None, JUNCTION_CORNER
+        cset.remove(anchor_id)
+    else:
+        cset.add(anchor_id)
+    out = tuple(aid for aid in loop if aid in cset)
+    if need:
+        if len(out) not in (3, 4):
+            return None, CORNER_COUNT
+    elif len(out) > 4:
+        return None, CORNER_COUNT
+    return out, None
 
 
 def _recordRuns(P, pt):
@@ -63,17 +141,32 @@ def countsError(nsides, rows, cols):
     return None
 
 
-def sidesOf(P, loop):
-    """the sides of a closed loop (Pth, V) of walls.findLoop: every run of one curve is a side, {'c', 'a0', 'a1'} in loop
-    order (side[i].a1 is side[i + 1].a0). Returns (sides, None), or (None, message) unless there are 3 or 4."""
+def sidesOf(P, loop, corners=None):
+    """the sides of a closed loop (Pth, V) of walls.findLoop: every run between consecutive corners is a side,
+    {'c', 'a0', 'a1'} in loop order (side[i].a1 is side[i + 1].a0). With corners=None (default), corners are the curve
+    junctions (BAD_SIDES unless 3 or 4). With `corners` (fork.16, iterable of anchor ids), every id must lie on the
+    loop (NOT_ON_LOOP), every junction must stay a corner (JUNCTION_CORNER), and there must be 3 or 4 corners
+    (CORNER_COUNT); extra corners split a curve's run into multiple sides."""
     Pth, V = loop
     n = len(Pth)
-    corners = [i for i in range(n) if V[i] is not V[(i + n - 1) % n]]
-    if len(corners) not in (3, 4):
-        return None, BAD_SIDES.format(n=len(corners))
+    junc = [i for i in range(n) if V[i] is not V[(i + n - 1) % n]]
+    if corners is None:
+        idx = junc
+        if len(idx) not in (3, 4):
+            return None, BAD_SIDES.format(n=len(idx))
+    else:                                                           # fork.16
+        cset = set(corners)
+        lids = {a.id for a in Pth}
+        if not cset.issubset(lids):
+            return None, NOT_ON_LOOP
+        if any(Pth[i].id not in cset for i in junc):
+            return None, JUNCTION_CORNER
+        idx = [i for i in range(n) if Pth[i].id in cset]
+        if len(idx) not in (3, 4):
+            return None, CORNER_COUNT
     sides = []
-    for j, u in enumerate(corners):
-        w = corners[(j + 1) % len(corners)]
+    for j, u in enumerate(idx):
+        w = idx[(j + 1) % len(idx)]
         sides.append({'c': V[u].id, 'a0': Pth[u].id, 'a1': Pth[w].id})
     return sides, None
 
@@ -124,26 +217,11 @@ def sidePoints(P, sd, n):
     return out
 
 
-def makePatch(P, curves, rows=None, cols=None):
-    """A Patch over the loop through `curves` (welded at the corners). Side 0 is the run of the first selected curve:
-    the selection order picks only that curve (where a 4-sided patch's columns run). Which way the sides go — and so a
-    3-sided patch's apex, the end of side 0 — is the direction of the loop findLoop finds, which starts from the first
-    curve's first anchor: in practice the first curve's anchor order (its run's last anchor is the apex), not the order
-    of the clicks. Defaults: cols from side 0's length (3 sides: side 2's) over the project loop step
-    (hairmesh_io.defaultStep), rows from side 1's (3 sides: the mean of sides 0 and 1). 3 sides: a default cols is made
-    even, at least 2, and below twice a given rows (min(cols, 2 * rows - 2)); a default rows is raised above half the
-    cols; rows 1 cannot make a 3-sided patch (BAD_TRI). Returns (patch, None) or (None, message)."""
-    cs = [c for c in curves if c is not None and c.type == 'curve' and len(c.anchors) >= 2]
-    if len(cs) < 2:
-        return None, FEW_CURVES
-    loop = findLoop(P, cs)
-    if loop is None:
-        return None, NO_LOOP
-    sides, msg = sidesOf(P, loop)
-    if msg:
-        return None, msg
-    k = next((i for i, sd in enumerate(sides) if sd['c'] == cs[0].id), 0)
-    sides = sides[k:] + sides[:k]
+def defaultCounts(P, sides, rows=None, cols=None):
+    """fork.16: default (rows, cols) for `sides` (3 or 4 sides) from their arc lengths over the project loop step
+    (hairmesh_io.defaultStep), preserving any given rows or cols. 4 sides: cols from side 0, rows from side 1.
+    3 sides: cols from side 2 (even, >= 2, and <= 2 * rows - 2 when rows >= 2 is given); rows from the mean of sides 0
+    and 1, raised above cols // 2."""
     L = [sideLength(P, sd) for sd in sides]
     step = defaultStep(P)
     tri = len(sides) == 3
@@ -157,6 +235,29 @@ def makePatch(P, curves, rows=None, cols=None):
         rows = max(1, js_round(((L[0] + L[1]) / 2 if tri else L[1]) / step))
         if tri:
             rows = max(rows, cols // 2 + 1)                         # (the rule: cols < 2 * rows)
+    return rows, cols
+
+
+def makePatch(P, curves, rows=None, cols=None, corners=None):
+    """A Patch over the loop through `curves` (welded at the corners). Side 0 is the first side whose curve is the first
+    selected curve: the selection order picks only that curve (where a 4-sided patch's columns run). Which way the sides
+    go — and so a 3-sided patch's apex, the end of side 0 — is the direction of the loop findLoop finds, which starts
+    from the first curve's first anchor: in practice the first curve's anchor order (its run's last anchor is the apex),
+    not the order of the clicks. Optional `corners` (fork.16, iterable of anchor ids on the loop, containing every curve
+    junction) chooses the 3 or 4 corners explicitly. Defaults: defaultCounts(P, sides, rows, cols). Returns (patch, None)
+    or (None, message)."""
+    cs = [c for c in curves if c is not None and c.type == 'curve' and len(c.anchors) >= 2]
+    if len(cs) < 2:
+        return None, FEW_CURVES
+    loop = findLoop(P, cs)
+    if loop is None:
+        return None, NO_LOOP
+    sides, msg = sidesOf(P, loop, corners=corners)                  # fork.16
+    if msg:
+        return None, msg
+    k = next((i for i, sd in enumerate(sides) if sd['c'] == cs[0].id), 0)
+    sides = sides[k:] + sides[:k]
+    rows, cols = defaultCounts(P, sides, rows, cols)                # fork.16
     msg = countsError(len(sides), rows, cols)
     if msg:
         return None, msg
@@ -164,6 +265,42 @@ def makePatch(P, curves, rows=None, cols=None):
     _recordRuns(P, pt)
     P.rev += 1
     return pt, None
+
+
+def toggleCorner(P, pt, anchor_id):
+    """fork.16: toggle `anchor_id` as a corner of an existing patch `pt` (adding a middle anchor or removing a
+    non-junction corner). Rebuilds `pt.sides` along the patch's loop, rotating side 0 to start at the old side 0's `a0`
+    when still a corner (else at the first corner after it in loop order), re-defaults both rows and cols via
+    defaultCounts, marks `pt.dirty`, records runs, and bumps `P.rev`. Returns (True, None) on success, or
+    (False, message) with nothing changed."""
+    data = _patchLoopData(P, pt)
+    if data is None:
+        return False, NO_LOOP
+    loop_ids, via_cids, junction_ids = data
+    old_corners = tuple(sd['a0'] for sd in pt.sides)
+    new_corners, msg = toggleCornerIds(loop_ids, junction_ids, old_corners, anchor_id, need=True)
+    if msg:
+        return False, msg
+    idx_of = {aid: i for i, aid in enumerate(loop_ids)}
+    cidx = [idx_of[aid] for aid in new_corners]
+    new_sides = []
+    for j, u in enumerate(cidx):
+        w = cidx[(j + 1) % len(cidx)]
+        new_sides.append({'c': via_cids[u], 'a0': loop_ids[u], 'a1': loop_ids[w]})
+    old_i = idx_of[pt.sides[0]['a0']]
+    k = next((j for j, u in enumerate(cidx) if u >= old_i), 0)
+    new_sides = new_sides[k:] + new_sides[:k]
+    rows, cols = defaultCounts(P, new_sides)
+    msg = countsError(len(new_sides), rows, cols)
+    if msg:
+        return False, msg
+    pt.sides = new_sides
+    pt.rows = rows
+    pt.cols = cols
+    pt.dirty = True
+    _recordRuns(P, pt)
+    P.rev += 1
+    return True, None
 
 
 def setPatchProp(P, pt, key, value):
@@ -535,4 +672,6 @@ def fixPatches(P, amap=None, skip=(), pts=None):
 
 
 __all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons',
-           'usesCurve', 'patchCurveIds', 'validPatch', 'remapSides', 'fixPatches']
+           'usesCurve', 'patchCurveIds', 'validPatch', 'remapSides', 'fixPatches',
+           'JUNCTION_CORNER', 'CORNER_COUNT', 'NOT_ON_LOOP',                                        # fork.16
+           'loopInfo', 'patchLoop', 'toggleCornerIds', 'defaultCounts', 'toggleCorner']             # fork.16

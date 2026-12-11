@@ -4,7 +4,7 @@
 the bridge to Blender objects."""
 import bpy
 
-from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_isolate, ops_profile, ops_topology, ops_transform, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, ops_zip, owner, prefs, project_ops, props, session, slow, state, tool, ui, updates
+from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_isolate, ops_profile, ops_topology, ops_transform, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, ops_zip, owner, patch_tool, prefs, project_ops, props, session, slow, state, tool, ui, updates
 
 _CLASSES = (import_project.HAIRMESH_OT_import_project, project_ops.HAIRMESH_OT_new_project, project_ops.HAIRMESH_OT_set_head,
             project_ops.HAIRMESH_OT_export_project, project_ops.HAIRMESH_OT_save_project, migrate_op.HAIRMESH_OT_migrate_project, *convert_op.CLASSES)
@@ -29,6 +29,7 @@ def register():
     ops_weld.register()
     ops_zip.register()
     ops_walls.register()
+    patch_tool.register()                                           # fork.16: modal Patch tool
     ops_xjunc.register()                                            # 1.1f: the X junctions (the anchor pie, the group sheet)
     ops_scissors.register()
     ops_split.register()                                            # 1.1f: Scissors > Split Ends
@@ -86,6 +87,7 @@ def unregister():
     ops_split.unregister()
     ops_scissors.unregister()
     ops_xjunc.unregister()
+    patch_tool.unregister()
     ops_walls.unregister()
     ops_zip.unregister()
     ops_weld.unregister()
