@@ -148,7 +148,12 @@ def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
     move. 'SELECTION': selectionAnchors (the original's brushAnchors, fork.11: walls and anchors too). 'GROUP': every anchor of every curve in the groups of the
     selection, nested groups too: a selected group itself, else the nearest group above a selected item or above a
     curve holding a selected anchor (an item outside any group: its own curves). 'ANCHORS': the selected anchors only.
-    GROUP and ANCHORS give [] when nothing fits (they never fall back to every anchor)"""
+    GROUP and ANCHORS give [] when nothing fits (they never fall back to every anchor). 'ALL' (fork.13, the owner's
+    request): the selection is ignored, every anchor of `anchor_list` moves but a NURBS disc's ring anchors (as
+    brushAnchors with nothing selected); `anchor_list` is what the viewport shows, so a curve a group's Auto mode hides
+    stays out"""
+    if limit == 'ALL':                                              # fork.13: every anchor shown, whatever is selected
+        return [a for a in anchor_list if not isRingAnchor(P, a)]
     if limit == 'ANCHORS':
         asel = set(sel_anchors)
         return [a for a in anchor_list if a.id in asel]

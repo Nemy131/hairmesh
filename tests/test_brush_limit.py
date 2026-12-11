@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fork (Nemy131/hairmesh) 1.2.0+fork.8: unit tests of the anchor Brush's Affect (core/anchorbrush.py limitAnchors):
-# Selection (the original brushAnchors), Selected Groups, Selected Anchors.
+# Selection (the original brushAnchors), Selected Groups, Selected Anchors; fork.13: All.
 #   "<Blender 5.3>/5.3/python/bin/python.exe" -X utf8 tests/test_brush_limit.py
 import os
 import sys
@@ -77,6 +77,15 @@ check('Anchors = 선택한 앵커만', ids(AB.limitAnchors(P, 'ANCHORS', [], sel
 check('Anchors, 커브 선택은 무시', ids(AB.limitAnchors(P, 'ANCHORS', [c5.id], sel, ALL)) == set(sel))
 
 check('안내 문구: Groups·Anchors만', set(AB.NOTHING_TO_LIMIT) == {'GROUP', 'ANCHORS'})
+
+# ---- All (fork.13): the selection is ignored, every anchor shown but a disc's rings ----
+for label, si, sa in (('선택 없음', [], []), ('커브 선택', [c4.id], []), ('wall 선택', [w.id], []), ('그룹 선택', [g1.id], []),
+                      ('앵커 선택', [], [c5.anchors[0].id]), ('전부 섞어 선택', [c1.id, w.id, g2.id], [a5])):
+    check(f'All, {label} = 화면의 모든 앵커', ids(AB.limitAnchors(P, 'ALL', si, sa, ALL)) == ids(ALL))
+check('All, 화면에 없는 앵커는 제외(anchor_list 안에서만)', ids(AB.limitAnchors(P, 'ALL', [c1.id], [], c4.anchors)) == aids(c4))
+ring = curve(P, None, 6); ring.ring = 'disc-x'                     # (a NURBS disc's ring curve: in anchor_list while the disc is selected)
+check('All, 디스크 링 앵커는 제외', ids(AB.limitAnchors(P, 'ALL', [], [], ALL + list(ring.anchors))) == ids(ALL))
+check('All은 안내 문구 없음(항상 대상 있음)', 'ALL' not in AB.NOTHING_TO_LIMIT)
 
 failed = [n for ok, n in RESULTS if not ok]
 print(f'SUMMARY 통과 {len(RESULTS) - len(failed)} / 실패 {len(failed)}')
