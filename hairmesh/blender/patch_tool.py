@@ -19,6 +19,12 @@ CORNER_RING_PX = 8.0                                                # ring radiu
 CORNER_RING_W = 2.0                                                 # ring line width (at 100 %: pick.line_scale)
 
 
+def _info(op):
+    """fork.17: the current patch's effective counts from the live wall grids."""
+    root = bpy.data.objects.get(op.root_name) if op.pt is not None and op.root_name else None
+    return live.patch_match_info(root, op.P, op.pt) if root is not None else None
+
+
 def _region(area):
     return next((r for r in area.regions if r.type == 'WINDOW'), None) if area is not None else None
 
@@ -165,7 +171,7 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
         return (a, r) if r is not None else None
 
     def _say(self, area):
-        live.header(area, PT.headerText(self.pt, self.corners), PT.KEYS)
+        live.header(area, PT.headerText(self.pt, self.corners, _info(self)), PT.KEYS)
         area.tag_redraw()
 
     def _revert(self, context):
@@ -261,7 +267,8 @@ def _step(op, context, event):
         if op.pt is None:                                           # (ignored while PENDING: no patch yet)
             return {'RUNNING_MODAL'}
         rev0 = P.rev
-        msg = PT.apply(P, op.pt, act)
+        info = _info(op)
+        msg = PT.apply(P, op.pt, act, fixed=info[2] if info else ())
         if msg:
             op.report({'INFO'}, wording.core(msg))
         elif P.rev != rev0:

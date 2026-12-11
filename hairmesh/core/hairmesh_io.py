@@ -373,7 +373,7 @@ def _item_from_dict(o, proj):
     return M.Item(**c)
 
 
-_PATCH_KNOWN = ('id', 'type', 'name', 'parent', 'visible', 'q', 'sides', 'rows', 'cols', 'bulge', 'flip')   # fork.13: the keys snapshot writes for a patch
+_PATCH_KNOWN = ('id', 'type', 'name', 'parent', 'visible', 'q', 'sides', 'rows', 'cols', 'bulge', 'flip', 'match')
 
 
 def _patch_from_dict(o, c):
@@ -397,7 +397,7 @@ def _patch_from_dict(o, c):
         if not isinstance(sd, dict) or any(sd.get(k) is None for k in ('c', 'a0', 'a1')):
             raise ProjectFormatError(f'patch {o["id"]}: a side without c / a0 / a1 ({sd!r})')
     return M.Patch(**c, sides=[{'c': sd['c'], 'a0': sd['a0'], 'a1': sd['a1']} for sd in sides], rows=rc['rows'], cols=rc['cols'],
-                   bulge=float(num('bulge')), flip=bool(o.get('flip')))
+                   bulge=float(num('bulge')), flip=bool(o.get('flip')), match=bool(o.get('match', True)))
 
 
 def fit_to_hair(proj):
@@ -553,6 +553,8 @@ def snapshot(proj, mesh_data=True):
             o.update(part=it.part, low=it.low, p=dict(it.p))
         elif t == 'patch':                                          # fork.13 (core/patches.py)
             o.update(sides=[{'c': sd['c'], 'a0': sd['a0'], 'a1': sd['a1']} for sd in it.sides], rows=it.rows, cols=it.cols, bulge=it.bulge, flip=bool(it.flip))
+            if not it.match:                                        # fork.17: the default keeps the old file byte for byte
+                o['match'] = False
             for k, v in it.raw.items():                             # (keys of a later version, as read; not a known one the item dropped, e.g. q)
                 if k not in _PATCH_KNOWN:
                     o.setdefault(k, _copy(v))

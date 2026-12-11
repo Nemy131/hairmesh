@@ -14,9 +14,9 @@ import weakref
 
 from .curves import rebuildCurve
 from .edit import addItem, deleteItem
-from .geom import faceNormal, polyLen, resample
+from .geom import atF, faceNormal, nearestF, polyLen, resample
 from .hairmesh_io import defaultStep
-from .js import js_round
+from .js import js_max, js_round, nullish, to_int32
 from . import model as M
 from .vec3 import V3
 from .walls import NO_LOOP, findLoop
@@ -32,7 +32,15 @@ JUNCTION_CORNER = 'A curve junction must stay a corner'             # fork.16
 CORNER_COUNT = 'A patch needs 3 or 4 corners'                       # fork.16
 NOT_ON_LOOP = "Click an anchor on the patch's boundary"             # fork.16
 SEAM_RUN = 'A side would go the other way round a closed curve: add a corner on that curve'   # fork.16
-PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip')
+MATCH_TOL = 0.25                                                    # fork.17: x loop step; rows sit on chords of the resampled curve (~2e-4 steps off on a bend)
+CORNER_GAP = 0.25                                                   # x loop step; leave out a near-corner row to avoid a sliver
+COVER = 2.0                                                         # an end gap of up to this many reference spacings still covers the run
+MATCH_FIXED = '{what} fixed by the wall beside it — turn off Match Walls to set it'
+MATCH_UNEVEN = ('Match Walls: the walls beside sides {a} and {b} have {na} and {nb} faces; '
+                'side {s} gets {k} extra points between its wall vertices')
+MATCH_TRI = 'Match Walls: side {i} stays unmatched — its wall would break the 3-sided rule (columns even, at least 2 and fewer than twice the rows)'
+BAD_MATCH = 'Match Walls must be on or off (True / False, 1 / 0)'
+PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip', 'match')
 SMOOTH_ITERS = 10                                                   # Jacobi passes over the inner edges of a 3-sided patch
 _RUNS = weakref.WeakKeyDictionary()                                 # fork.14: Patch -> [tuple of anchor ids per side]
 
@@ -279,6 +287,150 @@ def sidePoints(P, sd, n):
     return out
 
 
+def wallBorderPoints(P, walls, cid, T, grid=None, cache=None):
+    """fork.17: the column on cid of each neighbouring wall's actual grid. Live can append the twin's vertices
+    to the grid: the first R rows are the original wall. Convert can share one grid per wall across all patches."""
+    from .surfaces import surfaceData
+    border = []
+    for sf in walls:
+        if sf.type != 'surface' or getattr(sf, 'twin', False) or cid not in (sf.a, sf.b):
+            continue
+        TA = T.get(sf.a)
+        if TA is None:
+            continue
+        R = len(TA.rows)
+        Mw = js_max(1, to_int32(nullish(sf.p.get('segs'), 0))) + 1
+        if cache is not None and sf.id in cache:
+            d = cache[sf.id]
+        else:
+            d = grid(sf) if grid else surfaceData(P, sf, T)
+            if cache is not None:
+                cache[sf.id] = d
+        if d is not None and len(d.pos) >= R * Mw:
+            j = 0 if cid == sf.a else Mw - 1
+            border.extend(d.pos[k * Mw + j].clone() for k in range(R))
+    return border
+
+
+def _arcLengths(pts):
+    lengths = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        lengths.append(lengths[-1] + a.distanceTo(b))
+    return lengths
+
+
+def matchSide(P, sd, border):
+    """fork.17: order the wall vertices by their distance along this run (possibly reversed). Project only to find
+    their order and coverage: the patch takes the actual wall positions between its exact anchor corners."""
+    run = _runPoints(P, sd)
+    if run is None:
+        return None
+    arc = _arcLengths(run); L = arc[-1]
+    step = defaultStep(P); eps = 1e-4 * step
+    candidates = []; at0 = at1 = False
+    for q in border:
+        f = nearestF(run, q)
+        if q.distanceTo(atF(run, f)) > MATCH_TOL * step:
+            continue
+        i = min(int(f), len(run) - 2)
+        s = arc[i] + (f - i) * (arc[i + 1] - arc[i])
+        corner0 = q.distanceTo(run[0]) <= eps; corner1 = q.distanceTo(run[-1]) <= eps
+        at0 |= corner0; at1 |= corner1
+        if not corner0 and not corner1 and eps < s < L - eps:
+            candidates.append((s, q))
+    inner = []
+    for s, q in sorted(candidates, key=lambda entry: entry[0]):
+        if inner and q.distanceTo(inner[-1][1]) < eps:
+            continue
+        inner.append((s, q))
+    inner = [(s, q) for s, q in inner if CORNER_GAP * step <= s <= L - CORNER_GAP * step]
+    if inner:
+        gaps = [b[0] - a[0] for a, b in zip(inner, inner[1:])]
+        reach = COVER * max([step, *gaps])
+        if not ((at0 or inner[0][0] <= reach) and (at1 or L - inner[-1][0] <= reach)):
+            return None
+    elif not (at0 and at1):
+        return None
+    return [run[0].clone(), *(q.clone() for s, q in inner), run[-1].clone()]
+
+
+def sideMatches(P, pt, walls, T, grid=None, cache=None):
+    """fork.17: side index -> ordered wall points, for the walls in the caller's group / converted mesh."""
+    matches = {}
+    if pt.match and T is not None:
+        for i, sd in enumerate(pt.sides):
+            border = wallBorderPoints(P, walls, sd['c'], T, grid, cache)
+            if border:
+                pts = matchSide(P, sd, border)
+                if pts is not None:
+                    matches[i] = pts
+    return matches
+
+
+def _densify(pts, n):
+    """fork.17: split the longest remaining straight edge; every original wall vertex stays in place."""
+    pts = [p.clone() for p in pts]
+    while len(pts) - 1 < n:
+        i = max(range(len(pts) - 1), key=lambda k: pts[k].distanceToSquared(pts[k + 1]))
+        pts.insert(i + 1, pts[i].clone().lerp(pts[i + 1], 0.5))
+    return pts
+
+
+def _resampleAt(pts, fracs):
+    """fork.17: interpolate at increasing fractions of the run's arc length, preserving both corners exactly."""
+    arc = _arcLengths(pts); i = 0
+    out = [pts[0].clone()]
+    for f in fracs[1:-1]:
+        s = f * arc[-1]
+        while i < len(pts) - 2 and arc[i + 1] < s:
+            i += 1
+        span = arc[i + 1] - arc[i]
+        out.append(pts[i].clone().lerp(pts[i + 1], (s - arc[i]) / span if span else 0.0))
+    return [*out, pts[-1].clone()]
+
+
+def resolveCounts(pt, side_points):
+    """fork.17: effective counts, accepted side points, fixed dimensions and messages. Try the triangular matches
+    together first, then each dimension on its own (rows first); only subdivide edges for the winning counts."""
+    ns = len(pt.sides)
+    stored = (pt.rows, pt.cols, {}, frozenset(), ())
+    if not pt.match or not side_points or ns not in (3, 4) or countsError(ns, pt.rows, pt.cols):
+        return stored
+    dims = {'cols': (0, 2), 'rows': (1, 3)} if ns == 4 else {'rows': (0, 1), 'cols': (2,)}
+    candidates = (('rows', 'cols'),) if ns == 4 else (('rows', 'cols'), ('rows',), ('cols',), ())
+    for candidate in candidates:
+        counts = {'rows': pt.rows, 'cols': pt.cols}
+        fixed = set()
+        used = {}
+        for dim, pair in dims.items():
+            ms = [i for i in pair if i in side_points]
+            if dim in candidate and ms:
+                fixed.add(dim)
+                counts[dim] = max(len(side_points[i]) - 1 for i in ms)
+                used.update((i, side_points[i]) for i in ms)
+        rows, cols = counts['rows'], counts['cols']
+        if countsError(ns, rows, cols):
+            continue
+        notes = []
+        for dim, pair in dims.items():
+            for i in pair:
+                if i in used and len(used[i]) - 1 < counts[dim]:
+                    a, b = pair
+                    notes.append(MATCH_UNEVEN.format(a=a, b=b, na=len(side_points[a]) - 1, nb=len(side_points[b]) - 1,
+                                                     s=i, k=counts[dim] - (len(used[i]) - 1)))
+                    used[i] = _densify(used[i], counts[dim])
+        if ns == 3:
+            notes.extend(MATCH_TRI.format(i=i) for i in sorted(side_points.keys() - used.keys()))
+        return rows, cols, used, frozenset(fixed), tuple(notes)
+    return stored
+
+
+def patchCounts(P, pt, side_points=None):
+    """fork.17: sheet and modal header information without building a patch mesh."""
+    rows, cols, used, fixed, notes = resolveCounts(pt, side_points)
+    return rows, cols, fixed, notes
+
+
 def defaultCounts(P, sides, rows=None, cols=None):
     """fork.16: default (rows, cols) for `sides` (3 or 4 sides) from their arc lengths over the project loop step
     (hairmesh_io.defaultStep), preserving any given rows or cols. 4 sides: cols from side 0, rows from side 1.
@@ -370,7 +522,7 @@ def toggleCorner(P, pt, anchor_id):
 
 
 def setPatchProp(P, pt, key, value):
-    """A control of the patch: rows / cols (whole numbers >= 1; 3 sides: countsError's rule), bulge (a number), flip.
+    """A control of the patch: rows / cols (whole numbers >= 1; 3 sides: countsError's rule), bulge, flip or match.
     Returns None when set (the patch dirty), else the message and nothing changes."""
     if key not in PATCH_KEYS:
         return BAD_KEY.format(key=key)
@@ -388,7 +540,7 @@ def setPatchProp(P, pt, key, value):
         value = float(value)
     else:
         if not (isinstance(value, bool) or (isinstance(value, int) and value in (0, 1))):
-            return BAD_FLIP
+            return BAD_MATCH if key == 'match' else BAD_FLIP
         value = bool(value)
     setattr(pt, key, value); pt.dirty = True
     P.rev += 1
@@ -413,11 +565,11 @@ def coons(B, R, T, L):
     return g
 
 
-def _quad(pt, sp):
+def _quad(rows, cols, sp):
     """4 sides: (pos, faces, w, bmap) on the (rows + 1) x (cols + 1) grid, vertex r * (cols + 1) + s: a Coons patch of
     side 0 (bottom), side 1 (right), side 2 and side 3 reversed (top, left), point k of a side paired with point k of
     the opposite side reversed — the same fraction of their arc lengths (sidePoints spaces them by arc length)"""
-    m = pt.cols; p = pt.rows
+    m = cols; p = rows
     if len(sp[0]) != m + 1 or len(sp[1]) != p + 1:
         return None
     B = sp[0]; R = sp[1]; T = sp[2][::-1]; L = sp[3][::-1]          # side 2 runs C2 -> C3 (right to left), side 3 C3 -> C0 (top to bottom)
@@ -438,7 +590,7 @@ def _quad(pt, sp):
     return pos, faces, w, bmap
 
 
-def _tri(pt, sp):
+def _tri(rows, cols, sp):
     """3 sides, all quads: inner point O, split point S_i on side i, an inner edge S_i -> O of e_i edges (first straight), and a
     block at every corner. With n = [rows, rows, cols] faces per side and e_i = sum(n) / 2 - n_i, side i is split
     a_i = e_{i-1} from its start, b_i = e_{i+1} to its end, so n_i = e_{i-1} + e_{i+1}. Block i sits at the corner
@@ -448,7 +600,7 @@ def _tri(pt, sp):
     chords (an affine point: in the plane on a flat patch). The inner edges and O are then smoothed along their local
     normals (the blocks rebuilt after every pass, SMOOTH_ITERS times). Returns (pos, faces, w, bmap) like _quad; w — the
     bulge weight, from the distance to the boundary."""
-    n = [pt.rows, pt.rows, pt.cols]
+    n = [rows, rows, cols]
     if any(len(sp[i]) != n[i] + 1 for i in range(3)):
         return None
     E = sum(n) // 2
@@ -583,32 +735,44 @@ def _tri(pt, sp):
     return pos, faces, w, bmap
 
 
-def patchData(P, pt):
+def patchData(P, pt, side_points=None):
     """The patch's mesh: MeshData(pos, faces), all quads, with `bmap` set on it — (side index, k) -> the vertex at side
     point k (sidePoints(P, side, n)); a corner is both (i, n_i) and (i + 1, 0). Faces wound outward from P.S.center as
     surfaceData decides "outward" (the patch's centre against the scene's), `flip` the other way. Bulge: every vertex
     along its normal (the mean of its faces' normals) by bulge * size * w, size = the mean side length, w = 16 u(1-u)
     v(1-v) on the 4-sided grid (u = s / cols, v = r / rows); 3 sides: g = the distance to the boundary over the largest,
     w = g (2 - g). Both 0 on the boundary, which stays exactly the side points. None when a side is broken or the counts
-    do not suit the patch."""
+    do not suit the patch.
+
+    fork.17: matched sides use the neighbouring wall's border points. A free opposite quad side mirrors their
+    spacing. counts, fixed, notes and matched describe this grid; the patch keeps its stored rows and columns."""
     ns = len(pt.sides)
-    if ns not in (3, 4) or countsError(ns, pt.rows, pt.cols):
+    rows, cols, used, fixed, notes = resolveCounts(pt, side_points)
+    if ns not in (3, 4) or countsError(ns, rows, cols):
         return None
-    cnt = [pt.cols, pt.rows, pt.cols, pt.rows] if ns == 4 else [pt.rows, pt.rows, pt.cols]
+    cnt = [cols, rows, cols, rows] if ns == 4 else [rows, rows, cols]
     sp = []; size = 0.0
     for i, sd in enumerate(pt.sides):
         pts = _runPoints(P, sd)
         if pts is None:
             return None
         size += polyLen(pts)
-        q = resample(pts, cnt[i] + 1)
+        j = (i + 2) % 4
+        if i in used:
+            q = [p.clone() for p in used[i]]
+        elif ns == 4 and j in used:
+            arc = _arcLengths(used[j])
+            fracs = [1 - s / arc[-1] for s in reversed(arc)] if arc[-1] else [k / cnt[i] for k in range(cnt[i] + 1)]
+            q = _resampleAt(pts, fracs)
+        else:
+            q = resample(pts, cnt[i] + 1)
         q[0] = pts[0].clone(); q[cnt[i]] = pts[len(pts) - 1].clone()
         sp.append(q)
     size /= ns
     for i in range(ns):                                             # (welded corners: side i ends where side i + 1 starts)
         if sp[i][cnt[i]].distanceTo(sp[(i + 1) % ns][0]) > 1e-9 * max(1.0, size):
             return None
-    r = _quad(pt, sp) if ns == 4 else _tri(pt, sp)
+    r = _quad(rows, cols, sp) if ns == 4 else _tri(rows, cols, sp)
     if r is None:
         return None
     pos, faces, w, bmap = r
@@ -635,6 +799,8 @@ def patchData(P, pt):
         pos = [p.clone().addScaledVector(nr[v].normalize(), k * w[v]) if w[v] else p for v, p in enumerate(pos)]
     data = M.MeshData(pos=pos, faces=faces)
     data.bmap = bmap
+    data.counts = (rows, cols); data.fixed = fixed
+    data.notes = notes; data.matched = tuple(sorted(used))
     _recordRuns(P, pt)
     return data
 
@@ -736,4 +902,6 @@ def fixPatches(P, amap=None, skip=(), pts=None):
 __all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons',
            'usesCurve', 'patchCurveIds', 'validPatch', 'remapSides', 'fixPatches',
            'JUNCTION_CORNER', 'CORNER_COUNT', 'NOT_ON_LOOP', 'SEAM_RUN',                                        # fork.16
-           'loopInfo', 'patchLoop', 'toggleCornerIds', 'defaultCounts', 'toggleCorner']             # fork.16
+           'loopInfo', 'patchLoop', 'toggleCornerIds', 'defaultCounts', 'toggleCorner',             # fork.16
+           'wallBorderPoints', 'matchSide', 'sideMatches', '_densify', '_resampleAt', 'resolveCounts', 'patchCounts',
+           'MATCH_TOL', 'CORNER_GAP', 'COVER', 'MATCH_FIXED', 'MATCH_UNEVEN', 'MATCH_TRI', 'BAD_MATCH']  # fork.17

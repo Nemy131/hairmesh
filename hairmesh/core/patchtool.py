@@ -67,8 +67,8 @@ def action(event_type, value, shift=False, ctrl=False, alt=False):
 
 
 def snapshot(pt):
-    """fork.16: deep copy of a patch's editable fields (sides, rows, cols, bulge, flip) for Esc / cancel in edit mode"""
-    return {'sides': [dict(sd) for sd in pt.sides], 'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip}
+    """fork.17: deep copy of a patch's editable fields for Esc / cancel in edit mode"""
+    return {'sides': [dict(sd) for sd in pt.sides], 'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match}
 
 
 def restore(P, pt, snap):
@@ -78,17 +78,20 @@ def restore(P, pt, snap):
     pt.cols = snap['cols']
     pt.bulge = snap['bulge']
     pt.flip = snap['flip']
+    pt.match = snap.get('match', True)
     pt.dirty = True
     P.rev += 1
     patches._recordRuns(P, pt)
 
 
-def apply(P, pt, act):
+def apply(P, pt, act, fixed=()):
     """fork.16: apply a wheel / flip action to `pt` through patches.setPatchProp only. Clamps cols (4 sides: >= 1;
     3 sides: even, 2 <= cols <= 2 * rows - 2, stepping by 2), rows (>= 1; 3 sides: >= cols // 2 + 1) and bulge
     (-1..1 in 0.05 steps, rounded to 4 decimals). At a limit nothing changes and None is returned."""
     tri = len(pt.sides) == 3
     if act in ('cols+', 'cols-'):
+        if 'cols' in fixed:                                         # fork.17: keep the stored count for when the side is free again
+            return patches.MATCH_FIXED.format(what='Columns')
         step = 2 if tri else 1
         delta = step if act == 'cols+' else -step
         if tri:
@@ -102,6 +105,8 @@ def apply(P, pt, act):
             return None
         return patches.setPatchProp(P, pt, 'cols', new)
     if act in ('rows+', 'rows-'):
+        if 'rows' in fixed:
+            return patches.MATCH_FIXED.format(what='Rows')
         delta = 1 if act == 'rows+' else -1
         lo = (pt.cols // 2 + 1) if tri else 1
         new = max(lo, pt.rows + delta)
@@ -119,13 +124,16 @@ def apply(P, pt, act):
     return None
 
 
-def headerText(pt=None, corners=None):
+def headerText(pt=None, corners=None, info=None):
     """fork.16: the 3D View header line while the Patch tool runs — with a live patch, or while a 2-curve loop is still
     being given corners"""
     if pt is not None:
         n = len(pt.sides)
         bulge = pt.bulge + 0.0
-        return (f'Patch {n} sides · {pt.rows} × {pt.cols} · Bulge {bulge:.2f} — '
+        rows, cols, fixed = (pt.rows, pt.cols, ()) if info is None else info[:3]
+        r = f'{rows} (matched)' if 'rows' in fixed else str(rows)
+        c = f'{cols} (matched)' if 'cols' in fixed else str(cols)
+        return (f'Patch {n} sides · {r} × {c} · Bulge {bulge:.2f} — '
                 'Wheel: columns · Shift+Wheel: rows · Ctrl+Wheel: bulge · F: flip · Click anchor: corner · Enter: confirm · Esc: cancel')
     k = corners if isinstance(corners, int) else len(corners or ())
     return f'Patch {k} corners — Click anchors on the loop to add corners (3 or 4) · Enter: confirm · Esc: cancel'

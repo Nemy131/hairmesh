@@ -2223,14 +2223,24 @@ def wall_rows(context, P, sf, room=ROOM):
 
 def patch_rows(context, P, pt, room=ROOM):
     """fork.16: the Patch sheet (the last selected patch): name and side count, the group it lives in with Move to
-    Group and Delete, then the Patch block with Rows, Columns, Bulge, Flip and Edit Patch."""
+    Group and Delete, then the Patch block with Rows, Columns, Bulge, Flip, Match Walls and Edit Patch."""
+    from . import live
+    fixed = notes = ()
+    try:                                                            # fork.17: the sheet also draws before a live grid is available
+        root = session.find_root(context)
+        if root is not None:
+            _, _, fixed, notes = live.patch_match_info(root, P, pt)
+    except Exception:
+        pass
     delete = ('op', 'hairmesh.delete_selected', 'Delete', 'X', {'keep_shape': False})
     label = ('label', f'{pt.name} ({len(pt.sides)} sides)', 'MESH_GRID')
     shape = [
-        [field('Rows', ('prop', 'patch_rows', ''))],
-        [field('Columns', ('prop', 'patch_cols', ''))],
+        [field('Rows (matched)' if 'rows' in fixed else 'Rows', ('prop', 'patch_rows', ''))],
+        [field('Columns (matched)' if 'cols' in fixed else 'Columns', ('prop', 'patch_cols', ''))],
         [field('Bulge', ('prop', 'patch_bulge', ''))],
         [field('Flip', ('prop', 'patch_flip', ''))],
+        [field('Match Walls', ('prop', 'patch_match', ''))],
+        *[[text(note)] for note in notes],
         [GAP],
         [buttons(context, ('op', 'hairmesh.patch_tool', 'Edit Patch', 'MESH_GRID', {}))],
     ]

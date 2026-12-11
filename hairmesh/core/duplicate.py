@@ -247,7 +247,7 @@ def duplicateSelection(P, sel_items, sel_anchors):
             n = addItem(P, 'surface', parent, {'a': it.a, 'b': it.b, 'p': dict(it.p), 'dirty': True}); new_surfs.append(n)
         elif it.type == 'patch':                                    # fork.14
             n = addItem(P, 'patch', parent, {'sides': [dict(sd) for sd in it.sides], 'rows': it.rows, 'cols': it.cols,
-                                             'bulge': it.bulge, 'flip': it.flip, 'dirty': True}); new_patches.append(n)
+                                             'bulge': it.bulge, 'flip': it.flip, 'match': it.match, 'dirty': True}); new_patches.append(n)
         elif it.type == 'guide' and it.kind == 'disc':
             rs = discRings(P, it)
             if len(rs) < 2:
