@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0+fork.14 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.13 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Brush Mirror.** The anchor Brush (D pop-up > Brush, under Affect) has a **Mirror** checkbox and an axis (X, Y,
+  Z), off and X by default. With it on, every anchor the stroke moves also moves its mirror partner: the anchor
+  nearest its mirror image across the plane through the head center, within 0.5 % of the project's scale, by the
+  mirrored step. It works on halves that are separate curves (after Apply Symmetry, or drawn symmetric by hand); a
+  group's live Symmetry and a symmetric crown already followed. Anchors on the plane slide in it only; the partners
+  move whatever the Affect and also when hidden; an anchor with no partner moves alone. With both sides under the
+  circle each pair gets the mean of the two steps, so it stays symmetric. Smooth, inflate and shrink are mirrored too.
+  A fainter blue circle shows the other side, and the header says "Mirror X". Off: as before.
+
 ## 1.2.0+fork.13 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.12 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

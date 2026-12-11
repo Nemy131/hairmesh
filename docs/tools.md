@@ -265,6 +265,25 @@ anchor). **Selected Anchors** moves only the selected anchors. With nothing that
 is selected; curves a group's display mode hides are not shown and stay out. The header shows the Affect when it is not
 Selection.
 
+**Mirror** (fork.14), under Affect: a checkbox and an axis (**X**, **Y**, **Z**; off and X by default). With it on,
+painting one side also moves the anchors on the other side: for each anchor the stroke moves, the anchor nearest its
+mirror image across the plane through the head center (within 0.5 % of the project's scale) moves by the mirrored step.
+This is for halves that are separate curves: the ones Apply Symmetry made real, or curves made symmetric by hand. (A
+group whose Symmetry is on needs no Mirror: its mirrored half is drawn from the real one and follows already; on a
+symmetric crown the paired anchors follow as well.)
+
+- Pairs are mutual: two anchors are partners when each is the one nearest the other's mirror image, so no anchor
+  follows two. Two anchors just either side of the plane are a pair.
+- An anchor on the mirror plane (nearer its own mirror image than any other anchor is, within that distance) slides
+  in the plane only.
+- The mirrored anchors move whatever the Affect, also when they are hidden or not selected. An anchor with no anchor
+  at its mirror image moves alone. A NURBS disc's ring anchors are never mirror partners.
+- With both sides under the circle, each pair gets the mean of the two steps, so a symmetric pair stays symmetric
+  (a sideways drag across the middle cancels out).
+- Smooth (Shift+Alt), inflate (Shift+Ctrl) and shrink (Ctrl+Alt) are mirrored too.
+- A fainter blue circle shows where the other side is painted (at the depth of the head center). The header shows
+  "Mirror X" (or Y, Z) while it is on.
+
 ## Edges
 
 For making curves from the edges of a converted mesh. Press **V**, or More Tools in the Q pie.

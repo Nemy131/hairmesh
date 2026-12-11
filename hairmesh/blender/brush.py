@@ -58,7 +58,7 @@ HINTS = {
     'TIP': 'LMB paints where the density works, Ctrl erases, Shift smooths',
     'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
     'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + Alt + drag erases inside it',
-    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves, walls, anchors or a NURBS disc selected, only those anchors (Affect: only the selected groups or anchors)'}
+    'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves, walls, anchors or a NURBS disc selected, only those anchors (Affect: only the selected groups or anchors); Mirror: the other side too'}
 UNDO = {'ANCHOR': 'HairMesh Brush'}
 MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
 MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
@@ -124,6 +124,13 @@ class HairMeshBrushProps(PropertyGroup):
                                                            ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
                                                            ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2),
                                                            ('ALL', 'All', 'Every anchor shown, whatever is selected (not the ring of a NURBS disc)', 3)), default='SELECTION')   # (ALL: fork.13)
+    # fork.14 (the owner's request): the Brush's Mirror, painting one side moves the mirror partners on the other (core/anchorbrush.py mirrorFollow)
+    brush_mirror: BoolProperty(name='Mirror', update=lambda self, context: _mode_changed(context),
+                               description='Painting one side moves the mirrored anchors on the other side too: the anchor at the mirror image of each moved anchor across the plane through the head center (curves made real by Apply Symmetry, curves drawn symmetric). Anchors on the plane stay on it. The mirrored anchors move whatever the Affect', default=False)
+    brush_mirror_axis: EnumProperty(name='Mirror Axis', update=lambda self, context: _mode_changed(context), items=(
+        ('X', 'X', 'Mirror across the X plane through the head center (left / right)', 0),
+        ('Y', 'Y', 'Mirror across the Y plane through the head center (the vertical axis, Z in Blender)', 1),
+        ('Z', 'Z', 'Mirror across the Z plane through the head center (the depth axis, -Y in Blender)', 2)), default='X')
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
     # brushes (S.ribBrush, 5935: the section painted, Strength for Extrude and Glue, Intensity for Offset)
     lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
@@ -532,6 +539,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         mode = f'{"Surface" if bp.brush_anchor_mode == "SURFACE" else "Screen"}, ' if self.kind == 'ANCHOR' else ''
         if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.8)
             mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, ', 'ALL': 'All, '}[bp.brush_anchor_limit]
+        if self.kind == 'ANCHOR' and bp.brush_mirror:                   # (fork.14)
+            mode += f'Mirror {bp.brush_mirror_axis}, '
         return f'{mode}Radius: {bp.brush_radius} px, Hardness: {round(bp.brush_hardness * 100)}%'
 
     def adjust_header(self, context):
@@ -1221,15 +1230,19 @@ ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer 
                          'Shift + Alt + LMB drag: smooth them.',
                          'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
                          'With curves, walls, anchors or a NURBS disc selected, only those anchors. Affect: Selected Groups, Selected Anchors or All (whatever is selected) instead.',
+                         'Mirror (X / Y / Z): the mirrored anchors on the other side move too (a fainter circle shows where).',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
                          'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
 
 
 def anchor_brush_rows(context):
-    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.8: Affect (Selection / Selected Groups / Selected Anchors; All: fork.13)"""
-    from .tool import GAP, align_fields, enum, field, fitted
-    return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))], [GAP],
+    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.8: Affect (Selection / Selected Groups / Selected Anchors; All: fork.13);
+    fork.14: Mirror and its axis"""
+    from .tool import GAP, align_fields, enum, field, fitted, item_need
+    axis = enum('brush_mirror_axis', '', props(context).brush_mirror)  # (dimmed while the Mirror is off; the checkbox before it, a unit wide)
+    return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))],
+                         [fitted(context, 'Mirror', ('prop', 'brush_mirror', ''), (item_need(context, axis), [axis]), width=1.0)], [GAP],
                          [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))]])
 
 
@@ -1375,7 +1388,8 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         anchors = AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, edit.anchorList(P, sel.items, sel.anchors, shown=hair))   # (fork.8: Affect)
         if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
             live.notify(context, AB.NOTHING_TO_LIMIT[bp.brush_anchor_limit])
-        cache['st'] = st = AB.startStroke(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown, P.S.scale, op.ui)
+        mirror = AB.mirrorMap(P, bp.brush_mirror_axis.lower()) if bp.brush_mirror else None   # (fork.14: Mirror)
+        cache['st'] = st = AB.startStroke(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown, P.S.scale, op.ui, mirror)
         cache['mode'] = mode
         if st.type == 'inflate' and not st.cap:
             live.notify(context, AB.NO_LOCK)
@@ -1454,6 +1468,22 @@ def circle_points(x, y, r, n=48):
     return [(x + r * math.cos(2 * math.pi * j / n), y + r * math.sin(2 * math.pi * j / n)) for j in range(n + 1)]
 
 
+def _mirror_circle(ctx, op, x, y):
+    """fork.14: the centre of the Brush's mirrored circle (core/anchorbrush.py mirrorCursor), or None"""
+    try:
+        root = bpy.data.objects.get(op.root_name)
+        rv3d = ctx.region_data
+        if root is None or rv3d is None or not session.is_root(root):
+            return None
+        P = session.get_project(root)
+        cam_dir, _piv = pick.model_cam(root, rv3d)
+        view = AB.BrushView(pick.region_projector(ctx.region, rv3d, root.matrix_world), lambda m: pick.model_ray(root, ctx.region, rv3d, m), cam_dir, None, ctx.region.height)
+        return AB.mirrorCursor(view, (x, y), P.S.center, props(ctx).brush_mirror_axis.lower())
+    except Exception:                                               # (a draw never raises)
+        errorlog.record('brush: mirror circle')
+        return None
+
+
 def draw_circle():
     op = STATE.get('op')
     ctx = bpy.context
@@ -1482,6 +1512,8 @@ def draw_circle():
         gpu.state.blend_set('NONE')
         return
     painting = op.stroke is not None
+    if op.kind == 'ANCHOR' and bp.brush_mirror and (q := _mirror_circle(ctx, op, x, y)) is not None:   # (fork.14: where the Mirror moves the other side)
+        polyline2d(ctx.region, circle_points(*q, r), (0.55, 0.85, 1.0, 0.55 if painting else 0.4), max(1.0, w * 0.75))
     polyline2d(ctx.region, circle_points(x, y, r), (1.0, 1.0, 1.0, 0.95 if painting else 0.75), w)
     if op.kind != 'LOCK':                                           # (the Lock's circle is its width alone: no hardness, 7998)
         polyline2d(ctx.region, circle_points(x, y, max(2.0, r * bp.brush_hardness)), (1.0, 1.0, 1.0, 0.35), w)   # (the inner circle: full strength, 6155)
