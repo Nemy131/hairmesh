@@ -24,12 +24,15 @@ from .vec3 import V3, Vec3
 # port of TYPE_NAMES (hair-modeler.clean.html:709)
 TYPE_NAMES = {'group': 'Group', 'curve': 'Curve', 'surface': 'Surface', 'mesh': 'Mesh', 'guide': 'Guide', 'tube': 'Modifier', 'xmod': 'Extra',
               'crown': 'Crown', 'cap': 'Cap', 'imesh': 'Imported mesh', 'skin': 'Fill holes', 'tip': 'Density',
-              'shell': 'Proxy shell', 'even': 'Even loops'}             # (1.0.3, 813 there)
+              'shell': 'Proxy shell', 'even': 'Even loops',             # (1.0.3, 813 there)
+              'patch': 'Patch'}                                     # fork.13 (core/patches.py)
 # port of counters (708): the initial object of a fresh scene (no 'tip', 'shell', 'even': nextNumber adds them on the first such item)
+# (fork.13: nor 'patch' — a fresh scene's file keeps the original's counters; the first Patch adds it)
 COUNTERS0 = {'group': 0, 'curve': 0, 'surface': 0, 'mesh': 0, 'guide': 0, 'tube': 0, 'xmod': 0, 'crown': 0, 'cap': 0, 'imesh': 0, 'skin': 0}
 
 _CLASSES = {'group': M.Group, 'curve': M.Curve, 'surface': M.Surface, 'guide': M.Guide, 'crown': M.Crown, 'cap': M.Cap, 'skin': M.Skin,
-            'tip': M.Tip, 'even': M.Even, 'shell': M.Shell, 'tube': M.Tube, 'xmod': M.XMod, 'imesh': M.IMesh, 'mesh': M.MeshItem}
+            'tip': M.Tip, 'even': M.Even, 'shell': M.Shell, 'tube': M.Tube, 'xmod': M.XMod, 'imesh': M.IMesh, 'mesh': M.MeshItem,
+            'patch': M.Patch}                                       # fork.13
 
 
 def new_project(name='hair-project.hairmesh'):
@@ -198,6 +201,9 @@ def deleteItem(P, iid, keep=()):
         for k in P.crowns():
             if k.part == iid or k.low == iid:
                 deleteItem(P, k.id)
+        for pt in P.patches():                                      # fork.13: a patch goes with any curve of its boundary, as a wall goes with its curves
+            if any(sd.get('c') == iid for sd in pt.sides):
+                deleteItem(P, pt.id)
     if it.type == 'tube':
         for x in P.of_type('xmod'):
             if x.tube == iid:
