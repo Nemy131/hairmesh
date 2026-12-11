@@ -1,0 +1,417 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riel
+# Fork (Nemy131/hairmesh) 1.2.0+fork.13: the Patch item, phase 1 (core only, no bpy).
+"""Patch (fork.13): a quad grid filling a region bounded by 3 or 4 runs of curves welded at their corners — e.g. the
+hairline on top, a curve down to the ear and a left edge —, with its own rows x cols, a bulge and a flip. Not in the
+original app: an item of the fork's own (model.Patch), saved in the project as type 'patch'.
+
+The boundary is the closed loop through the selected curves that Fill Hole finds (walls.findLoop); a run of one curve
+is a side. 4 sides: a bilinearly blended Coons patch, opposite sides paired by normalized arc length. 3 sides: all quads,
+three Coons blocks meeting at one inner point. Pure Python; selection, undo, preview and Convert are the caller's
+(phase 2/3)."""
+import math
+
+from .curves import rebuildCurve
+from .edit import addItem
+from .geom import faceNormal, polyLen, resample
+from .hairmesh_io import defaultStep
+from .js import js_round
+from . import model as M
+from .vec3 import V3
+from .walls import NO_LOOP, findLoop
+
+FEW_CURVES = 'Select the curves around the patch (3 or 4 sides, welded at the corners)'
+BAD_SIDES = 'A patch needs 3 or 4 sides: the loop through these curves has {n}'
+BAD_COUNT = 'Rows and columns must be whole numbers of 1 or more'
+BAD_TRI = 'A 3-sided patch needs an even number of columns, at least 2 and fewer than twice the rows'
+BAD_BULGE = 'Bulge must be a number'
+BAD_FLIP = 'Flip must be on or off (True / False, 1 / 0)'
+BAD_KEY = 'Unknown patch property: {key}'
+PATCH_KEYS = ('rows', 'cols', 'bulge', 'flip')
+SMOOTH_ITERS = 10                                                   # Jacobi passes over the inner edges of a 3-sided patch
+
+
+def countsError(nsides, rows, cols):
+    """None when rows x cols suit a patch of `nsides` sides, else the message. 3 sides: the inner edge counts e_i solve
+    n_i = e_{i-1} + e_{i+1} with n = [rows, rows, cols], so e = [cols/2, cols/2, rows - cols/2]: all >= 1 iff cols is
+    even and 2 <= cols < 2 * rows."""
+    for v in (rows, cols):
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            return BAD_COUNT
+    if nsides == 3 and (cols % 2 or cols < 2 or cols >= 2 * rows):
+        return BAD_TRI
+    return None
+
+
+def sidesOf(P, loop):
+    """the sides of a closed loop (Pth, V) of walls.findLoop: every run of one curve is a side, {'c', 'a0', 'a1'} in loop
+    order (side[i].a1 is side[i + 1].a0). Returns (sides, None), or (None, message) unless there are 3 or 4."""
+    Pth, V = loop
+    n = len(Pth)
+    corners = [i for i in range(n) if V[i] is not V[(i + n - 1) % n]]
+    if len(corners) not in (3, 4):
+        return None, BAD_SIDES.format(n=len(corners))
+    sides = []
+    for j, u in enumerate(corners):
+        w = corners[(j + 1) % len(corners)]
+        sides.append({'c': V[u].id, 'a0': Pth[u].id, 'a1': Pth[w].id})
+    return sides, None
+
+
+def _run(P, sd):
+    """(curve, i0, i1): the anchor indices of side sd on its curve, or None when the curve or an anchor is gone"""
+    c = P.items.get(sd['c'])
+    if c is None or c.type != 'curve':
+        return None
+    i0 = next((i for i, a in enumerate(c.anchors) if a.id == sd['a0']), -1)
+    i1 = next((i for i, a in enumerate(c.anchors) if a.id == sd['a1']), -1)
+    if i0 < 0 or i1 < 0 or i0 == i1:
+        return None
+    return c, i0, i1
+
+
+def _runPoints(P, sd):
+    """the curve's evaluated samples (rebuildCurve / sampleCurve, as surfaces and rows read a curve) along side sd, from
+    a0 to a1, both ends exactly the corner anchors' positions; None when the side is broken"""
+    r = _run(P, sd)
+    if r is None:
+        return None
+    c, i0, i1 = r
+    if c.dirty or len(c.samples) < 2:
+        rebuildCurve(P, c)
+    lo, hi = min(i0, i1), max(i0, i1)
+    last = c.samples[len(c.samples) - 1]                           # (sampleCurve's closing sample: the end anchor again)
+    pts = [s.p for s in c.samples if lo <= s.seg < hi and s is not last]
+    pts = [c.anchors[lo].pos.clone(), *(p.clone() for p in pts[1:]), c.anchors[hi].pos.clone()]
+    if i0 > i1:
+        pts.reverse()
+    return pts
+
+
+def sideLength(P, sd):
+    pts = _runPoints(P, sd)
+    return polyLen(pts) if pts else 0.0
+
+
+def sidePoints(P, sd, n):
+    """n + 1 points along side sd by arc length on the curve's samples (resample), the ends exactly the corner anchors'
+    positions; None when the side is broken"""
+    pts = _runPoints(P, sd)
+    if pts is None:
+        return None
+    out = resample(pts, n + 1)
+    out[0] = pts[0].clone(); out[n] = pts[len(pts) - 1].clone()
+    return out
+
+
+def makePatch(P, curves, rows=None, cols=None):
+    """A Patch over the loop through `curves` (welded at the corners). Side 0 is the run of the first selected curve:
+    the selection order picks only that curve (where a 4-sided patch's columns run). Which way the sides go — and so a
+    3-sided patch's apex, the end of side 0 — is the direction of the loop findLoop finds, which starts from the first
+    curve's first anchor: in practice the first curve's anchor order (its run's last anchor is the apex), not the order
+    of the clicks. Defaults: cols from side 0's length (3 sides: side 2's) over the project loop step
+    (hairmesh_io.defaultStep), rows from side 1's (3 sides: the mean of sides 0 and 1). 3 sides: a default cols is made
+    even, at least 2, and below twice a given rows (min(cols, 2 * rows - 2)); a default rows is raised above half the
+    cols; rows 1 cannot make a 3-sided patch (BAD_TRI). Returns (patch, None) or (None, message)."""
+    cs = [c for c in curves if c is not None and c.type == 'curve' and len(c.anchors) >= 2]
+    if len(cs) < 2:
+        return None, FEW_CURVES
+    loop = findLoop(P, cs)
+    if loop is None:
+        return None, NO_LOOP
+    sides, msg = sidesOf(P, loop)
+    if msg:
+        return None, msg
+    k = next((i for i, sd in enumerate(sides) if sd['c'] == cs[0].id), 0)
+    sides = sides[k:] + sides[:k]
+    L = [sideLength(P, sd) for sd in sides]
+    step = defaultStep(P)
+    tri = len(sides) == 3
+    if cols is None:
+        cols = max(1, js_round((L[2] if tri else L[0]) / step))
+        if tri:
+            cols = max(2, cols + cols % 2)
+            if isinstance(rows, int) and not isinstance(rows, bool) and rows >= 2:
+                cols = max(2, min(cols, 2 * rows - 2))              # (a given rows: the columns fit it; rows 1 -> BAD_TRI below)
+    if rows is None:
+        rows = max(1, js_round(((L[0] + L[1]) / 2 if tri else L[1]) / step))
+        if tri:
+            rows = max(rows, cols // 2 + 1)                         # (the rule: cols < 2 * rows)
+    msg = countsError(len(sides), rows, cols)
+    if msg:
+        return None, msg
+    pt = addItem(P, 'patch', cs[0].parent, {'sides': sides, 'rows': rows, 'cols': cols, 'bulge': 0.0, 'flip': False, 'dirty': True})
+    P.rev += 1
+    return pt, None
+
+
+def setPatchProp(P, pt, key, value):
+    """A control of the patch: rows / cols (whole numbers >= 1; 3 sides: countsError's rule), bulge (a number), flip.
+    Returns None when set (the patch dirty), else the message and nothing changes."""
+    if key not in PATCH_KEYS:
+        return BAD_KEY.format(key=key)
+    if key in ('rows', 'cols'):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        rows = value if key == 'rows' else pt.rows
+        cols = value if key == 'cols' else pt.cols
+        msg = countsError(len(pt.sides), rows, cols)
+        if msg:
+            return msg
+    elif key == 'bulge':
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return BAD_BULGE
+        value = float(value)
+    else:
+        if not (isinstance(value, bool) or (isinstance(value, int) and value in (0, 1))):
+            return BAD_FLIP
+        value = bool(value)
+    setattr(pt, key, value); pt.dirty = True
+    P.rev += 1
+    return None
+
+
+def coons(B, R, T, L):
+    """bilinearly blended Coons patch from four point rows: B bottom and T top (u = 0..m, left to right), L left and R
+    right (v = 0..p, bottom to top); the corners shared (B[0] = L[0], B[m] = R[0], T[0] = L[p], T[m] = R[p]). Returns
+    grid[r][s], r = 0..p, s = 0..m (index parameters: the rows come evenly spaced by arc length)"""
+    m = len(B) - 1; p = len(L) - 1
+    P00 = B[0]; P10 = B[m]; P01 = T[0]; P11 = T[m]
+    g = []
+    for r in range(p + 1):
+        v = r / p; row = []
+        for s in range(m + 1):
+            u = s / m
+            q = B[s].clone().multiplyScalar(1 - v).addScaledVector(T[s], v).addScaledVector(L[r], 1 - u).addScaledVector(R[r], u)
+            q.addScaledVector(P00, -(1 - u) * (1 - v)).addScaledVector(P10, -u * (1 - v)).addScaledVector(P01, -(1 - u) * v).addScaledVector(P11, -u * v)
+            row.append(q)
+        g.append(row)
+    return g
+
+
+def _quad(pt, sp):
+    """4 sides: (pos, faces, w, bmap) on the (rows + 1) x (cols + 1) grid, vertex r * (cols + 1) + s: a Coons patch of
+    side 0 (bottom), side 1 (right), side 2 and side 3 reversed (top, left), point k of a side paired with point k of
+    the opposite side reversed — the same fraction of their arc lengths (sidePoints spaces them by arc length)"""
+    m = pt.cols; p = pt.rows
+    if len(sp[0]) != m + 1 or len(sp[1]) != p + 1:
+        return None
+    B = sp[0]; R = sp[1]; T = sp[2][::-1]; L = sp[3][::-1]          # side 2 runs C2 -> C3 (right to left), side 3 C3 -> C0 (top to bottom)
+    g = coons(B, R, T, L)
+    for s in range(m + 1):
+        g[0][s] = B[s].clone(); g[p][s] = T[s].clone()             # (the boundary exactly the side points)
+    for r in range(p + 1):
+        g[r][0] = L[r].clone(); g[r][m] = R[r].clone()
+    W = m + 1
+    pos = [g[r][s] for r in range(p + 1) for s in range(m + 1)]
+    w = [16 * (s / m) * (1 - s / m) * (r / p) * (1 - r / p) for r in range(p + 1) for s in range(m + 1)]
+    faces = [[r * W + s, r * W + s + 1, (r + 1) * W + s + 1, (r + 1) * W + s] for r in range(p) for s in range(m)]
+    bmap = {}
+    for k in range(m + 1):
+        bmap[(0, k)] = k; bmap[(2, k)] = p * W + (m - k)
+    for k in range(p + 1):
+        bmap[(1, k)] = k * W + m; bmap[(3, k)] = (p - k) * W
+    return pos, faces, w, bmap
+
+
+def _tri(pt, sp):
+    """3 sides, all quads: inner point O, split point S_i on side i, an inner edge S_i -> O of e_i edges (first straight), and a
+    block at every corner. With n = [rows, rows, cols] faces per side and e_i = sum(n) / 2 - n_i, side i is split
+    a_i = e_{i-1} from its start, b_i = e_{i+1} to its end, so n_i = e_{i-1} + e_{i+1}. Block i sits at the corner
+    where side i ends: bottom = side i from S_i to the corner (b_i edges), right = side i + 1 from the corner to S_{i+1}
+    (a_{i+1} = e_i), left = inner edge i (S_i -> O, e_i), top = inner edge i + 1 reversed (O -> S_{i+1}, e_{i+1});
+    each a Coons patch of its four edges. O: the split points weighted by 1 / e_i, lifted by the sides' rise from their
+    chords (an affine point: in the plane on a flat patch). The inner edges and O are then smoothed along their local
+    normals (the blocks rebuilt after every pass, SMOOTH_ITERS times). Returns (pos, faces, w, bmap) like _quad; w — the
+    bulge weight, from the distance to the boundary."""
+    n = [pt.rows, pt.rows, pt.cols]
+    if any(len(sp[i]) != n[i] + 1 for i in range(3)):
+        return None
+    E = sum(n) // 2
+    e = [E - n[i] for i in range(3)]
+    a = [e[(i + 2) % 3] for i in range(3)]
+
+    def bkey(i, k):
+        i %= 3
+        return ('b', (i + 1) % 3, 0) if k == n[i] else ('b', i, k)
+
+    def ikey(j, t):
+        j %= 3
+        if t == 0:
+            return bkey(j, a[j])
+        return ('o',) if t == e[j] else ('i', j, t)
+
+    def dims(i):
+        return e[(i + 1) % 3], e[i]                                 # (m columns along side i, p rows up side i + 1)
+
+    def key(i, r, s):
+        m, p = dims(i)
+        if r == 0:
+            return bkey(i, a[i] + s)
+        if s == m:
+            return bkey(i + 1, r)
+        if s == 0:
+            return ikey(i, r)
+        if r == p:
+            return ikey(i + 1, m - s)
+        return ('g', i, r, s)
+
+    X = {}                                                          # key -> position
+    for i in range(3):
+        for k in range(n[i]):
+            X[bkey(i, k)] = sp[i][k].clone()
+    S = [X[bkey(i, a[i])] for i in range(3)]
+    C = [X[('b', i, 0)] for i in range(3)]
+    # O: the split points weighted by 1 / e_i (an inner edge of few edges is short: O sits near its split point), each
+    # pushed by a third of how far its side runs from the chord there (a curved boundary lifts O as Coons lifts a
+    # 4-sided patch's centre: 4/3 of the sides' rise on a dome); the smoothing below finishes it
+    lam = [1 / e[i] for i in range(3)]; ls = sum(lam)
+    O = V3()
+    for i in range(3):
+        ch = C[i].clone().lerp(C[(i + 1) % 3], a[i] / n[i])
+        O.addScaledVector(S[i], lam[i] / ls * 4 / 3).addScaledVector(ch, -lam[i] / ls / 3)
+    X[('o',)] = O
+    for j in range(3):
+        for t in range(1, e[j]):
+            X[('i', j, t)] = S[j].clone().lerp(O, t / e[j])
+
+    def fill():
+        for i in range(3):
+            m, p = dims(i)
+            B = [X[key(i, 0, s)] for s in range(m + 1)]; T = [X[key(i, p, s)] for s in range(m + 1)]
+            L = [X[key(i, r, 0)] for r in range(p + 1)]; R = [X[key(i, r, m)] for r in range(p + 1)]
+            g = coons(B, R, T, L)
+            for r in range(1, p):
+                for s in range(1, m):
+                    X[('g', i, r, s)] = g[r][s]
+    faces_k = []
+    for i in range(3):
+        m, p = dims(i)
+        for r in range(p):
+            for s in range(m):
+                faces_k.append([key(i, r, s), key(i, r, s + 1), key(i, r + 1, s + 1), key(i, r + 1, s)])
+    fill()
+    nb = {}                                                         # key -> its neighbours (a dict as an ordered set: the same sums every run)
+    for f in faces_k:
+        for q in range(4):
+            x = f[q]; y = f[(q + 1) % 4]
+            nb.setdefault(x, {})[y] = True; nb.setdefault(y, {})[x] = True
+    inner = [k for k in X if k[0] == 'i']
+    # the smoothing moves an inner-edge vertex only along the local normal (the cross product of the edge's direction
+    # and the direction across it): the vertices keep their even spacing along the edge — the plain mean of the four
+    # neighbours slides them along it on long thin blocks and folds faces (rows 20, cols 6) — and a flat patch stays as
+    # it is, while on a curved one the inner edges rise with the blocks
+    for _ in range(SMOOTH_ITERS):
+        new = {}
+        for k in inner:
+            j, t = k[1], k[2]
+            a0 = ikey(j, t - 1); a1 = ikey(j, t + 1)
+            ac = [y for y in nb[k] if y != a0 and y != a1]
+            c = V3()
+            for y in nb[k]:
+                c.add(X[y])
+            c.divideScalar(len(nb[k])).sub(X[k])
+            nrm = V3().crossVectors(X[a1].clone().sub(X[a0]), X[ac[1]].clone().sub(X[ac[0]])) if len(ac) == 2 else V3()
+            if nrm.lengthSq() > 0:
+                nrm.normalize()
+                new[k] = X[k].clone().addScaledVector(nrm, c.dot(nrm))
+        ko = ('o',); no = list(nb[ko])                              # O likewise, along the normal of its three neighbours' plane
+        c = V3()
+        for y in no:
+            c.add(X[y])
+        c.divideScalar(len(no)).sub(X[ko])
+        nrm = V3().crossVectors(X[no[1]].clone().sub(X[no[0]]), X[no[2]].clone().sub(X[no[0]]))
+        if nrm.lengthSq() > 0:
+            nrm.normalize()
+            new[ko] = X[ko].clone().addScaledVector(nrm, c.dot(nrm))
+        X.update(new)
+        fill()
+    # vertex order: the boundary in loop order (side 0 from its start), O, the inner edges, the blocks' interiors
+    order = [bkey(i, k) for i in range(3) for k in range(n[i])] + [('o',)] + inner + [k for k in X if k[0] == 'g']
+    idx = {k: v for v, k in enumerate(order)}
+    pos = [X[k] for k in order]
+    # bulge weight: by the distance to the boundary (the boundary polyline through its vertices), 0 there and 1 at the
+    # vertex farthest in, eased (g (2 - g)). The block parameters would give 0 -> 1 across a block one face wide (rows
+    # 8, cols 14: O one face from side 2) and fold the faces there.
+    nbound = sum(n)
+    segs = []                                                       # the boundary's segments as (ux, uy, uz, dx, dy, dz, |d|^2): plain floats, every interior vertex reads them all
+    for q in range(nbound):
+        u = X[order[q]]; v = X[order[(q + 1) % nbound]]
+        dx = v.x - u.x; dy = v.y - u.y; dz = v.z - u.z
+        segs.append((u.x, u.y, u.z, dx, dy, dz, dx * dx + dy * dy + dz * dz))
+
+    def dist(p):
+        best = math.inf; px = p.x; py = p.y; pz = p.z
+        for ux, uy, uz, dx, dy, dz, L2 in segs:
+            wx = px - ux; wy = py - uy; wz = pz - uz
+            t = 0.0 if L2 <= 0 else (wx * dx + wy * dy + wz * dz) / L2
+            t = 0.0 if t < 0 else 1.0 if t > 1 else t
+            ex = wx - t * dx; ey = wy - t * dy; ez = wz - t * dz
+            d2 = ex * ex + ey * ey + ez * ez
+            if d2 < best:
+                best = d2
+        return math.sqrt(best)
+    D = [0.0 if v < nbound else dist(X[k]) for v, k in enumerate(order)]
+    dm = max(D)
+    w = [0.0 if dm <= 0 else (d / dm) * (2 - d / dm) for d in D]
+    faces = [[idx[k] for k in f] for f in faces_k]
+    bmap = {(i, k): idx[bkey(i, k)] for i in range(3) for k in range(n[i] + 1)}
+    return pos, faces, w, bmap
+
+
+def patchData(P, pt):
+    """The patch's mesh: MeshData(pos, faces), all quads, with `bmap` set on it — (side index, k) -> the vertex at side
+    point k (sidePoints(P, side, n)); a corner is both (i, n_i) and (i + 1, 0). Faces wound outward from P.S.center as
+    surfaceData decides "outward" (the patch's centre against the scene's), `flip` the other way. Bulge: every vertex
+    along its normal (the mean of its faces' normals) by bulge * size * w, size = the mean side length, w = 16 u(1-u)
+    v(1-v) on the 4-sided grid (u = s / cols, v = r / rows); 3 sides: g = the distance to the boundary over the largest,
+    w = g (2 - g). Both 0 on the boundary, which stays exactly the side points. None when a side is broken or the counts
+    do not suit the patch."""
+    ns = len(pt.sides)
+    if ns not in (3, 4) or countsError(ns, pt.rows, pt.cols):
+        return None
+    cnt = [pt.cols, pt.rows, pt.cols, pt.rows] if ns == 4 else [pt.rows, pt.rows, pt.cols]
+    sp = []; size = 0.0
+    for i, sd in enumerate(pt.sides):
+        pts = _runPoints(P, sd)
+        if pts is None:
+            return None
+        size += polyLen(pts)
+        q = resample(pts, cnt[i] + 1)
+        q[0] = pts[0].clone(); q[cnt[i]] = pts[len(pts) - 1].clone()
+        sp.append(q)
+    size /= ns
+    for i in range(ns):                                             # (welded corners: side i ends where side i + 1 starts)
+        if sp[i][cnt[i]].distanceTo(sp[(i + 1) % ns][0]) > 1e-9 * max(1.0, size):
+            return None
+    r = _quad(pt, sp) if ns == 4 else _tri(pt, sp)
+    if r is None:
+        return None
+    pos, faces, w, bmap = r
+    tot = V3()
+    for f in faces:
+        tot.add(faceNormal(pos, f))
+    cen = V3()
+    for p in pos:
+        cen.add(p)
+    cen.divideScalar(len(pos))
+    if tot.dot(cen.sub(P.S.center)) < 0:
+        for f in faces:
+            f.reverse()
+    if pt.flip:
+        for f in faces:
+            f.reverse()
+    if pt.bulge:
+        nr = [V3() for _ in pos]
+        for f in faces:
+            fn = faceNormal(pos, f)
+            for v in f:
+                nr[v].add(fn)
+        k = pt.bulge * size
+        pos = [p.clone().addScaledVector(nr[v].normalize(), k * w[v]) if w[v] else p for v, p in enumerate(pos)]
+    data = M.MeshData(pos=pos, faces=faces)
+    data.bmap = bmap
+    return data
+
+
+__all__ = ['findLoop', 'sidesOf', 'makePatch', 'setPatchProp', 'sidePoints', 'sideLength', 'patchData', 'countsError', 'coons']
