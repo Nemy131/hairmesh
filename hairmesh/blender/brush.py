@@ -122,7 +122,8 @@ class HairMeshBrushProps(PropertyGroup):
     # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
     brush_anchor_limit: EnumProperty(name='Affect', items=(('SELECTION', 'Selection', 'Only what is selected: the anchors of the selected curves, walls (their two curves) or NURBS disc, and the selected anchors; with nothing selected, every anchor shown', 0),
                                                            ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
-                                                           ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2)), default='SELECTION')
+                                                           ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2),
+                                                           ('ALL', 'All', 'Every anchor shown, whatever is selected (not the ring of a NURBS disc)', 3)), default='SELECTION')   # (ALL: fork.13)
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
     # brushes (S.ribBrush, 5935: the section painted, Strength for Extrude and Glue, Intensity for Offset)
     lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
@@ -530,7 +531,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return LD.header(bp.lock_width)
         mode = f'{"Surface" if bp.brush_anchor_mode == "SURFACE" else "Screen"}, ' if self.kind == 'ANCHOR' else ''
         if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.8)
-            mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, '}[bp.brush_anchor_limit]
+            mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, ', 'ALL': 'All, '}[bp.brush_anchor_limit]
         return f'{mode}Radius: {bp.brush_radius} px, Hardness: {round(bp.brush_hardness * 100)}%'
 
     def adjust_header(self, context):
@@ -1219,14 +1220,14 @@ def _end_tip(op, context, root, P, stroke):
 ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer towards its rim.',
                          'Shift + Alt + LMB drag: smooth them.',
                          'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
-                         'With curves, walls, anchors or a NURBS disc selected, only those anchors. Affect: Selected Groups or Selected Anchors instead.',
+                         'With curves, walls, anchors or a NURBS disc selected, only those anchors. Affect: Selected Groups, Selected Anchors or All (whatever is selected) instead.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
                          'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
 
 
 def anchor_brush_rows(context):
-    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.8: Affect (Selection / Selected Groups / Selected Anchors)"""
+    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.8: Affect (Selection / Selected Groups / Selected Anchors; All: fork.13)"""
     from .tool import GAP, align_fields, enum, field, fitted
     return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))], [GAP],
                          [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))]])
