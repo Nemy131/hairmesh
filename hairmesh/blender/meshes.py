@@ -312,7 +312,7 @@ _recent = {}                                                        # root name 
 
 
 def _recent_key(m, sig):
-    return (m.parent, tuple(m.srcSurfs or ()), tuple(m.srcCrowns or ()), sig)
+    return (m.parent, tuple(m.srcSurfs or ()), tuple(m.srcCrowns or ()), tuple(m.srcPatches or ()), sig)   # fork.15
 
 
 def remember(root, P, ms):
@@ -490,7 +490,8 @@ def reuser(root, P):
         sigs = signatures(root, P)
         sig = CONV.meshSignature(P, new, rev)
         for old in by_group.get(new.parent, ()):
-            if sig is not None and old.srcSurfs == new.srcSurfs and list(old.srcCrowns or ()) == list(new.srcCrowns or ()) and sigs.get(old.token) == sig:
+            if (sig is not None and old.srcSurfs == new.srcSurfs and list(old.srcCrowns or ()) == list(new.srcCrowns or ())
+                    and list(old.srcPatches or ()) == list(new.srcPatches or ()) and sigs.get(old.token) == sig):   # fork.15
                 stats['reused'] += 1
                 return old.data, old.symBaked, old.token
         got = _recent.get(root.name, {}).get(_recent_key(new, sig)) if sig is not None else None
