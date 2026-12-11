@@ -119,7 +119,7 @@ class HairMeshBrushProps(PropertyGroup):
     brush_even_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
-    # fork.7 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
+    # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
     brush_anchor_limit: EnumProperty(name='Affect', items=(('SELECTION', 'Selection', 'As before: with curves (or a NURBS disc) selected, only their anchors; with nothing selected, every anchor shown', 0),
                                                            ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
                                                            ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2)), default='SELECTION')
@@ -528,7 +528,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if self.kind == 'LOCK':
             return LD.header(bp.lock_width)
         mode = f'{"Surface" if bp.brush_anchor_mode == "SURFACE" else "Screen"}, ' if self.kind == 'ANCHOR' else ''
-        if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.7)
+        if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.8)
             mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, '}[bp.brush_anchor_limit]
         return f'{mode}Radius: {bp.brush_radius} px, Hardness: {round(bp.brush_hardness * 100)}%'
 
@@ -1225,7 +1225,7 @@ ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer 
 
 
 def anchor_brush_rows(context):
-    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.7: Affect (Selection / Selected Groups / Selected Anchors)"""
+    """the Brush's panel (9004-9011): Screen / Surface, Radius, Hardness; fork.8: Affect (Selection / Selected Groups / Selected Anchors)"""
     from .tool import GAP, align_fields, enum, field, fitted
     return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))], [GAP],
                          [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))]])
@@ -1370,7 +1370,7 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         hair = {c.id for c in G.shownCurves(P, sel.items, sel.anchors)[0]}
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
-        anchors = AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, edit.anchorList(P, sel.items, sel.anchors, shown=hair))   # (fork.7: Affect)
+        anchors = AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, edit.anchorList(P, sel.items, sel.anchors, shown=hair))   # (fork.8: Affect)
         if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
             live.notify(context, AB.NOTHING_TO_LIMIT[bp.brush_anchor_limit])
         cache['st'] = st = AB.startStroke(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown, P.S.scale, op.ui)

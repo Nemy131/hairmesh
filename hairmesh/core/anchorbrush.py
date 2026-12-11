@@ -109,7 +109,7 @@ def brushAnchors(P, sel_items, anchor_list):
 
 
 NOTHING_TO_LIMIT = {'GROUP': 'Brush: nothing selected for Selected Groups (select a group, a curve or an anchor first)',
-                    'ANCHORS': 'Brush: no anchors selected for Selected Anchors'}   # (fork.7)
+                    'ANCHORS': 'Brush: no anchors selected for Selected Anchors'}   # (fork.8)
 
 
 def _nearestGroup(P, it):
@@ -120,7 +120,7 @@ def _nearestGroup(P, it):
 
 
 def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
-    """fork.7, the Brush's Affect: which anchors of `anchor_list` (edit.anchorList, the ones on screen) the stroke may
+    """fork.8, the Brush's Affect: which anchors of `anchor_list` (edit.anchorList, the ones on screen) the stroke may
     move. 'SELECTION' (the original): brushAnchors. 'GROUP': every anchor of every curve in the groups of the
     selection, nested groups too: a selected group itself, else the nearest group above a selected item or above a
     curve holding a selected anchor (an item outside any group: its own curves). 'ANCHORS': the selected anchors only.
