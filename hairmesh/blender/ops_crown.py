@@ -38,6 +38,7 @@ HELP = '\n'.join(('Click on the head where the whorl (the back end of the partin
                   # Fork (Nemy131/hairmesh): the dome
                   'Click Creates > Dome: the click builds a dome of curves standing out of the head there instead, turned to the head at that point (use it on the side or the back of the head). '
                   'Radius, Height and Curves set its size; Walls fills it with walls. It is a group of plain curves, not a crown.',
+                  'Before the click, the dome that would be made shows under the cursor (its curves and rim; the walls, and a part raised out of the head, only once made).',
                   'Crown curves run from the lower connector to the parting line (both ends attached).',
                   "Drag a lock curve's end onto a connector (they all show while an end is dragged, a green dot where it would attach): the Attach pie.",
                   'Ctrl + drag: slide an attached anchor along its connector. Ctrl + click: detach it (also in the anchor pie).',
@@ -92,6 +93,150 @@ def make_crown(context, root, P, target, normal, report):
 def dome_settings(hm):
     """Fork (Nemy131/hairmesh): the Crown page's dome settings, as hairmesh.crown_tool's properties name them"""
     return {'dome_radius': hm.dome_radius, 'dome_height': hm.dome_height, 'dome_curves': hm.dome_curves, 'dome_walls': hm.dome_walls, 'dome_sym': hm.crown_sym}
+
+
+# ---------------- Fork (Nemy131/hairmesh): the dome under the cursor, before the click ----------------
+
+PREVIEW_COLOR = (0.35, 0.85, 1.0, 0.9)                              # the preview's lines: not a curve's colour, not the selection's
+PREVIEW_PX = 1.5
+PREVIEW_THROUGH = 0.3                                               # behind the head: dimmer than the selected curves (draw.SEL_THROUGH)
+PREVIEW_STILL = 0.01                                                # a point under the cursor this close to the last (a share of the dome's radius) and facing the same way keeps its preview: no work for a tremble of the mouse
+PREVIEW_STILL_DOT = 0.999                                           # (the normals' cosine: under 2.5 degrees apart)
+PREVIEW_BUDGET = 0.03                                               # lines that took longer than this (s: a dense head) are worked out again only once the pointer rests...
+PREVIEW_REST = 0.08                                                 # ...this long (s): while it moves, the last lines stay
+hover = None                                                        # the head under the cursor while Click Creates is Dome: (root name, point, normal, the view, the project), or None
+_preview = (None, None)                                             # (its key, [(batch, color, width)]): the lines are worked out again only when the point or the settings change
+_cost = [0.0, 0.0, False]                                           # (how long the last lines took, when the hover last changed, a redraw waiting for the rest)
+
+
+def view_key(context_or_area, rv3d, root):
+    """the view a hover was taken in: its area, its perspective matrix (turned or zoomed since — no mouse move comes
+    then —, the point is no longer the one under the cursor) and the root's transform (moved: the same)"""
+    area = context_or_area
+    return (area.as_pointer() if area is not None else None,
+            tuple(round(x, 9) for row in rv3d.perspective_matrix for x in row) if rv3d is not None else None,
+            tuple(round(x, 9) for row in root.matrix_world for x in row))
+
+
+def project_key(P):
+    """the project a hover was picked in: an edit (an anchor shown under the point, a new head after an undo) may change
+    what a click there does — hidden until the pointer moves"""
+    return (id(P), P.gen)
+
+
+def preview_key(hm, P):
+    """what the preview's lines depend on: the point under the cursor and the Crown page's dome settings — None without
+    a point"""
+    if hover is None:
+        return None
+    return (hover[:3], tuple(sorted(dome_settings(hm).items())), project_key(P))
+
+
+def _rested():
+    """the timer after the pointer rests: redraw, the lines of where it rests worked out then"""
+    _cost[2] = False
+    try:
+        for w in bpy.context.window_manager.windows:
+            for a in w.screen.areas:
+                if a.type == 'VIEW_3D':
+                    a.tag_redraw()
+    except Exception:
+        pass
+    return None
+
+
+def overlay(hm, P, root, rv3d=None, area=None):
+    """[(batch, color, width)] of the dome a click under the cursor would make, in the root's local space (Blender's
+    axes: coords.to_blender; drawn as draw's edge lines), for the Crown sub-tool with Click Creates: Dome, in the view
+    (`area`, `rv3d`: the one being drawn) the cursor was last moved in, not turned since, the project unchanged since;
+    [] otherwise. On a dense head (lines over PREVIEW_BUDGET) the last lines stay while the pointer moves"""
+    global _preview
+    import time
+    if hm.subtool != 'CROWN' or hm.crown_click != 'DOME' or hover is None or hover[0] != root.name:
+        return []
+    if rv3d is not None and view_key(area, rv3d, root) != hover[3]:
+        return []
+    if hover[4] != project_key(P) or not (P.head is not None and P.head.visible and pick.head_visible(root)):
+        return []
+    key = preview_key(hm, P)
+    if _preview[0] != key:
+        now = time.perf_counter()
+        if _preview[1] and _cost[0] > PREVIEW_BUDGET and now - _cost[1] < PREVIEW_REST:
+            if not _cost[2]:
+                _cost[2] = True
+                bpy.app.timers.register(_rested, first_interval=PREVIEW_REST)
+            return _preview[1]                                      # (moving on a dense head: the last lines until the pointer rests)
+        _preview = (key, [])                                        # (set first: lines that fail are not tried again at every redraw)
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+        from .coords import to_blender
+        o = dome_settings(hm)
+        lines = CD.domeOutline(P, V3(*hover[1]), V3(*hover[2]), CD.domeRadius(P, o['dome_radius'] / 100.0), o['dome_height'], o['dome_curves'],
+                               head_shown=True, sym=o['dome_sym'])
+        pts = [to_blender(q) for L in lines for a, b in zip(L, L[1:]) for q in (a, b)]   # (the model's axes, Y up, to the root's: draw's)
+        if pts:
+            _preview = (key, [(batch_for_shader(gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR'), 'LINES', {'pos': pts}), PREVIEW_COLOR, PREVIEW_PX)])
+        _cost[0] = time.perf_counter() - now
+    return _preview[1]
+
+
+def _redraw_views(context):
+    for a in (context.screen.areas if context is not None and context.screen is not None else ()):
+        if a.type == 'VIEW_3D':
+            a.tag_redraw()
+
+
+def clear_preview(context=None):
+    """no dome under the cursor (made, the cursor off the head, another sub-tool): redrawn without it"""
+    global hover, _preview
+    was = hover
+    hover = None; _preview = (None, None)
+    if was is not None and context is not None:
+        _redraw_views(context)
+
+
+class HAIRMESH_OT_dome_hover(bpy.types.Operator):
+    """Follow the head under the cursor (Crown, Click Creates: Dome): the dome a click there would make is drawn"""
+    bl_idname = 'hairmesh.dome_hover'
+    bl_label = 'HairMesh Dome Under the Cursor'
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        hm = context.scene.hairmesh
+        return hm.subtool == 'CROWN' and hm.crown_click == 'DOME' and owner.visible(context) and context.mode == 'OBJECT'
+
+    def invoke(self, context, event):
+        """a move of the pointer, or Ctrl / Alt pressed or let go where it rests (keymaps: a click then would not make a
+        dome, or would again)"""
+        global hover
+        import time
+        from . import brush
+        if event is None or brush.over_ui(context, event):
+            return {'PASS_THROUGH'}                                 # (over the N panel or the toolbar: the preview stays where it was, its sliders change it there)
+        new = None
+        try:
+            v = View.of(context)
+            if v is not None and not (event.alt or event.oskey or event.ctrl):   # (Ctrl, Alt: a click would not make a dome)
+                P = v.P; x, y = event.mouse_region_x, event.mouse_region_y
+                if P.head is not None and P.head.visible and pick.head_visible(v.root):
+                    hit = edit.pickHead(P, pick.model_ray(v.root, context.region, context.region_data, (x, y)))
+                    if hit is not None:
+                        nrm = hit['normal'].clone().normalize()
+                        vk = view_key(context.area, context.region_data, v.root); pk = project_key(P)
+                        if hover is not None and hover[0] == v.root.name and hover[3] == vk and hover[4] == pk and V3(*hover[2]).dot(nrm) > PREVIEW_STILL_DOT and \
+                                V3(*hover[1]).distanceTo(hit['point']) < CD.domeRadius(P, context.scene.hairmesh.dome_radius / 100.0) * PREVIEW_STILL:
+                            return {'PASS_THROUGH'}                 # (the same point, near enough, facing the same way: the preview as it is)
+                        if pick.pick_anchor(v.anchors(select.load(context.scene.hairmesh).prune(P)), v.project, x, y, v.px(PICK_ANCHOR_PX)) is None:
+                            new = (v.root.name, tuple(hit['point'].toArray()), tuple(nrm.toArray()), vk, pk)
+        except Exception:                                           # (every move of the mouse: logged, no preview, the move goes on)
+            from . import errorlog
+            errorlog.record('crown: the dome preview under the cursor')
+            new = None
+        if new != hover:
+            hover = new; _cost[1] = time.perf_counter()
+            _redraw_views(context)                                  # (every 3D View: the one the pointer left shows it no longer)
+        return {'PASS_THROUGH'}
 
 
 def make_dome(context, root, P, target, normal, report, settings=None):
@@ -175,6 +320,7 @@ class HAIRMESH_OT_crown_tool(bpy.types.Operator):
                 o = dome_settings(context.scene.hairmesh)
                 for k, val in o.items():
                     setattr(self, k, val)
+                clear_preview(context)                              # (the dome made stands there now: the preview again at the next move)
                 return make_dome(context, root, P, hit['point'].clone(), hit['normal'].clone().normalize(), self.report, o)
             return make_crown(context, root, P, hit['point'].clone(), hit['normal'].clone().normalize(), self.report)
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
@@ -519,10 +665,11 @@ def register():
 
 
 def unregister():
+    clear_preview()
     del bpy.types.WindowManager.hairmesh_crown
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
 
 
-CLASSES = (HairMeshCrownProps, HAIRMESH_OT_crown_tool, HAIRMESH_OT_crown_create, HAIRMESH_OT_crown_add_curve, HAIRMESH_OT_crown_select,
+CLASSES = (HairMeshCrownProps, HAIRMESH_OT_crown_tool, HAIRMESH_OT_dome_hover, HAIRMESH_OT_crown_create, HAIRMESH_OT_crown_add_curve, HAIRMESH_OT_crown_select,
            HAIRMESH_OT_crown_symmetric, HAIRMESH_OT_crown_sym_ask, HAIRMESH_MT_crown_sym, HAIRMESH_OT_attach_end, HAIRMESH_OT_crown_detach)

@@ -1329,7 +1329,16 @@ def _draw():
             errorlog.record('draw: edges overlay')
             if not _outline_error:
                 _outline_error.append(repr(e)); print('HairMesh edges overlay:', repr(e))
-    if not b and ghost is None and wall_cut is None and pencil is None and zone_flash is None and not edge_lines:
+    dome_lines = None
+    if ctx.scene.hairmesh.subtool == 'CROWN' and ctx.mode == 'OBJECT':   # Fork (Nemy131/hairmesh): the dome a click would make, under the cursor
+        from . import ops_crown
+        try:
+            dome_lines = ops_crown.overlay(ctx.scene.hairmesh, P, root, ctx.region_data, ctx.area)
+        except Exception as e:                                      # (never take the curves and anchors down)
+            errorlog.record('draw: dome preview')
+            if not _outline_error:
+                _outline_error.append(repr(e)); print('HairMesh dome preview:', repr(e))
+    if not b and ghost is None and wall_cut is None and pencil is None and zone_flash is None and not edge_lines and not dome_lines:
         return
     region = ctx.region
     lw = pick.line_scale(ctx)
@@ -1422,6 +1431,9 @@ def _draw():
             pass
     if edge_lines:
         _draw_edges(edge_lines, root, ctx.region_data, region, lw)
+    if dome_lines:
+        from .ops_crown import PREVIEW_THROUGH
+        _draw_edges(dome_lines, root, ctx.region_data, region, lw, PREVIEW_THROUGH)
     try:                                                            # 4.2: the guides' zones and the Pencil's loop, on top
         _draw_zone(root, P, sel_now, region, lw)
         if pencil:
@@ -1433,7 +1445,7 @@ def _draw():
     gpu.state.blend_set('NONE')
 
 
-def _draw_edges(lines, root, rv3d, region, lw):
+def _draw_edges(lines, root, rv3d, region, lw, through=SEL_THROUGH):
     """4.9: [(batch, color, width)] in the root's local space, over the mesh they lie on (the curves' pull), and again
     through what hides them at SEL_THROUGH, as the selected curves"""
     import gpu
@@ -1447,7 +1459,7 @@ def _draw_edges(lines, root, rv3d, region, lw):
         sh.bind()
         sh.uniform_float('viewportSize', (region.width, region.height))
         sh.uniform_bool('lineSmooth', True)
-        for depth, alpha in (('NONE', SEL_THROUGH), ('LESS_EQUAL', 1.0)):
+        for depth, alpha in (('NONE', through), ('LESS_EQUAL', 1.0)):
             gpu.state.depth_test_set(depth)
             for batch, color, width in lines:
                 sh.uniform_float('lineWidth', width * lw)
