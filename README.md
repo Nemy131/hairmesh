@@ -18,6 +18,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **Brush Affect** (fork.8): the anchor Brush can move only the selected groups or only the selected anchors.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
+- **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
+  brush moves to the 3D View under the pointer.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset and Spread from Center change
   every selected wall (the other wall settings still change the last selected wall only).
 - **Crown Dome** (fork.4): with Click Creates set to Dome, clicking the head adds a dome of anchors and curves that
