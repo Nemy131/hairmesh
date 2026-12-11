@@ -280,6 +280,65 @@ def _offPlane(P, curves, margin):
     return bool(xs) and (min(xs) > margin or max(xs) < -margin)
 
 
+PREVIEW_STEPS = 24                                                  # the points per Bezier segment of a preview's line: curves.sampleCurve's, so that Symmetric's test of the middle plane reads the same points
+
+
+class _At:
+    """a position as curves.autoTangent reads an anchor"""
+    __slots__ = ('pos',)
+
+    def __init__(self, pos):
+        self.pos = pos
+
+
+def _span(p0, h0, h1, p1, steps):
+    """the points of the Bezier segment p0 h0 h1 p1 (curves.bez), p0 left out"""
+    return [CM.bez(p0, h0, h1, p1, k / steps) for k in range(1, steps + 1)]
+
+
+def _auto(prev, p, nxt):
+    """a free anchor's handles between two neighbours (curves._curveHandles, smooth 1): along autoTangent, a third of
+    the distance to each neighbour — (in, out)"""
+    d = CM.autoTangent([_At(prev), _At(p), _At(nxt)], 1)
+    return p.clone().addScaledVector(d, -p.distanceTo(prev) / 3), p.clone().addScaledVector(d, p.distanceTo(nxt) / 3)
+
+
+def domeOutline(P, target, normal, radius, height=HEIGHT, count=COUNT, head_shown=True, sym=False):
+    """Fork (Nemy131/hairmesh): the lines of the dome a click at `target` would make, for the Crown tool's preview
+    under the cursor: [polyline (a list of V3, model space)] — the `count` curves from the top down to the rim, then the
+    closed rim (its first point again at its end); with `sym` and the dome off the head's middle plane, their mirror
+    across X as well. domePoints' anchors with the top raised as createDome's freeze raises it, and the Bezier segments
+    the made curves get there (their frozen end handles, the automatic ones of curves._curveHandles elsewhere). Quick (no wall, no pass raising a stretch out of the head: what takes the click its
+    time), so the dome made can stand higher where its curves or walls would cut into the head"""
+    count = max(COUNT_MIN, min(COUNT_MAX, int(count)))
+    if normal.lengthSq() < 1e-18:
+        normal = V3(0, 1, 0)
+    pts = domePoints(P, target, normal, radius, height, count, head_shown)
+    n = pts['axis']; top = pts['top'].clone()
+    rise = max(max(r.clone().sub(top).dot(n) + radius * height * TOP_OVER_RIM, m.clone().sub(top).dot(n)) for r, m in zip(pts['rim'], pts['mid']))
+    if rise > 0:                                                    # (createDome's freeze: the top over every rim and middle anchor)
+        top.addScaledVector(n, rise)
+    lines = []
+    for e, m, r in zip(pts['dirs'], pts['mid'], pts['rim']):        # (the handles createDome's curves get: _freeze at the ends, automatic in the middle)
+        drop = max(top.clone().sub(r).dot(n), radius * height * TOP_OVER_RIM)
+        h_top = top.clone().addScaledVector(e, radius * KAPPA)
+        h_rim = r.clone().addScaledVector(n, drop * KAPPA)
+        m_in, m_out = _auto(top, m, r)
+        lines.append([top.clone(), *_span(top, h_top, m_in, m, PREVIEW_STEPS), *_span(m, m_out, h_rim, r, PREVIEW_STEPS)])
+    R = pts['rim']; k = len(R)
+    H = [_auto(R[(i - 1) % k], R[i], R[(i + 1) % k]) for i in range(k)]   # (a closed curve: its neighbours wrap round)
+    ring = [R[0].clone()]
+    for i in range(k):
+        ring += _span(R[i], H[i][1], H[(i + 1) % k][0], R[(i + 1) % k], PREVIEW_STEPS)
+    lines.append(ring)
+    if sym:
+        cx = P.S.center.x; eps = P.S.scale * 1e-4
+        xs = [q.x - cx for line in lines for q in line]
+        if min(xs) > eps or max(xs) < -eps:                         # (createDome's _offPlane: a dome reaching the middle plane gets no Symmetry)
+            lines += [[V3(2 * cx - q.x, q.y, q.z) for q in line] for line in lines]
+    return lines
+
+
 def domeName(P):
     """'Dome N': one more than the highest N of the groups named so"""
     ns = [int(m.group(1)) for m in (re.match(r'Dome ([0-9]+)\Z', g.name) for g in P.groups()) if m]

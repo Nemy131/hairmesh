@@ -22,6 +22,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   on their last stretch inserts an anchor.
 - **Fork housekeeping** (fork.5): no updates through Blender, Blender's built-in icons in place of the HairMesh logo,
   and paint selection that follows a closed curve across its seam.
+- **Dome preview** (fork.7): before the click, the dome it would make is drawn under the pointer (its curves and rim),
+  following the Crown page's Radius, Height, Curves and Symmetric.
 
 ## Installing
 
