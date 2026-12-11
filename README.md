@@ -18,7 +18,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **Weld Seam** (fork.12): a group's Symmetry joins the two halves on the mirror plane without Apply Symmetry, live and
   in the converted mesh (Weld Distance; off: separate pieces as before).
 - **Brush Affect** (fork.8): the anchor Brush can move only the selected groups or only the selected anchors. Selection
-  limits it to the selected curves, walls and anchors (walls and anchors: fork.11).
+  limits it to the selected curves, walls and anchors (walls and anchors: fork.11). All (fork.13) ignores the selection:
+  every anchor shown.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
