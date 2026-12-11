@@ -364,6 +364,26 @@ def _set_group_color(self, v):
     _after_group(root, P)
 
 
+def _sym_weld_dist_get(self):
+    """fork.12: the group's Weld Seam distance (project units): its own, else the auto one (convert.seamWeldDefault)"""
+    from ..core import convert as CV
+    _r, P, g = _group()
+    if g is None:
+        return 0.0
+    d = (g.sym or {}).get('weldDist')
+    return float(d) if d else CV.seamWeldDefault(P)
+
+
+def _sym_weld_dist_set(self, v):
+    from ..core import convert as CV
+    _r, P, g = _group()
+    if g is None:
+        return
+    if abs(v - _sym_weld_dist_get(self)) <= SAME_TOL * max(1.0, abs(v)):
+        return
+    G.setSym(P, g, weldDist=f32(v) if v > 0 else 0.0); G.panelsRendered(P, g.id)
+
+
 def _group_flag(what):
     """get / set of the group panel's switches: 'visible', 'container' / 'loose' (labels), 'sym_on', 'ticked'"""
     def get(self):
@@ -376,6 +396,8 @@ def _group_flag(what):
             return G.labelOn(P, g, what)
         if what == 'sym_on':
             return G.symInfo(P, g)[0]
+        if what == 'sym_weld':                                      # fork.12 (missing: on)
+            return (g.sym or {}).get('weld') is not False
         return g.id in P.settings.convChecked                        # ticked
 
     def set(self, v):
@@ -387,7 +409,9 @@ def _group_flag(what):
         elif what in ('container', 'loose'):
             G.setLabel(P, g, what, v); G.panelsRendered(P, g.id)    # S.surfDirty (8662) regenerates the conversion: the row tables don't read the labels
         elif what == 'sym_on':
-            G.setSym(P, g, on=v); G.panelsRendered(P, g.id)         # symChanged (14066): the live meshes show the mirror (live.rebuild); the tables don't read sym
+            G.setSym(P, g, on=v); G.panelsRendered(P, g.id)
+        elif what == 'sym_weld':                                    # fork.12: Weld Seam
+            G.setSym(P, g, weld=v); G.panelsRendered(P, g.id)         # symChanged (14066): the live meshes show the mirror (live.rebuild); the tables don't read sym
         else:
             G.tickGroup(P, g, bool(v))                                # the conversion list's checkbox (9036)
             t = G.convTargets(P)
@@ -726,6 +750,8 @@ class HairMeshSceneProps(PropertyGroup):
     group_container: BoolProperty(name='Container', description='Sub-groups inside are converted each on its own (never merged with each other)', get=_group_flag('container')[0], set=_group_flag('container')[1])
     group_loose: BoolProperty(name='Free Curves Visible', description='Curves joined to no wall and no modifier stay shown while the group is not worked on (Auto mode)', get=_group_flag('loose')[0], set=_group_flag('loose')[1])
     group_sym_on: BoolProperty(name='Symmetry', description='Mirror everything inside this group: the mirrored half shows live and goes into the mesh on Convert (a group converted inside one above it is mirrored by the Symmetry of that group there)', get=_group_flag('sym_on')[0], set=_group_flag('sym_on')[1])
+    group_sym_weld: BoolProperty(name='Weld Seam', description='Join the two halves on the mirror plane without Apply Symmetry: every vertex within the Weld Distance of the plane goes onto it and is shared by both halves, live and in the converted mesh (fork)', get=_group_flag('sym_weld')[0], set=_group_flag('sym_weld')[1])
+    group_sym_weld_dist: FloatProperty(name='Weld Distance', description='How close to the mirror plane a vertex is welded to its mirror image (0: back to the automatic distance, a tenth of the loop step)', min=0.0, soft_max=10000.0, precision=3, get=_sym_weld_dist_get, set=_sym_weld_dist_set)
     group_sym_axis: EnumProperty(name='Axis', description='The mirror axis (the plane goes through the head center)', items=SYM_AXIS_ITEMS, get=_group_enum('sym_axis')[0], set=_group_enum('sym_axis')[1])
     group_ticked: BoolProperty(name='Convert This Group', description='Ticked for conversion: the Conversion sliders edit it and Convert makes its mesh', get=_group_flag('ticked')[0], set=_group_flag('ticked')[1])
     # the project's view settings kept in the file (settings.xray, 11318): the curves and anchors drawn through the head
@@ -785,6 +811,7 @@ class HairMeshConvProps(PropertyGroup):
 
 
 add_unit_twins(HairMeshConvProps, 'group_step', 'conv_step', 'conv_merge_dist')
+add_unit_twins(HairMeshSceneProps, 'group_sym_weld_dist')            # fork.12
 CONV_ATTRS = frozenset(HairMeshConvProps.__annotations__)
 
 

@@ -15,6 +15,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **3ds Max keys in the Brush sub-tool** (fork.6): in the anchor Brush, Ctrl + drag sets the radius and Shift + drag
   the hardness. Its inflate moves to Shift+Ctrl + drag and its smoothing to Shift+Alt + drag. The other brushes keep
   the fork.2 keys.
+- **Weld Seam** (fork.12): a group's Symmetry joins the two halves on the mirror plane without Apply Symmetry, live and
+  in the converted mesh (Weld Distance; off: separate pieces as before).
 - **Brush Affect** (fork.8): the anchor Brush can move only the selected groups or only the selected anchors. Selection
   limits it to the selected curves, walls and anchors (walls and anchors: fork.11).
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
