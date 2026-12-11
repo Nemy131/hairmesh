@@ -24,6 +24,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   for halves made real by Apply Symmetry or drawn symmetric by hand.
 - **Bulge Fade (Tip)** (fork.15): wall Shape slider (0 = no fade) fading the bulge smoothly to 0 towards the free tip
   (end opposite the crown root, or at the curves' last anchors), including on the Second Surface.
+- **Patch (Quad Grid)** (fork.16): fill a region bounded by 3 or 4 sides of curves with a quad grid; an interactive tool
+  (wheel: columns, Shift+wheel: rows, Ctrl+wheel: bulge, click anchors: corners), a sheet to edit it later, and Convert.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the

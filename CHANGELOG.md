@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0+fork.16 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.15 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Patch (Quad Grid).** A new item that fills a region bounded by 3 or 4 sides of curves, welded at the corners, with
+  a grid of quads (a 3-sided patch is all quads too). Select the curves around the region and choose **Patch (Quad
+  Grid)** in the Walls / Lock menu: the Patch tool starts with default counts; the wheel sets the columns, Shift + wheel
+  the rows, Ctrl + wheel the bulge (±0.05), F flips it, a click on an anchor of the loop adds or removes a corner
+  (curve junctions always stay corners, so two curves become a patch by clicking two middle anchors), Enter confirms in
+  one undo step and Esc cancels without leaving one. A selected patch has a sheet with Rows, Columns, Bulge, Flip and
+  **Edit Patch**. Patches are saved with the project, follow their curves through edits, Apply Symmetry and Duplicate,
+  and go into their group's mesh at Convert. Known limits: a side next to a wall joins it only at the corners when
+  their subdivisions differ; splitting a side curve at a middle anchor deletes the patch; a bulged patch on the
+  symmetry plane mirrors into a lens at Convert, like walls.
+
 ## 1.2.0+fork.15 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.14 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
