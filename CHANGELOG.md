@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0+fork.17 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.16 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Merge Shared Trunks in the live preview.** A group with **Merge Shared Trunks** on (the default) now closes, in the
+  live preview and before any Convert, the thin gap that opens between two locks running along curves welded only at
+  their anchors. The facing edge vertices of the two locks are moved together within the group's **Merge Distance**
+  (Auto: a quarter of the loop step); only positions change, so the faces, clicks and selection stay as they were, and
+  the mirrored half of a group with Symmetry follows. A move that would fold a face, turn it sharply, pull it inward or
+  lay it over the other lock's face is skipped, so locks that already overlap are left as they were; lock tips are never
+  moved. A gap that stays open is wider than the merge distance (raise it, or Pick it on the gap) or has no vertex
+  facing another across it. Changing the checkbox or the distance refills the preview at once. Untick it and the
+  preview is exactly as before; Convert's result is unchanged.
+
 ## 1.2.0+fork.16 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.15 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

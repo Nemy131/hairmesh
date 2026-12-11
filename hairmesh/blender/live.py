@@ -75,6 +75,7 @@ from bpy.app.handlers import persistent
 
 from ..core import convert as CV
 from ..core import edit
+from ..core.effects import liveMergeConv
 from ..core import rows as RW
 from ..core import scene as SC
 from ..core import surfaces as SF
@@ -1483,11 +1484,28 @@ def rebuild(context, root, P=None):
         ps = [pt for pt in by_patch.get(gid, ()) if own(P, pt) and patches_[pt.id][1] is not None and patches_[pt.id][1].faces]   # fork.14
         sym = CV.symOf(P, grp) if grp is not None else None         # (lot 1.2e: syncMirrors 14044 — the walls and modifiers of a group with Symmetry, its own or above, mirrored)
         mirror = (sym.get('axis') or 'x', getattr(P.S.center, sym.get('axis') or 'x')) if sym is not None else None
+        weld = CV.seamWeldDist(P, sym) if mirror else None
+        vis_walls = [sf for sf in surfs if g.get(sf.id) is not None and own(P, sf)]
         want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if own(P, sf)}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
                 + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '')
                 + (json.dumps([[pt.id, patch_fps[pt.id][1]] for pt in ps]) if ps else '')
-                + (f'|mirror {mirror[0]} {mirror[1]!r} weld {CV.seamWeldDist(P, sym)!r}' if mirror else ''))
-        if ob is not None and ob.data is not None and ob.data.get(SHOWN_KEY) == want and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts):   # (the second test: a mesh of a file older than TUBES_KEY, refilled once)
+                + (f'|mirror {mirror[0]} {mirror[1]!r} weld {weld!r}' if mirror else ''))
+        locks = ()
+        trunk_key = ''
+        if vis_walls:
+            try:
+                CP = liveMergeConv(P, vis_walls[0])
+                tol = CV.liveTrunkTol(P, CP)
+                if tol is not None:
+                    locks = CV.lockGroups(P, vis_walls)
+                    if len(locks) > 1:
+                        trunk_key = f'|trunks {tol!r} {CV.levelH_of(P, CP)!r}'
+            except Exception:
+                errorlog.record('live: trunk weld')
+                trunk_key = '|trunks-failed'
+        if (trunk_key != '|trunks-failed' and ob is not None and ob.data is not None
+                and ob.data.get(SHOWN_KEY) == want + trunk_key
+                and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts)):   # (a mesh of a file older than TUBES_KEY, refilled once)
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
             naming.rename_data(ob, name)
@@ -1496,15 +1514,31 @@ def rebuild(context, root, P=None):
                 _paint_clear(ob.data)                               # (colors that came back with an undo, or in a file saved with the brush on)
             out[gid] = ob
             continue                                                # it shows these very grids: the mesh stays
+        welded = {}
+        if trunk_key and trunk_key != '|trunks-failed':
+            try:
+                # Without Weld Seam there are no shared mirror vertices to protect.
+                keep = None
+                if weld is not None:
+                    axis, plane = mirror
+
+                    def keep(p):
+                        return abs(getattr(p, axis) - plane) < weld
+
+                with slow.part('live trunk weld', name):
+                    welded = CV.liveTrunkWeld(P, vis_walls, g, CP, locks=locks, keep=keep)
+            except Exception:
+                errorlog.record('live: trunk weld')
+                welded = {}
+                trunk_key = '|trunks-failed'                         # the next rebuild retries instead of reusing this mesh
         verts = []; faces = []; owners = []; spots = []; halves = []
-        for sf in surfs:
-            d = g.get(sf.id)
-            if d is None or not own(P, sf):
-                continue
+        for sf in vis_walls:
+            d = g[sf.id]
+            pos = welded.get(sf.id, d.pos)
             base = len(verts)
             if mirror is None or not CV.wallOnPlane(P, sf, mirror[0]):   # (ours, lot 1.4c: a wall lying in the plane is not mirrored onto itself, as Apply Symmetry does not copy it)
-                halves.append((d.pos, d.faces, sf.id, None, base))
-            verts.extend(to_blender(p) for p in d.pos)
+                halves.append((pos, d.pos, d.faces, sf.id, None, base))
+            verts.extend(to_blender(p) for p in pos)
             faces.extend([v + base for v in f] for f in d.faces)
             owners.extend([sf.id] * len(d.faces))
         for k in ks:
@@ -1521,20 +1555,19 @@ def rebuild(context, root, P=None):
             owners.extend([k.id] * len(d['faces']))
             if k.type == 'tube':
                 spots.append([k.id, base, len(d['pos']), d['n']])
-                halves.append((d['pos'], d['faces'], k.id, d['n'], base))
+                halves.append((d['pos'], d['pos'], d['faces'], k.id, d['n'], base))
         for pt in ps:                                               # fork.14: patch quad grids (with Symmetry / Weld Seam via halves)
             d = patches_[pt.id][1]
             base = len(verts)
             if mirror is None or not _patch_on_plane(P, pt, mirror[0]):
-                halves.append((d.pos, d.faces, pt.id, None, base))
+                halves.append((d.pos, d.pos, d.faces, pt.id, None, base))
             verts.extend(to_blender(p) for p in d.pos)
             faces.extend([v + base for v in f] for f in d.faces)
             owners.extend([pt.id] * len(d.faces))
         if mirror is not None:                                      # after every original (the spots above stay where they are)
-            weld = CV.seamWeldDist(P, sym)
-            for pos, fs, iid, n, obase in halves:
+            for pos, original, fs, iid, n, obase in halves:
                 if weld is not None and n is None:                  # fork.12, Weld Seam: as convert.mirrorData — the vertices near the plane onto it, shared by both halves (a modifier's half keeps its own: its painted weights count its points)
-                    near = CV.seamNear(P, pos, mirror[0], weld)
+                    near = CV.seamNear(P, original, mirror[0], weld)
                     if any(near):
                         for i, p in enumerate(pos):
                             if near[i]:
@@ -1571,7 +1604,7 @@ def rebuild(context, root, P=None):
             if ob.name != name and bpy.data.objects.get(name) is None:
                 ob.name = name
             naming.rename_data(ob, name)
-            ob.data[SHOWN_KEY] = want
+            ob.data[SHOWN_KEY] = want + trunk_key
             if spots:
                 ob.data[TUBES_KEY] = json.dumps(spots)
             elif TUBES_KEY in ob.data:

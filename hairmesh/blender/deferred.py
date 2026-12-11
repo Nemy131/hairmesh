@@ -93,7 +93,7 @@ def decide(held, cancel, ev_type, ev_value, dirty, still, pending=False):
 def changed(context, root, rebuild=True):
     """A setter changed the model of this root in memory and touched the locks: rebuild and push the undo step when
     the interaction ends (at once in background mode). rebuild=False: nothing the preview builds reads the value (a
-    dimmed slider, Merge Shared Trunks): saved with its undo step, nothing rebuilt, nothing reported."""
+    dimmed slider): saved with its undo step, nothing rebuilt, nothing reported."""
     if bpy.app.background:
         _commit(context, root, rebuild)
         return
