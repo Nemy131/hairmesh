@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.7: unit tests of the anchor Brush's Affect (core/anchorbrush.py limitAnchors):
+# Fork (Nemy131/hairmesh) 1.2.0+fork.8: unit tests of the anchor Brush's Affect (core/anchorbrush.py limitAnchors):
 # Selection (the original brushAnchors), Selected Groups, Selected Anchors.
 #   "<Blender 5.3>/5.3/python/bin/python.exe" -X utf8 tests/test_brush_limit.py
 import os

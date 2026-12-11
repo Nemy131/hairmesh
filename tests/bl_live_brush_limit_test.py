@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.7: live test of the anchor Brush's Affect (Selection / Selected Groups / Selected
+# Fork (Nemy131/hairmesh) 1.2.0+fork.8: live test of the anchor Brush's Affect (Selection / Selected Groups / Selected
 # Anchors) in a real Blender window with simulated events: a stroke over the whole Wolfcut example moves only the
 # anchors the Affect allows. Blender 5.3.0 only:
 #   powershell -ExecutionPolicy Bypass -File tests/run_live.ps1 -Test tests/bl_live_brush_limit_test.py -Log <log>

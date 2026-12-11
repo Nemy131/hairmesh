@@ -15,7 +15,7 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **3ds Max keys in the Brush sub-tool** (fork.6): in the anchor Brush, Ctrl + drag sets the radius and Shift + drag
   the hardness. Its inflate moves to Shift+Ctrl + drag and its smoothing to Shift+Alt + drag. The other brushes keep
   the fork.2 keys.
-- **Brush Affect** (fork.7): the anchor Brush can move only the selected groups or only the selected anchors.
+- **Brush Affect** (fork.8): the anchor Brush can move only the selected groups or only the selected anchors.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset and Spread from Center change
   every selected wall (the other wall settings still change the last selected wall only).
 - **Crown Dome** (fork.4): with Click Creates set to Dome, clicking the head adds a dome of anchors and curves that
@@ -23,6 +23,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   on their last stretch inserts an anchor.
 - **Fork housekeeping** (fork.5): no updates through Blender, Blender's built-in icons in place of the HairMesh logo,
   and paint selection that follows a closed curve across its seam.
+- **Dome preview** (fork.7): before the click, the dome it would make is drawn under the pointer (its curves and rim),
+  following the Crown page's Radius, Height, Curves and Symmetric.
 
 ## Installing
 
