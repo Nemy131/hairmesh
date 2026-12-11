@@ -269,16 +269,16 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
     for k in range(iJ + 1, n - 1):                                  # the branches' own anchors
         a = A[k]; f = fOf(k); o = c.ovr.get(a.id)
         if len(curvesWith(P, a)) > 1:                               # welded to another curve: this one gets its own
-            a1 = newAnchor(P, a.pos); a1.smooth = a.smooth; A[k] = a1
+            a1 = newAnchor(P, a.pos); a1.smooth = a.smooth; a1.man = a.man; A[k] = a1
             if o:
                 del c.ovr[a.id]; c.ovr[a1.id] = _cloneO(o)
             a = a1
-        a2 = newAnchor(P, a.pos.clone().addScaledVector(w, rw * f)); a2.smooth = a.smooth; nA.append(a2)
+        a2 = newAnchor(P, a.pos.clone().addScaledVector(w, rw * f)); a2.smooth = a.smooth; a2.man = a.man; nA.append(a2)
         if o:
             nb.ovr[a2.id] = _cloneO(o)
         a.pos.addScaledVector(w, -rw * f)
     # the tip: the curve keeps E (moved to its side), the new branch gets its own; curves sharing E — by their side
-    E2 = newAnchor(P, E.pos.clone().addScaledVector(w, rw)); E2.smooth = E.smooth; nA.append(E2)
+    E2 = newAnchor(P, E.pos.clone().addScaledVector(w, rw)); E2.smooth = E.smooth; E2.man = E.man; nA.append(E2)
     o = c.ovr.get(E.id)
     if o:
         nb.ovr[E2.id] = _cloneO(o)

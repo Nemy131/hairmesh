@@ -452,7 +452,7 @@ def detachGroup(P, g):
             if a not in outA:
                 new_anchors.append(a); continue
             if a not in mapping:
-                n = newAnchor(P, a.pos); n.smooth = a.smooth
+                n = newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man
                 mapping[a] = n
             ch = True; new_anchors.append(mapping[a])
         c.anchors = new_anchors

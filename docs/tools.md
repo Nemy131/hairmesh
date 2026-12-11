@@ -65,6 +65,17 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   end), the root of a lock started from anchors, a curve passing the same anchor twice and an anchor where curves leave
   in more than one direction besides its own curve do not slide this way; on an anchor with Smooth at 0 the shape is
   kept only approximately. The same key works with the Move gizmo on one anchor.
+- *(Unofficial fork)* **Drag a handle dot** of a selected anchor to edit its Bezier handle. Each selected anchor
+  (up to 100) shows a line and a dot towards each neighbouring anchor: white while automatic, orange once edited.
+  The handle on the other side stays on one line with the dragged one, keeping its length (3ds Max's Bezier); hold
+  **Shift** to move only the dragged handle and make a corner (Max's Bezier Corner). **Esc** or the right button puts
+  it back. The first drag freezes the anchor's handles: moving the anchor carries them, **Smoothness** stays at 1 on
+  it, and **Roundness** and **Smoothing** leave its handles alone, until **Recalculate Handles** (a shape-keeping
+  edit next to it, such as Delete, Keep Shape on a neighbour or a Ctrl slide, still refits them). Curves welded along a
+  stretch share its handle; at a Y junction the passing curve and the branch have their own (each is dragged on its
+  own); where welded curves part,
+  the other curve is kept smooth too. On a symmetric crown the mirrored anchor follows. A dot lying on its anchor on
+  screen is the anchor's click (a handle of length 0, Smoothness 0, cannot be grabbed: raise the Smoothness first). Disc points, crown connectors and junction or edge curves show no handles.
 - **Right-click a curve** to insert an anchor there.
 - **Drag with the right button from empty space** to draw a line: an anchor goes in wherever it crosses a selected
   curve (every shown curve when none is selected), and the shape stays. The new anchors become the selection. A plain

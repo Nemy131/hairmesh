@@ -440,7 +440,7 @@ def recalcActs(P, anchors):
     their smoothness back to 1 — nothing to do when none is frozen and all are at 1 (the original says "Handles
     recalculated" anyway)"""
     ids = {a.id for a in anchors}
-    if any(a.smooth != 1 for a in anchors):
+    if any(a.smooth != 1 or a.man for a in anchors):              # (fork: handles edited by hand, core/handleedit.py)
         return True
     return any(iid in ids for c in P.curves() for iid in c.ovr)
 
