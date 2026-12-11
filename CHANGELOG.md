@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0+fork.7 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.6 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Dome preview under the cursor.** In the Crown sub-tool with Click Creates set to Dome, the dome a click would make
+  is drawn under the pointer as it moves over the head (light blue lines: its curves and rim, and with Symmetric its
+  mirror on the other side). Changing Radius, Height, Curves or Symmetric on the Crown page redraws it at once. It is
+  not drawn over an anchor (a click there selects) or off the head, and it changes nothing in the project.
+- The preview is the dome as placed, before the click's slower steps: its walls are not shown, and where a curve or a
+  wall would cut into the head the made dome stands a little higher than the preview. For a dome that almost touches
+  the head's middle, whether its group gets Symmetry is decided on the made dome, so the preview's mirror may differ.
+- After the view is turned or zoomed, or the project is edited, the preview hides until the pointer moves again (the
+  click is made under the pointer, not where the preview was). Holding Ctrl or Alt hides it too (the click would not
+  make a dome then). Over the toolbar or the N panel it stays where it was, so Radius, Height and Curves can be tried
+  on it.
+- On a dense head, where working the preview out takes longer than 30 ms, it stays where it was while the pointer
+  moves and follows once the pointer rests.
+
 ## 1.2.0+fork.6 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.5 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
