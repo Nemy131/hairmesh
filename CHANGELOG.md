@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0+fork.12 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.11 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Weld Seam for a group's Symmetry.** The mirrored half was a separate piece, in the live preview and in the
+  converted mesh: the two halves met on the mirror plane but were not joined, unless Apply Symmetry made the curves
+  real. The group's Symmetry block now has **Weld Seam** (on by default, also for projects saved before) and
+  **Weld Distance** (0 = automatic: a tenth of the loop step). Every vertex within that distance of the plane goes
+  onto it and is shared by both halves (welded to its own mirror image only); a face whose vertices are all welded is
+  not mirrored. The live preview of a modifier (tube) keeps its own mirrored vertices. Off: as before.
+
 ## 1.2.0+fork.11 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.10 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
