@@ -8,9 +8,11 @@ This is not an official HairMesh release: a fork of 1.2.0 with the additions of 
   a grid of quads (a 3-sided patch is all quads too). Select the curves around the region and choose **Patch (Quad
   Grid)** in the Walls / Lock menu: the Patch tool starts with default counts; the wheel sets the columns, Shift + wheel
   the rows, Ctrl + wheel the bulge (±0.05), F flips it, a click on an anchor of the loop adds or removes a corner
-  (curve junctions always stay corners, so two curves become a patch by clicking two middle anchors), Enter confirms in
-  one undo step and Esc cancels without leaving one. A selected patch has a sheet with Rows, Columns, Bulge, Flip and
-  **Edit Patch**. Patches are saved with the project, follow their curves through edits, Apply Symmetry and Duplicate,
+  (curve junctions always stay corners; a patch keeps 3 or 4. Two curves meeting at both ends start with no patch: the
+  first click on a middle anchor makes a 3-sided patch, the second a 4-sided one, on the same curve or one on each),
+  Enter / Space / right click confirms in one undo step and Esc cancels without leaving one. Other keys are ignored
+  while the tool runs; zoom with Ctrl + middle mouse or numpad + / −. A selected patch has a sheet with Rows, Columns,
+  Bulge, Flip (applied to every selected patch) and **Edit Patch**. Patches are saved with the project, follow their curves through edits, Apply Symmetry and Duplicate,
   and go into their group's mesh at Convert. Known limits: a side next to a wall joins it only at the corners when
   their subdivisions differ; splitting a side curve at a middle anchor deletes the patch; a bulged patch on the
   symmetry plane mirrors into a lens at Convert, like walls.

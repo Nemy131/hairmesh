@@ -16,18 +16,29 @@ KEYS = (
     (('Ctrl', 'Wheel'), 'Bulge'),
     (('F',), 'Flip'),
     (('LMB',), 'Anchor: Corner'),
-    (('Enter', 'RMB'), 'Confirm'),
+    (('Enter', 'Space', 'RMB'), 'Confirm'),                      # (fork.16 review C6: Space too)
     (('Esc',), 'Cancel'),
 )
 
 
+# fork.16 review C1: the events that go on to the view while the tool runs (blender/ops_draw.NAV_EVENTS without the wheel,
+# which is the tool's, plus the pointer's moves, the timers and the modifier keys); everything else over the viewport is
+# the tool's and is swallowed ('other'), so no other HairMesh or Blender key (X, G, Ctrl+Z, D...) runs meanwhile
+NAV = frozenset({'MIDDLEMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM', 'MOUSEROTATE', 'MOUSESMARTZOOM', 'MOUSEPAN', 'MOUSEZOOM',
+                 'NUMPAD_0', 'NUMPAD_1', 'NUMPAD_2', 'NUMPAD_3', 'NUMPAD_4', 'NUMPAD_5', 'NUMPAD_6', 'NUMPAD_7', 'NUMPAD_8', 'NUMPAD_9',
+                 'NUMPAD_PERIOD', 'NUMPAD_MINUS', 'NUMPAD_PLUS', 'NUMPAD_SLASH', 'NUMPAD_ASTERIX', 'HOME', 'NDOF_MOTION',
+                 'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'WINDOW_DEACTIVATE', 'NONE',
+                 'LEFT_SHIFT', 'RIGHT_SHIFT', 'LEFT_CTRL', 'RIGHT_CTRL', 'LEFT_ALT', 'RIGHT_ALT', 'OSKEY'})
+
+
 def action(event_type, value, shift=False, ctrl=False, alt=False):
     """fork.16: map a Blender event (type, value, modifiers) to a Patch tool action: 'cols+', 'cols-', 'rows+',
-    'rows-', 'bulge+', 'bulge-', 'flip', 'corner', 'confirm', 'cancel', 'pass' (viewport navigation and every other
-    event) or None (release of a handled key, consumed silently)."""
+    'rows-', 'bulge+', 'bulge-', 'flip', 'corner', 'confirm', 'cancel', 'pass' (viewport navigation: NAV, timers,
+    NDOF, Alt + a mouse button), 'other' (any other key or click: swallowed over the viewport, fork.16 review C1) or
+    None (release of a handled key, consumed silently)."""
     if event_type in ('WHEELUPMOUSE', 'WHEELDOWNMOUSE'):
         if alt:
-            return 'pass'
+            return 'other'                                          # (review C1: Alt + wheel is no navigation of the view)
         if value != 'PRESS':
             return None
         up = event_type == 'WHEELUPMOUSE'
@@ -38,17 +49,21 @@ def action(event_type, value, shift=False, ctrl=False, alt=False):
         return 'cols+' if up else 'cols-'
     if event_type == 'F':
         if shift or ctrl or alt:
-            return 'pass'
+            return 'other'                                          # (review C1: Shift+F and the like are swallowed)
         return 'flip' if value == 'PRESS' else None
     if event_type == 'LEFTMOUSE':
         if alt:
             return 'pass'                                           # (Blender's emulate-3-button-mouse navigation)
-        return 'corner' if value == 'PRESS' else None
+        return 'corner' if value in ('PRESS', 'DOUBLE_CLICK') else None   # (review C4: a quick second click is a click too)
+    if event_type == 'RIGHTMOUSE' and alt:
+        return 'pass'
     if event_type in ('RET', 'NUMPAD_ENTER', 'SPACE', 'RIGHTMOUSE'):
         return 'confirm' if value == 'PRESS' else None
     if event_type == 'ESC':
         return 'cancel' if value == 'PRESS' else None
-    return 'pass'                                                   # (MMB, trackpad, NDOF, numpad, MOUSEMOVE, TIMER* and anything else)
+    if event_type in NAV or event_type.startswith('TIMER') or event_type.startswith('NDOF_'):
+        return 'pass'                                               # (MMB, trackpad, NDOF, numpad, the pointer's moves, timers)
+    return 'other'                                                  # (review C1: any other key or click: swallowed over the viewport)
 
 
 def snapshot(pt):
@@ -116,4 +131,4 @@ def headerText(pt=None, corners=None):
     return f'Patch {k} corners — Click anchors on the loop to add corners (3 or 4) · Enter: confirm · Esc: cancel'
 
 
-__all__ = ['BULGE_STEP', 'BULGE_MIN', 'BULGE_MAX', 'KEYS', 'action', 'snapshot', 'restore', 'apply', 'headerText']
+__all__ = ['NAV', 'BULGE_STEP', 'BULGE_MIN', 'BULGE_MAX', 'KEYS', 'action', 'snapshot', 'restore', 'apply', 'headerText']
