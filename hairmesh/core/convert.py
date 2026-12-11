@@ -6,6 +6,7 @@ gradual tips, caps, seams, Merge shared trunks, the mesh of one group and the Co
 import math
 from math import cos as _cos, sin as _sin, hypot
 from dataclasses import dataclass, field
+from itertools import product
 
 from . import model as M
 from .curves import juncLine, rebuildCurve
@@ -682,16 +683,7 @@ def lockQuery(G, p):
     return best
 
 
-# Merge shared trunks (only between locks of one converted group that run along welded curves); the original's
-# comment block at 9050-9056 describes the three steps.
-def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
-    # port of mergeTrunks (hair-modeler.clean.html:13933); mergeDist: CP.mergeDist of the original (the group's conv)
-    dbg = dbg if dbg is not None else {'mergeOpts': {}, 'mergeWhy': {}}
-    opts = dbg.setdefault('mergeOpts', {})
-    # Merge distance (Convert → Merge distance; typed in or picked with the brush): how far apart vertices of connected
-    # locks may lie to be welded; auto — ¼ loop step (the open edges after removing double walls: ×1.4)
-    md = mergeDist if _num(mergeDist) and mergeDist > 0 else None
-    gapTol = md if md is not None else h * nullish(opts.get('gap'), 0.25); snapTol = md * 1.4 if md else h * 0.35
+def _trunkTips(lockCurves):
     # lock tips (the curves' last anchors) never take part: within a loop step of one nothing is welded across locks
     tipA = {}
     for cs in lockCurves:
@@ -699,25 +691,17 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
             a = at(c.anchors, len(c.anchors) - 1)
             if a is not None:
                 tipA[id(a)] = a
-    tips = [a.pos for a in tipA.values()]
-    hh = h * h
+    return [a.pos for a in tipA.values()]
 
-    def nearTip(p):
-        for t in tips:
-            if t.distanceToSquared(p) < hh:
-                return True
-        return False
-    info = WeldInfo(alone=nearTip)
-    m = mergeWeld(parts, h * 0.06, info)
-    NP = len(parts)
-    why = {'gapWelds': 0, 'identical': 0, 'inside': 0, 'snapped': 0, 'filled': 0}; dbg['mergeWhy'] = why
-    # locks connected through welded anchors, and sample points of their welded runs (the trunk)
+
+def _trunkRuns(lockCurves):
+    # Shared by Convert and live: locks connected through welded anchors and samples of their welded runs.
     aLocks = {}
     for li, cs in enumerate(lockCurves):
         for c in cs:
             for a in c.anchors:
                 aLocks.setdefault(a, {})[li] = True
-    conn = [{} for _ in range(NP)]; trunk = [[] for _ in range(NP)]
+    conn = [{} for _ in lockCurves]; trunk = [[] for _ in lockCurves]
     for li, cs in enumerate(lockCurves):
         for c in cs:
             for k in range(len(c.anchors) - 1):
@@ -731,6 +715,470 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
                     q = at(c.samples, min(k * 24 + s, len(c.samples) - 1))
                     if q:
                         trunk[li].append(q.p)
+    return conn, trunk
+
+
+def _lockCurves(P, walls):
+    return [c for c in (P.items.get(i) for i in dict.fromkeys(x for s in walls for x in (s.a, s.b))) if c and len(c.samples)]
+
+
+def liveTrunkTol(P, CP):
+    if not truthy(CP.get('mergeTrunks')):
+        return None
+    md = CP.get('mergeDist')
+    return md * 1.4 if _num(md) and md > 0 else levelH_of(P, CP) * 0.35
+
+
+# A weld along the surface barely turns its faces. Pulls through the surface can fold them.
+LIVE_WELD_MAX_TURN_DEG = 25
+# Keep thin faces from pinching even when their normals barely turn.
+LIVE_WELD_MIN_AREA = 0.6
+# A gap opens past the boundary. Sideways or inward pulls drag it along or into its own lock.
+LIVE_WELD_MIN_OUTWARD = 0.2
+# An outward pull can still land on a folded or doubled wall of the same lock.
+LIVE_WELD_OVERLAP_H = 0.1
+# A weld bridges empty space. Coplanar double walls z-fight in live meshes; only Convert removes them.
+LIVE_WELD_COPLANAR_DEG = 20
+
+
+def _liveFaceOverlap(point, positions, face, distance):
+    normal = faceNormal(positions, face).normalize()
+    if not normal.lengthSq():
+        return False
+    offset = point.clone().sub(faceCenter(positions, face)).dot(normal)
+    if abs(offset) >= distance:
+        return False
+    projected = point.clone().addScaledVector(normal, -offset)
+    return _liveFaceContains(projected, positions, face, normal)
+
+
+def _liveFaceContains(projected, positions, face, normal, edgeTol=0):
+    # Drop the dominant axis for the point-in-polygon test on the face plane.
+    axes = ('x', 'y', 'z')
+    drop = max(axes, key=lambda axis: abs(getattr(normal, axis)))
+    x, y = (axis for axis in axes if axis != drop)
+    px, py = getattr(projected, x), getattr(projected, y)
+    inside = False
+    for i, v in enumerate(face):
+        a, b = positions[face[i - 1]], positions[v]
+        ax, bx = getattr(a, x), getattr(b, x)
+        ay, by = getattr(a, y), getattr(b, y)
+        # A joined boundary is allowed to touch the other face's perimeter.
+        if (edgeTol and min(ax, bx) - edgeTol <= px <= max(ax, bx) + edgeTol
+                and min(ay, by) - edgeTol <= py <= max(ay, by) + edgeTol):
+            dx, dy = bx - ax, by - ay
+            if abs(dx * (py - ay) - dy * (px - ax)) <= edgeTol * hypot(dx, dy):
+                return False
+        if (ay > py) != (by > py):
+            if px < ax + (bx - ax) * (py - ay) / (by - ay):
+                inside = not inside
+    return inside
+
+
+def liveTrunkWeld(P, surfs, datas, CP, locks=None, keep=None):
+    """Snap open lock boundaries along welded runs, keeping the cached grids and their topology intact."""
+    tol = liveTrunkTol(P, CP)
+    if tol is None:
+        return {}
+    if locks is None:
+        locks = lockGroups(P, surfs)
+    if len(locks) < 2:
+        return {}
+    lockCurves = [_lockCurves(P, walls) for walls in locks]
+    conn, trunk = _trunkRuns(lockCurves)
+    if not any(conn):
+        return {}
+    tips = _trunkTips(lockCurves)
+    h = levelH_of(P, CP)
+    hh = h * h
+    # Live has no lock grid, so use h as the lock radius, as Convert does for an open lock.
+    trunkRadius = 3 * h
+    trunkRadius2 = trunkRadius * trunkRadius
+    seamTol = 1e-6 * max(1, P.S.scale or 1)
+    seamTol2 = seamTol * seamTol
+    if tol <= seamTol:
+        return {}
+    wallLock = {s.id: li for li, walls in enumerate(locks) for s in walls}
+    pos = {}
+    boundaryEdges = []
+    vertexEdges = {}
+    validFaces = {}
+
+    def cell(p, size):
+        return tuple(math.floor(n / size) for n in (p.x, p.y, p.z))
+
+    def neighbours(key):
+        return product(*(range(k - 1, k + 2) for k in key))
+
+    def finite(p):
+        return math.isfinite(p.x) and math.isfinite(p.y) and math.isfinite(p.z)
+
+    def sampleGrid(points, radius):
+        grid = {}
+        for p in points:
+            if finite(p):
+                grid.setdefault(cell(p, radius), []).append(p)
+        return grid
+
+    def nearSamples(p, grid, radius, radius2):
+        return any(p.distanceToSquared(q) < radius2
+                   for key in neighbours(cell(p, radius)) for q in grid.get(key, ()))
+
+    for s in surfs:
+        wid = s.id
+        li = wallLock[wid]
+        d = datas.get(wid)
+        if d is None or not conn[li]:
+            continue
+        finiteVerts = [finite(p) for p in d.pos]
+        valid = validFaces[wid] = {fi: face for fi, face in enumerate(d.faces)
+                                   if len(face) >= 3 and all(finiteVerts[i] for i in face)}
+        edges = {}
+        for fi, f in enumerate(d.faces):
+            for k, a in enumerate(f):
+                edge = _ekey(a, f[k - 1])
+                edges[edge] = None if edge in edges else fi
+        boundary = {}
+        for (a, b), fi in edges.items():
+            if fi not in valid:
+                continue
+            face = valid[fi]
+            boundaryEdges.append(((wid, a), (wid, b)))
+            boundary.setdefault(a, []).append((a, b, face))
+            boundary.setdefault(b, []).append((a, b, face))
+        for i in sorted(boundary):
+            pos[wid, i] = d.pos[i]
+            vertexEdges[wid, i] = boundary[i]
+
+    parent = {v: v for v in pos}
+    seams = {v: [v] for v in pos}
+
+    def find(v):
+        while parent[v] != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+
+    def nearPairs(vertices, distance, includeSameLock=False):
+        grid = {}
+        distance2 = distance * distance
+        for v in vertices:
+            p = pos[v]
+            li = wallLock[v[0]]
+            key = cell(p, distance)
+            for other in neighbours(key):
+                for u in grid.get(other, ()):
+                    lj = wallLock[u[0]]
+                    if lj not in conn[li] and not (includeSameLock and li == lj):
+                        continue
+                    d2 = p.distanceToSquared(pos[u])
+                    if d2 < distance2:
+                        yield u, v, d2
+            grid.setdefault(key, []).append(v)
+
+    closed = set()
+    for u, v, _ in nearPairs(pos, seamTol, includeSameLock=True):
+        if wallLock[u[0]] != wallLock[v[0]]:
+            closed.update((u, v))
+            continue
+        a, b = find(u), find(v)
+        # Compare whole seams so a chain cannot collapse a face or join non-coincident rows.
+        if a != b and all(pos[i].distanceToSquared(pos[j]) < seamTol2 for i in seams[a] for j in seams[b]):
+            parent[b] = a
+            seams[a].extend(seams.pop(b))
+
+    # Two walls of one lock can already close an edge. Keep their seam vertices as followers.
+    edgeCounts = {}
+    edgesBySeam = []
+    for u, v in boundaryEdges:
+        a, b = find(u), find(v)
+        if a != b:
+            edge = _ekey(a, b)
+            edgeCounts[edge] = edgeCounts.get(edge, 0) + 1
+            edgesBySeam.append((edge, u, v))
+    openSeams = {v for edge, n in edgeCounts.items() if n == 1 for v in edge}
+
+    tipGrid = sampleGrid(tips, h)
+    trunkGrids = [sampleGrid(run, trunkRadius) for run in trunk]
+    gaps = {}
+    for a, members in seams.items():
+        # A protected mirror vertex, a closed seam or a tip holds the whole seam in place.
+        if a not in openSeams or any(v in closed or (keep is not None and keep(pos[v]))
+                                    or nearSamples(pos[v], tipGrid, h, hh) for v in members):
+            continue
+        run = trunkGrids[wallLock[a[0]]]
+        for v in members:
+            if nearSamples(pos[v], run, trunkRadius, trunkRadius2):
+                gaps[v] = a
+
+    nearest = {}
+    # Use the nearest pair of gap vertices for each seam. Ties keep the first pair in grid order.
+    for u, v, d2 in nearPairs(gaps, tol):
+        a, b = gaps[u], gaps[v]
+        for src, dst in ((a, b), (b, a)):
+            if src not in nearest or d2 < nearest[src][1]:
+                nearest[src] = dst, d2
+
+    welded = {}
+    tol2 = tol * tol
+    paired = set()
+    faceIndices = {}
+    minNormal2 = (2e-6 * hh) ** 2
+    minAreaRatio2 = LIVE_WELD_MIN_AREA ** 2
+    minNormalCos = math.cos(math.radians(LIVE_WELD_MAX_TURN_DEG))
+    coplanarCos = math.cos(math.radians(LIVE_WELD_COPLANAR_DEG))
+    overlapDist = LIVE_WELD_OVERLAP_H * h
+    cellSize = max(tol, h)
+    faceGrids = {}
+    seamDirections = {}
+
+    def spans(box):
+        return [range(a, b + 1) for a, b in zip(cell(box.min, cellSize), cell(box.max, cellSize))]
+
+    def shown(wid, i):
+        return welded.get(wid, datas[wid].pos)[i]
+
+    def seamDirection(seam):
+        if seam not in seamDirections:
+            direction = V3()
+            for wid, i in seams[seam]:
+                positions = datas[wid].pos
+                vertexDirection = V3()
+                for a, b, face in vertexEdges[wid, i]:
+                    p, q = positions[a], positions[b]
+                    # The cross product stays in the original face plane and perpendicular to the edge.
+                    out = faceNormal(positions, face).cross(q.clone().sub(p)).normalize()
+                    towardEdge = p.clone().lerp(q, 0.5).sub(faceCenter(positions, face))
+                    vertexDirection.addScaledVector(out, js_sign(out.dot(towardEdge)))
+                direction.add(vertexDirection.normalize())
+            seamDirections[seam] = direction.normalize()
+        return seamDirections[seam]
+
+    def lockFaceGrid(li):
+        grid = {}
+        large = []
+        for wall in locks[li]:
+            d = datas.get(wall.id)
+            if d is None:
+                continue
+            for fi, face in validFaces.get(wall.id, {}).items():
+                # Accepted moves stay within tol. The original bounds still cover the moved face.
+                box = Box3().setFromPoints(d.pos[i] for i in face).expandByScalar(tol + overlapDist)
+                ranges = spans(box)
+                entry = box, wall.id, fi
+                if math.prod(map(len, ranges)) > 64:
+                    large.append(entry)
+                    continue
+                for key in product(*ranges):
+                    grid.setdefault(key, []).append(entry)
+        return grid, large
+
+    def nearbyFaces(li, bounds):
+        if li not in faceGrids:
+            faceGrids[li] = lockFaceGrid(li)
+        grid, large = faceGrids[li]
+        ranges = spans(bounds)
+        cells = (product(*ranges) if math.prod(map(len, ranges)) <= len(grid)
+                 else (key for key in grid if all(k in r for k, r in zip(key, ranges))))
+        seen = set()
+        for bucket in (large, *(grid.get(c, ()) for c in cells)):
+            for box, wid, fi in bucket:
+                key = wid, fi
+                if key not in seen:
+                    seen.add(key)
+                    if box.intersectsBox(bounds):
+                        yield wid, datas[wid].faces[fi]
+
+    def clearsBoundary(seam, point):
+        members = seams[seam]
+        direction = seamDirection(seam)
+        for v in members:
+            delta = point.clone().sub(pos[v])
+            if delta.dot(direction) <= LIVE_WELD_MIN_OUTWARD * delta.length():
+                return False
+        li = wallLock[seam[0]]
+        moving = set(members)
+        for wid, face in nearbyFaces(li, Box3(min=point, max=point)):
+            if (not any((wid, i) in moving for i in face)
+                    and _liveFaceOverlap(point, welded.get(wid, datas[wid].pos), face, overlapDist)):
+                return False
+        return True
+
+    def areaNormal(points):
+        # The length is twice the area of the polygon projected onto its normal.
+        normal = V3()
+        origin = points[0]
+        for i in range(1, len(points) - 1):
+            normal.add(points[i].clone().sub(origin).cross(points[i + 1].clone().sub(origin)))
+        return normal
+
+    def faceSamples(points, center):
+        return [center, *points, *(p.clone().lerp(points[i - 1], 0.5) for i, p in enumerate(points))]
+
+    def projectsInside(p, offset, points, normal):
+        projected = p.clone().addScaledVector(normal, -offset)
+        # Put warped quads and the test point on the same plane so shared edges stay on the perimeter.
+        outline = [q.clone().addScaledVector(normal, projected.clone().sub(q).dot(normal)) for q in points]
+        return _liveFaceContains(projected, outline, range(len(outline)), normal, seamTol)
+
+    def safeMove(members, point):
+        moving = set(members)
+
+        def tentative(wid, i):
+            return point if (wid, i) in moving else shown(wid, i)
+
+        def overlapsConnected(wid, face, points, normal):
+            bounds = Box3().setFromPoints(points)
+            center = faceCenter(points, range(len(points)))
+            samples = faceSamples(points, center)
+            movedEdges = [1 + len(points) + k for k, i in enumerate(face)
+                          if (wid, i) in moving or (wid, face[k - 1]) in moving]
+            for li in conn[wallLock[wid]]:
+                for otherWid, otherFace in nearbyFaces(li, bounds):
+                    other = [tentative(otherWid, i) for i in otherFace]
+                    otherNormal = areaNormal(other).normalize()
+                    if abs(normal.dot(otherNormal)) < coplanarCos:
+                        continue
+                    otherCenter = faceCenter(other, range(len(other)))
+                    offsets = [p.clone().sub(otherCenter).dot(otherNormal) for p in samples]
+                    # Test the plane where the face was pulled. The far side of a curved face can leave it.
+                    if abs(offsets[0]) >= overlapDist or any(abs(offsets[k]) >= overlapDist for k in movedEdges):
+                        continue
+                    if any(abs(d) < overlapDist and projectsInside(p, d, other, otherNormal)
+                           for p, d in zip(samples, offsets)):
+                        return True
+                    # A contained face can sit between all samples of the larger face.
+                    reverseOffsets = [p.clone().sub(center).dot(normal) for p in other]
+                    if all(abs(d) < overlapDist and projectsInside(p, d, points, normal)
+                           for p, d in zip(other, reverseOffsets)):
+                        return True
+            return False
+
+        affected = {}
+        for wid, i in members:
+            if wid not in faceIndices:
+                byVertex = {}
+                for fi, face in validFaces[wid].items():
+                    for j in face:
+                        byVertex.setdefault(j, []).append(fi)
+                faceIndices[wid] = byVertex
+            for fi in faceIndices[wid].get(i, ()):
+                affected[wid, fi] = datas[wid].faces[fi]
+        for (wid, _), face in affected.items():
+            before = areaNormal([datas[wid].pos[i] for i in face])
+            before2 = before.lengthSq()
+            points = [tentative(wid, i) for i in face]
+            after = areaNormal(points)
+            after2 = after.lengthSq()
+            if before2 > minNormal2 and (after2 < before2 * minAreaRatio2
+                                         or before.dot(after) < minNormalCos * math.sqrt(before2 * after2)):
+                return False
+            if after2 and overlapsConnected(wid, face, points, after.divideScalar(math.sqrt(after2))):
+                return False
+        return True
+
+    def move(members, point):
+        for wid, i in members:
+            if point.distanceToSquared(pos[wid, i]) > 0:
+                if wid not in welded:
+                    welded[wid] = [p.clone() for p in datas[wid].pos]
+                welded[wid][i] = point.clone()
+
+    for a, (b, _) in nearest.items():
+        # Pair mutual neighbours once. Each side belongs to one lock, so faces stay disjoint across the pair.
+        if a in paired or nearest[b][0] != a:
+            continue
+        members = seams[a] + seams[b]
+        # Count each position once so twin walls do not bias the average.
+        points = {tuple(pos[v].toArray()): pos[v] for v in members}
+        if len(points) < 2:
+            continue
+        center = V3()
+        for p in points.values():
+            center.add(p)
+        center.divideScalar(len(points))
+        if (any(center.distanceToSquared(p) > tol2 for p in points.values())
+                or not clearsBoundary(a, center) or not clearsBoundary(b, center) or not safeMove(members, center)):
+            continue
+        paired.update((a, b))
+        move(members, center)
+
+    if all(a in paired for a in gaps.values()):
+        return welded
+
+    # Index the full reach of each edge. Read its current endpoints, then freeze them on an accepted projection.
+    edgeGrid = {}
+    longEdges = []
+    frozen = set()
+
+    for order, (edge, u, v) in enumerate(edgesBySeam):
+        if edgeCounts[edge] != 1:
+            continue
+        edge = (order, wallLock[u[0]], u, v)
+        ranges = spans(Box3().setFromPoints((pos[u], pos[v])).expandByScalar(tol))
+        if math.prod(map(len, ranges)) > 64:
+            longEdges.append(edge)
+            continue
+        for key in product(*ranges):
+            edgeGrid.setdefault(key, []).append(edge)
+
+    def nearestEdge(p, li):
+        edges = {edge[0]: edge for edge in longEdges}
+        for key in neighbours(cell(p, cellSize)):
+            edges.update((edge[0], edge) for edge in edgeGrid.get(key, ()))
+        best, match = (tol2, -1), None
+        for order, lj, u, v in edges.values():
+            if lj not in conn[li]:
+                continue
+            q, r = shown(*u), shown(*v)
+            direction = r.clone().sub(q)
+            length2 = direction.lengthSq()
+            t = clamp(p.clone().sub(q).dot(direction) / length2, 0, 1) if length2 else 0
+            target = q.clone().addScaledVector(direction, t)
+            rank = p.distanceToSquared(target), order
+            if rank < best:
+                best, match = rank, (target, u, v)
+        return match if best[0] > seamTol2 else None
+
+    for v in pos:
+        a = gaps.get(v)
+        if a is None or a in paired or a in frozen:
+            continue
+        match = nearestEdge(pos[v], wallLock[v[0]])
+        if match is None:
+            continue
+        point, u, w = match
+        members = seams[a]
+        if (all(pos[m].distanceToSquared(point) <= tol2 for m in members)
+                and clearsBoundary(a, point) and safeMove(members, point)):
+            move(members, point)
+            paired.add(a)
+            frozen.update((find(u), find(w)))
+    return welded
+
+
+# Merge shared trunks (only between locks of one converted group that run along welded curves); the original's
+# comment block at 9050-9056 describes the three steps.
+def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
+    # port of mergeTrunks (hair-modeler.clean.html:13933); mergeDist: CP.mergeDist of the original (the group's conv)
+    dbg = dbg if dbg is not None else {'mergeOpts': {}, 'mergeWhy': {}}
+    opts = dbg.setdefault('mergeOpts', {})
+    # Merge distance (Convert → Merge distance; typed in or picked with the brush): how far apart vertices of connected
+    # locks may lie to be welded; auto — ¼ loop step (the open edges after removing double walls: ×1.4)
+    md = mergeDist if _num(mergeDist) and mergeDist > 0 else None
+    gapTol = md if md is not None else h * nullish(opts.get('gap'), 0.25); snapTol = md * 1.4 if md else h * 0.35
+    tips = _trunkTips(lockCurves)
+    hh = h * h
+
+    def nearTip(p):
+        for t in tips:
+            if t.distanceToSquared(p) < hh:
+                return True
+        return False
+    info = WeldInfo(alone=nearTip)
+    m = mergeWeld(parts, h * 0.06, info)
+    why = {'gapWelds': 0, 'identical': 0, 'inside': 0, 'snapped': 0, 'filled': 0}; dbg['mergeWhy'] = why
+    conn, trunk = _trunkRuns(lockCurves)
     lockRad = []
     for G in grids:
         if not G:
@@ -913,7 +1361,7 @@ def buildGroupMesh(P, surfs, T, dbg=None):
         if not g and any(s.p.get('jfade') is not None for s in walls):
             part = sewSeams(part, hL * 0.4)                         # a lock with junction walls
         parts.append(part); grids.append(g)
-        lockCurves.append([c for c in (P.items.get(i) for i in dict.fromkeys(x for s in walls for x in (s.a, s.b))) if c and len(c.samples)])
+        lockCurves.append(_lockCurves(P, walls))
     CP = convOf(P, surfs[0]) if surfs else settings_conv(P)
     if truthy(CP.get('mergeTrunks')) and len(parts) > 1:
         _br('buildGroupMesh.mergeTrunks')
