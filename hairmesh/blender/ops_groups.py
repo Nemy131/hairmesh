@@ -34,12 +34,12 @@ group's Loop Step edits the group alone since U4, 15/10/2026) and the Conversion
 ticked groups as setConv does). Every operator ends with session.save_project (one undo step), sync_collections
 and live.update (inside the same undo step)."""
 import bpy
-from bpy.props import BoolProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
 from ..core import convert as CV, edit, effects as E, groups as G
 from ..core.names import unique_names
 from ..core.selection import Selection
-from . import live, naming, owner, select, session
+from . import anchorcoords, live, naming, owner, select, session
 
 
 # ---------------- collections <-> groups ----------------
@@ -1035,7 +1035,32 @@ class HAIRMESH_OT_snap_mirror_plane(bpy.types.Operator):
         return {'FINISHED'}
 
 
-_CLASSES = (HAIRMESH_OT_apply_symmetry, HAIRMESH_OT_snap_mirror_plane, HAIRMESH_OT_add_group, HAIRMESH_OT_select_group, HAIRMESH_OT_delete_group, HAIRMESH_OT_move_to_group, HAIRMESH_OT_parent_to_last, HAIRMESH_OT_unparent,
+class HAIRMESH_OT_align_anchors(bpy.types.Operator):
+    """Align free anchors on one axis in the selected position space. Attached anchors count toward the target and stay attached"""
+    bl_idname = 'hairmesh.align_anchors'
+    bl_label = 'Align Anchors'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    axis: EnumProperty(name='Axis', items=tuple((a, a, 'Align on ' + a) for a in 'XYZ'), default='X')
+    mode: EnumProperty(name='Align To', items=anchorcoords.ALIGN_MODES, default='LAST')
+
+    @classmethod
+    def poll(cls, context):
+        return owner.visible(context) and session.find_root(context) is not None
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        anchors = select.anchors_of(P, sel) if P is not None else []
+        if not anchorcoords.align(root, P, anchors, context.scene.hairmesh.anchor_space, 'XYZ'.index(self.axis), self.mode):
+            self.report({'INFO'}, 'No change. Select distinct anchors including a free one and check the root transform')
+            return {'CANCELLED'}
+        session.save_project(root, P)
+        live.update(context, root)
+        select.redraw(context)
+        return {'FINISHED'}
+
+
+_CLASSES = (HAIRMESH_OT_align_anchors, HAIRMESH_OT_apply_symmetry, HAIRMESH_OT_snap_mirror_plane, HAIRMESH_OT_add_group, HAIRMESH_OT_select_group, HAIRMESH_OT_delete_group, HAIRMESH_OT_move_to_group, HAIRMESH_OT_parent_to_last, HAIRMESH_OT_unparent,
             HAIRMESH_OT_match_project_step, HAIRMESH_OT_detach_group, HAIRMESH_OT_tick_group, HAIRMESH_OT_tick_all, HAIRMESH_OT_tick_top, HAIRMESH_OT_clear_group_color,
             HAIRMESH_OT_step_from_object, HAIRMESH_OT_merge_dist_auto)
 

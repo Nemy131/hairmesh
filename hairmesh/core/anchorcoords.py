@@ -35,3 +35,16 @@ def translate(P, anchors, delta):
         return False
     dx, dy, dz = delta
     return apply_positions(P, ((a, (a.pos.x + dx, a.pos.y + dy, a.pos.z + dz)) for a in anchors))
+
+
+def alignment_target(values, mode):
+    """Selected coordinates in selection order, one value per anchor including attached points."""
+    if mode == 'LAST':
+        return values[-1]
+    if mode == 'AVERAGE':
+        return math.fsum(values) / len(values)
+    if mode == 'MIN':
+        return min(values)
+    if mode == 'MAX':
+        return max(values)
+    raise ValueError('Unknown alignment mode')

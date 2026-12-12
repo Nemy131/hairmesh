@@ -123,6 +123,17 @@ Enter an absolute coordinate to move all selected free anchors by the same offse
 Attached anchors follow their supporting curves. If the last selected anchor is attached, the fields are
 read-only. Select a free anchor last to edit the selection. World edits require an invertible root transform.
 
+### Align anchors (unofficial fork)
+
+With at least two anchors selected, choose **Align To** in the same **Transform** block and click **Align X**,
+**Align Y** or **Align Z**. The chosen axis uses **World** or **Root Local** from **Position**. The other
+two coordinates stay unchanged. **Last Selected**, **Average**, **Minimum** and **Maximum** use each
+selected anchor once, including attached points. Only free anchors move. To align to an attached point,
+select it last and choose **Last Selected**. The reference values are sampled before moving the anchors.
+
+For a symmetry seam, use **Snap to Plane** in this block. It uses the group's mirror plane independently
+of the position space and alignment target. The same command remains available in the anchor pie.
+
 ### The gizmo
 
 Press **W** for the Move gizmo on the selection. The **Gizmo** menu (bottom right of the Shift+RMB pie, when the
@@ -573,7 +584,7 @@ why.
 - **Snap to Mirror Plane**: puts the selected anchors exactly on the symmetry plane, so Apply Symmetry keeps them
   shared between both halves. Only the coordinate along the axis changes. The plane is the one of the Symmetry of the
   anchor's group (or of a group above it); with no Symmetry, the head center's X. It is dimmed when every selected
-  anchor already lies on the plane. In the block, the button reads **Snap to Plane**.
+  anchor already lies on the plane. In **Transform**, the button reads **Snap to Plane**.
 - **Separate Zones at This X**: only when the last selected anchor is an X junction with walls across it. The walls
   above and below become separate locks, joined only at the cut. The curves stay whole, and the new walls run on edge
   curves that follow them.
