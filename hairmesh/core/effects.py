@@ -62,11 +62,12 @@ def convReaders(P, gids):
 def convTouch(P, gids, keys, project=False):
     """Ours (lot ux8, part 2): the curves whose locks must be rebuilt when the conversion values `keys` of the groups
     `gids` change — the curves of the locks convReaders counts (a superset of the locks that read them: CP =
-    convOf(L.cs[0]), 2633) —, [] when nothing the live preview builds reads them, None for every curve. `project`:
+    convOf(L.cs[0]), 2633) —, [] when no row table reads them, None for every curve. `project`:
     the project defaults S changed too (setConv: the step set in the Conversion tab is S.step, 9105), so the locks
     reading S — outside any group, or in a group whose conv lacks one of the keys (groupConv fills it from S, 1589) —
-    count as well. mergeTrunks and mergeDist are read by Convert alone (buildGroupMesh 13769: the live preview never merges); a loop
-    step is also read by a crown (crownStep 11091 — in crownData and the reach of the frame's sync alone, no row table:
+    count as well. Convert and the live preview read mergeTrunks and mergeDist. Live welds touching edges by moving
+    positions only (liveTrunkWeld); neither setting affects the row tables. A loop step is also read by a crown
+    (crownStep 11091 — in crownData and the reach of the frame's sync alone, no row table:
     scene.signature_changes keeps the tables over it since lot 4.4; here every curve still, the cautious answer for a
     slider), by usedStep in a project without a step of its own
     ('project' of stepReaders: defaultStep moves for every lock), and by Optimize Anchors (no lock). The project's
@@ -76,7 +77,7 @@ def convTouch(P, gids, keys, project=False):
     the original's S.surfDirty rebuilds every lock and 45 curves of the example change). The Fill holes' candidates
     read the project step as well (skinCandidates' levelH with CP = S, 9351, lot 4.4): no lock to touch — the
     preview follows by its key (live.topo_previews), and a project step's change always runs the update."""
-    keys = set(keys) - {'mergeTrunks', 'mergeDist'}                 # (1.0.2: mergeDist, read inside mergeTrunks alone)
+    keys = set(keys) - {'mergeTrunks', 'mergeDist'}                 # read when welding the mesh, after the row tables
     if not keys:
         return []
     gids = set(gids)
@@ -243,7 +244,8 @@ GRADUAL_WHY = 'Tips: Gradual tapers only a closed lock (Volume Lock) of 4 column
 def mergeReaders(P, gids):
     """how many pieces of the meshes Convert makes read Merge Shared Trunks from one of the groups `gids`:
     buildGroupMesh (13769) merges a piece's locks when it has 2+ of them and convOf(surfs[0]) — the group of the
-    piece's first wall — says so (the live preview never merges: only Convert)"""
+    piece's first wall — says so. The live preview welds touching edges in each visible group by moving positions
+    (liveTrunkWeld); no row table reads these settings."""
     from .convert import lockGroups
     from .surfaces import hasTwin, twinWall
     gids = set(gids)
@@ -259,6 +261,30 @@ def mergeReaders(P, gids):
     return n
 
 
+def liveMergeConv(P, wall):
+    """Read the first live wall's conversion settings without filling its group."""
+    from .groups import convShown
+    from .rowbase import settings_conv
+    g = nearestGroup(P, wall)
+    return convShown(P, g) if g is not None else settings_conv(P)
+
+
+def liveMergeActs(P, g):
+    """Whether g owns the live trunk switch for its connected visible locks, even when off."""
+    from .convert import _lockCurves, _trunkRuns, lockGroups
+    from .edit import isoKept
+    walls = [s for s in P.surfaces() if s.parent == g.id and s.visible and isoKept(P, s)
+             and all(c is not None and len(c.samples) >= 2 for c in (P.items.get(s.a), P.items.get(s.b)))]
+    # Match liveMergeConv's settings owner.
+    if not walls or nearestGroup(P, walls[0]) is not g:
+        return False
+    locks = lockGroups(P, walls)
+    if len(locks) < 2:
+        return False
+    conn, _ = _trunkRuns([_lockCurves(P, lock) for lock in locks])
+    return any(conn)
+
+
 def meshOf(P, g):
     """the ticked group whose mesh the walls lying in g go into: g itself when ticked, else the nearest ticked group
     above it (collect 13214 walks the sub-groups that are not ticked); None when no mesh takes them"""
@@ -272,7 +298,7 @@ def meshOf(P, g):
 
 
 def mergeWhy(P, g):
-    """why g's Merge Shared Trunks changes nothing (None: it acts): ('off', None) — Convert takes no wall of g (it is
+    """why g's Merge Shared Trunks has no effect on Convert (None: it acts): ('off', None) — Convert takes no wall of g (it is
     not ticked, nor inside a ticked group); ('one', m) — the piece of m's mesh holding g's walls has a single lock;
     ('from', m, X) — that piece takes the switch from X, the group of its first wall (buildGroupMesh 9578); ('none',
     None) — g has no walls of its own"""
