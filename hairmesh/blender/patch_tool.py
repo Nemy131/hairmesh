@@ -19,6 +19,12 @@ CORNER_RING_PX = 8.0                                                # ring radiu
 CORNER_RING_W = 2.0                                                 # ring line width (at 100 %: pick.line_scale)
 
 
+def _info(op):
+    """fork.18: the current patch's effective counts from the live wall grids."""
+    root = bpy.data.objects.get(op.root_name) if op.pt is not None and op.root_name else None
+    return live.patch_match_info(root, op.P, op.pt) if root is not None else None
+
+
 def _region(area):
     return next((r for r in area.regions if r.type == 'WINDOW'), None) if area is not None else None
 
@@ -84,7 +90,7 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
                 return {'CANCELLED'}
             self.mode = 'EDIT'
             self.pt = last
-            self.snap = PT.snapshot(last)
+            self.snap = self.preview = PT.snapshot(last)
             self.loop_ids, self.junction_ids = lp
             self.curves = None
             self.corners = None
@@ -165,7 +171,7 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
         return (a, r) if r is not None else None
 
     def _say(self, area):
-        live.header(area, PT.headerText(self.pt, self.corners), PT.KEYS)
+        live.header(area, PT.headerText(self.pt, self.corners, _info(self)), PT.KEYS)
         area.tag_redraw()
 
     def _revert(self, context):
@@ -189,7 +195,8 @@ class HAIRMESH_OT_patch_tool(bpy.types.Operator):
             if self.mode == 'NEW' and self.pt is not None:
                 edit.deleteItem(P, self.pt.id)
             elif self.mode == 'EDIT' and self.pt is not None and self.snap is not None:
-                PT.restore(P, self.pt, self.snap)
+                if P.items.get(self.pt.id) is self.pt:
+                    PT.restore(P, self.pt, self.snap, getattr(self, 'preview', None))
         try:
             if getattr(self, 'old_sel', None) is not None and getattr(context, 'scene', None) is not None:
                 select.store(context.scene.hairmesh, self.old_sel)
@@ -261,10 +268,12 @@ def _step(op, context, event):
         if op.pt is None:                                           # (ignored while PENDING: no patch yet)
             return {'RUNNING_MODAL'}
         rev0 = P.rev
-        msg = PT.apply(P, op.pt, act)
+        info = _info(op)
+        msg = PT.apply(P, op.pt, act, fixed=info[2] if info else ())
         if msg:
             op.report({'INFO'}, wording.core(msg))
         elif P.rev != rev0:
+            op.preview = PT.snapshot(op.pt, P)
             live.update(context, root, commit=False)
             op._say(area)
         return {'RUNNING_MODAL'}
@@ -283,6 +292,7 @@ def _step(op, context, event):
             if not ok:
                 op.report({'INFO'}, wording.core(msg))
                 return {'RUNNING_MODAL'}
+            op.preview = PT.snapshot(op.pt, P)
             live.update(context, root, commit=False)
             op._say(area)
             return {'RUNNING_MODAL'}
@@ -315,7 +325,9 @@ def _step(op, context, event):
             return {'CANCELLED'}
         op._done = True
         op._end(context)
-        msg = f'Patch: {len(pt.sides)} sides, {pt.rows} x {pt.cols}'
+        info = _info(op)
+        rows, cols = info[:2] if info else (pt.rows, pt.cols)
+        msg = f'Patch: {len(pt.sides)} sides, {rows} x {cols}'
         keep = op.old_sel.copy()                                    # (review C8: the selection as it was, the patch added last)
         keep.items = [i for i in keep.items if i != pt.id] + [pt.id]
         return select.commit(context, root, P, keep, op.report, msg)

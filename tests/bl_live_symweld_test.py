@@ -11,6 +11,7 @@
 import sys
 sys.dont_write_bytecode = True
 import importlib
+import json
 import os
 import shutil
 import tempfile
@@ -182,6 +183,9 @@ def gen_main():
     hm.group_sym_weld_dist = dist; yield from redraw(); yield from wait(10)
     root, P = project_state()
     check('UI: Weld Distance 저장', abs(P.items[gid].sym.get('weldDist', 0) - dist) < 1e-4 * max(1, dist), P.items[gid].sym)
+    saved = json.loads(bpy.data.texts[root['hairmesh_text']].as_string())
+    stored = next(item for item in saved['items'] if item['id'] == gid)['sym']
+    check('Weld Distance persisted before toggling', abs(stored.get('weldDist', 0) - dist) < 1e-4 * max(1, dist), stored)
     v_on = live_verts(root)
     hm.group_sym_weld = False; yield from redraw(); yield from wait(10)
     root, P = project_state()

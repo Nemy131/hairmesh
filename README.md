@@ -26,6 +26,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   (end opposite the crown root, or at the curves' last anchors), including on the Second Surface.
 - **Patch (Quad Grid)** (fork.16): fill a region bounded by 3 or 4 sides of curves with a quad grid; an interactive tool
   (wheel: columns, Shift+wheel: rows, Ctrl+wheel: bulge, click anchors: corners), a sheet to edit it later, and Convert.
+- **Merge Shared Trunks in Live** (fork.17) closes small gaps between neighbouring locks in the preview.
+- **[Match Walls](docs/tools.md#patch-quad-grid)** (fork.18) makes patch grids follow wall borders by default.
+  Convert joins matching open edges after shaping and welding the walls.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the

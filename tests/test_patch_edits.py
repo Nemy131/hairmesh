@@ -17,6 +17,8 @@ from hairmesh.core import (                                         # noqa: E402
     groups as G,
     hairmesh_io as IO,
     patches as PT,
+    patchtool as Tool,
+    scissors as SC,
     selection as SEL,
     symmetry as SYM,
     walls as WL,
@@ -565,6 +567,70 @@ check('C3 extrudeUndo(패치 모서리가 취소된 앵커): 좀비 없이 패�
       n.id not in P.anchors and pt.id not in P.items)
 verify_scene(P, 'C3 extrudeUndo 삭제', expect_count=0)
 
+
+# Split a shared edge. The patch above it follows the new branch, the one below stays put.
+class SplitView:
+    cam_dir = V3(0, 0, -1)
+
+    def screen(self, p):
+        return None  # click within a segment, model-space fallback for pixel size
+
+
+P = edit.new_project()
+root, tip = [edit.newAnchor(P, V3(x, 0, 0)) for x in (0, 2)]
+spine = curve(P, [root, tip])
+pair = []
+for sign in (1, -1):
+    outer = [edit.newAnchor(P, V3(x, sign, 0)) for x in (2, 0)]
+    loop = [spine, curve(P, [tip, outer[0]]), curve(P, outer), curve(P, [outer[1], root])]
+    pair.append(PT.makePatch(P, loop, rows=3, cols=4)[0])
+CM.rebuild_dirty(P)
+ch = dict(curve=spine, i=12, t=0, seg=0, point=spine.samples[12].p)
+branch = SC.splitEnds(P, ch, (0, 0), SplitView(), 20, 1)['branch']
+for item, edge in zip(pair, (branch, spine)):
+    check('Split Ends: 패치가 자기 쪽 커브와 팁을 사용',
+          item.id in P.items and item.sides[0]['c'] == edge.id
+          and item.sides[0]['a1'] == item.sides[1]['a0'] == edge.anchors[-1].id, item.sides)
+verify_scene(P, 'Split Ends', expect_count=2)
+
+# External Save during a modal edit. Even a corner toggle must not resurrect the old weld.
+P, _, corners, cs, pt = quad_scene()
+snap = Tool.snapshot(pt)
+Tool.apply(P, pt, 'cols+')
+preview = Tool.snapshot(pt)
+replacement = edit.newAnchor(P, corners[0].pos.clone())
+WD.weldInto(P, corners[0], replacement)
+pt.match = False
+Tool.restore(P, pt, snap, preview)
+check('외부 용접과 Match 변경 유지, 휠 편집 취소',
+      pt.cols == snap['cols'] and not pt.match and pt.sides[0]['a0'] == replacement.id)
+verify_scene(P, '외부 용접 후 취소', expect_count=1)
+Tool.restore(P, pt, snap)
+check('이전 방식의 스냅샷 복원도 사라진 앵커 재참조 방지',
+      PT.validPatch(P, pt) and pt.sides[0]['a0'] == replacement.id)
+
+P, _, corners, cs, pt = tri_scene()
+snap = Tool.snapshot(pt)
+assert PT.toggleCorner(P, pt, cs[0].anchors[1].id)[0]
+preview = Tool.snapshot(pt)
+replacement = edit.newAnchor(P, corners[0].pos.clone())
+WD.weldInto(P, corners[0], replacement)
+Tool.restore(P, pt, snap, preview)
+check('외부 용접 유지, 코너 토글 취소', len(pt.sides) == 3 and pt.sides[0]['a0'] == replacement.id)
+verify_scene(P, '외부 용접 후 코너 복원', expect_count=1)
+
+# A temporarily removed corner is still on the loop and may be welded as well.
+extra = cs[0].anchors[1]
+assert PT.toggleCorner(P, pt, extra.id)[0]
+snap = Tool.snapshot(pt)
+assert PT.toggleCorner(P, pt, extra.id)[0]
+preview = Tool.snapshot(pt, P)
+replacement = edit.newAnchor(P, extra.pos.clone())
+WD.weldInto(P, extra, replacement)
+Tool.restore(P, pt, snap, preview)
+check('해제 중이던 코너의 용접 유지, 코너 복원',
+      len(pt.sides) == 4 and replacement.id in {sd['a0'] for sd in pt.sides})
+verify_scene(P, '해제 중이던 코너 외부 용접', expect_count=1)
 
 bad = [n for ok, n in RESULTS if not ok]
 print(f'SUMMARY 통과 {len(RESULTS) - len(bad)} / 실패 {len(bad)}')

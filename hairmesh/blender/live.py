@@ -65,7 +65,6 @@ In background mode timers never fire: update() is synchronous there as everywher
 import hashlib
 import itertools
 import json
-import math
 import time
 from contextlib import contextmanager
 
@@ -80,6 +79,8 @@ from ..core import rows as RW
 from ..core import scene as SC
 from ..core import surfaces as SF
 from ..core.meshdata import clean_mesh
+from ..core.model import MeshData
+from ..core.hairmesh_io import defaultStep
 from ..core.names import group_name, unique_names
 from . import errorlog, modal_keys, naming, owner, session, slow
 from .coords import to_blender
@@ -1076,18 +1077,138 @@ def crown_previews(root, P):
 def _patch_key(P, pt):
     """fork.14: what patchData reads — each side's curve run and sample list, rows, cols, bulge, flip, head centre"""
     sides = tuple(
-        (sd.get('c'), sd.get('a0'), sd.get('a1'),
+        (sd.get('c'), sd.get('a0'), sd.get('a1'), sd.get('dir'),
          id(c.samples) if (c := P.items.get(sd.get('c'))) is not None and c.type == 'curve' and not c.dirty else None)
         for sd in pt.sides
     )
-    return (sides, pt.rows, pt.cols, pt.bulge, pt.flip, P.S.center.x, P.S.center.y, P.S.center.z)
+    return (pt.parent, sides, defaultStep(P), pt.rows, pt.cols, pt.bulge, pt.flip, bool(getattr(pt, 'match', True)), P.S.center.x, P.S.center.y, P.S.center.z)
+
+
+def _walls_by_parent(P):
+    by_parent = {}
+    for sf in P.surfaces():
+        by_parent.setdefault(sf.parent, []).append(sf)
+    return by_parent
+
+
+def _shown_walls(st, P, gid, surfs):
+    """The group's visible grids, in original order. Share the post-weld positions with patches and picking.
+    Raw grids stay untouched for Convert and for the mirror seam mask."""
+    grids = st.get('grids') or {}
+    rev = st.get('grid_rev') or {}
+    walls = [sf for sf in surfs if grids.get(sf.id) is not None and own(P, sf)]
+    grp = P.items.get(gid)
+    sym = CV.symOf(P, grp) if grp is not None else None
+    axis = (sym.get('axis') or 'x') if sym is not None else None
+    mirror = (axis, getattr(P.S.center, axis)) if axis else None
+    weld = CV.seamWeldDist(P, sym) if mirror else None
+    cache = st.setdefault('shown_walls', {})
+    try:
+        CP = liveMergeConv(P, walls[0]) if walls else None
+        tol = CV.liveTrunkTol(P, CP) if walls else None
+        h = CV.levelH_of(P, CP) if tol is not None else None
+        key = (tuple((sf.id, sf.a, sf.b, rev.get(sf.id), SF.hasTwin(sf)) for sf in walls),
+               mirror, weld, tol, h, P.S.scale)
+        entry = cache.get(gid)
+        if entry and entry[0] == key:
+            return walls, mirror, weld, *entry[1:]
+        trunk_key = ''
+        moved = {}
+        if tol is not None and len(walls) > 1:
+            locks = CV.lockGroups(P, walls)
+            if len(locks) > 1:
+                trunk_key = f'|trunks {tol!r} {h!r} {P.S.scale!r}'
+                keep = None
+                if weld is not None:
+                    def keep(p):
+                        return abs(getattr(p, axis) - mirror[1]) < weld
+                with slow.part('live trunk weld', str(gid)):
+                    moved = CV.liveTrunkWeld(P, walls, grids, CP, locks=locks, keep=keep)
+        changed = {}
+        for sf in walls:
+            d = grids[sf.id]
+            pos = moved.get(sf.id, d.pos)
+            if weld is not None and not CV.wallOnPlane(P, sf, axis):
+                near = CV.seamNear(P, d.pos, axis, weld)
+                if any(near):
+                    pos = [CV.onPlane(P, p, axis) if near[i] else p for i, p in enumerate(pos)]
+            if pos is not d.pos:
+                changed[sf.id] = MeshData(pos=pos, faces=d.faces)
+        token = next(_revs)
+        cache[gid] = (key, trunk_key, changed, token)
+        if changed or (entry and entry[2]):
+            st['grids_rev'] = st.get('grids_rev', 0) + 1
+        return walls, mirror, weld, trunk_key, changed, token
+    except Exception:
+        errorlog.record('live: trunk weld')
+        cache.pop(gid, None)
+        return walls, mirror, weld, '|trunks-failed', {}, None
+
+
+def picking_grids(root, P):
+    """Use the displayed coordinates, with a distinct revision for every moved grid."""
+    raw, _changed = grids(root, P)
+    st = session.state(root, P)
+    g = dict(raw)
+    rev = dict(st.get('grid_rev') or {})
+    for gid, surfs in _walls_by_parent(P).items():
+        _, _, _, _, changed, token = _shown_walls(st, P, gid, surfs)
+        g.update(changed)
+        rev.update(dict.fromkeys(changed, token))
+    return g, rev
+
+
+def _patch_side_points(root, st, P, pt, walls_by_parent):
+    """Share the same visible columns and group weld revision with the sheet and patch preview."""
+    from ..core import patches as PT
+    if not pt.match:
+        return {}
+    surfs = walls_by_parent.get(pt.parent, ())
+    # A saved live object can be visible before any operator has populated
+    # its runtime grids. A sheet or pick may be the first reader after load.
+    # Only fill the in-memory cache here, never update Blender data in draw.
+    g = st.get('grids') or {}
+    if (root.name not in _held and not st.get('patch_loading_grids')
+            and any(own(P, sf) and (sf.id not in g or sf.dirty) for sf in surfs)):
+        st['patch_loading_grids'] = True
+        try:
+            g, _ = grids(root, P)
+        finally:
+            st.pop('patch_loading_grids', None)
+    T = getattr(st.get('rows'), 'T', None)
+    walls, mirror, weld, _, changed, token = _shown_walls(st, P, pt.parent, surfs)
+    key = (_patch_key(P, pt), token, id(T))
+    cache = st.setdefault('patch_sp', {})
+    entry = cache.get(pt.id)
+    if entry is None or entry[0] != key or token is None:
+        seam = None
+        if weld is not None:
+            axis, plane = mirror
+            def seam(p):
+                return abs(getattr(p, axis) - plane) < weld
+        sp = PT.sideMatches(P, pt, walls, T, grid=lambda sf: changed.get(sf.id, g.get(sf.id)),
+                            seam=seam, source_rows=True)
+        entry = cache[pt.id] = (key, sp)
+    return entry[1]
+
+
+def _sp_digest(sp):
+    return tuple((i, tuple((p.x, p.y, p.z) for p in sp[i])) for i in sorted(sp))
+
+
+def patch_match_info(root, P, pt):
+    """fork.18: effective counts and messages for one patch, without touching the preview meshes."""
+    from ..core import patches as PT
+    try:
+        sp = _patch_side_points(root, session.state(root, P), P, pt, _walls_by_parent(P))
+        return PT.patchCounts(P, pt, sp)
+    except Exception:
+        return pt.rows, pt.cols, frozenset(), ()
 
 
 def _patch_fp(d):
-    """fork.14: short content digest of a patch's MeshData (rounded coords + faces) for SHOWN_KEY"""
-    pts = [(round(p.x, 6), round(p.y, 6), round(p.z, 6)) if (math.isfinite(p.x) and math.isfinite(p.y) and math.isfinite(p.z))
-           else (p.x, p.y, p.z) for p in d.pos]
-    return _stamp((pts, d.faces))
+    """Keep even sub-micron edits in the object stamp, independent of model scale."""
+    return _stamp(([(p.x, p.y, p.z) for p in d.pos], d.faces))
 
 
 def _patch_on_plane(P, pt, axis):
@@ -1104,6 +1225,7 @@ def patch_previews(root, P, pts=None):
     fp_cache = st.setdefault('patch_fp', {})
     if pts is None:
         pts = P.patches()
+    walls_by_parent = _walls_by_parent(P) if pts else {}
     out = {}
     fps = {}
     refs = []
@@ -1115,16 +1237,17 @@ def patch_previews(root, P, pts=None):
                     CM.rebuildCurve(P, c)
                 refs.append(c.samples)
         key = _patch_key(P, pt)
-        c = cache.get(pt.id)
-        if c is None or c[0] != key:
-            try:
+        try:
+            sp = _patch_side_points(root, st, P, pt, walls_by_parent)
+            key = (key, _sp_digest(sp))
+            c = cache.get(pt.id)
+            if c is None or c[0] != key:
                 with slow.part('patch preview', pt.name):
-                    d = PT.patchData(P, pt)
-            except Exception as e:                                  # (one broken patch must not take the group's mesh down)
-                errorlog.record('live: the grid of a patch')
-                print(f'HairMesh live preview: the grid of {pt.name!r} failed: {e!r}')
-                d = None
-            c = (key, d)
+                    c = (key, PT.patchData(P, pt, sp))
+        except Exception as e:                                      # (one broken patch must not take the group's mesh down)
+            errorlog.record('live: the grid of a patch')
+            print(f'HairMesh live preview: the grid of {pt.name!r} failed: {e!r}')
+            c = (key, None)
         out[pt.id] = c
         d = c[1]
         if d is not None:
@@ -1132,6 +1255,8 @@ def patch_previews(root, P, pts=None):
             fps[pt.id] = fe if fe is not None and fe[0] is d else (d, _patch_fp(d))
     st['patch_prev'] = out
     st['patch_fp'] = fps
+    if 'patch_sp' in st:
+        st['patch_sp'] = {i: entry for i, entry in st['patch_sp'].items() if i in out}
     # (the keys hold id(c.samples): the lists themselves are kept while their key is, so no new list reuses an id)
     st['patch_refs'] = refs
     return out
@@ -1482,27 +1607,11 @@ def rebuild(context, root, P=None):
         ks = [k for k in by_crown.get(gid, ()) if own(P, k) and crowns[k.id][1] is not None and crowns[k.id][1].faces]
         ts = [k for k in by_topo.get(gid, ()) if own(P, k) and topo[k.id][1] is not None and topo_shown(P, k)]
         ps = [pt for pt in by_patch.get(gid, ()) if own(P, pt) and patches_[pt.id][1] is not None and patches_[pt.id][1].faces]   # fork.14
-        sym = CV.symOf(P, grp) if grp is not None else None         # (lot 1.2e: syncMirrors 14044 — the walls and modifiers of a group with Symmetry, its own or above, mirrored)
-        mirror = (sym.get('axis') or 'x', getattr(P.S.center, sym.get('axis') or 'x')) if sym is not None else None
-        weld = CV.seamWeldDist(P, sym) if mirror else None
-        vis_walls = [sf for sf in surfs if g.get(sf.id) is not None and own(P, sf)]
+        vis_walls, mirror, weld, trunk_key, displayed, _ = _shown_walls(st, P, gid, surfs)
         want = (shown_key({sf.id: rev.get(sf.id, 0) for sf in surfs if own(P, sf)}) + (json.dumps([[k.id, crowns[k.id][0]] for k in ks]) if ks else '')
                 + (json.dumps([[k.id, topo[k.id][0]] for k in ts]) if ts else '')
                 + (json.dumps([[pt.id, patch_fps[pt.id][1]] for pt in ps]) if ps else '')
                 + (f'|mirror {mirror[0]} {mirror[1]!r} weld {weld!r}' if mirror else ''))
-        locks = ()
-        trunk_key = ''
-        if vis_walls:
-            try:
-                CP = liveMergeConv(P, vis_walls[0])
-                tol = CV.liveTrunkTol(P, CP)
-                if tol is not None:
-                    locks = CV.lockGroups(P, vis_walls)
-                    if len(locks) > 1:
-                        trunk_key = f'|trunks {tol!r} {CV.levelH_of(P, CP)!r}'
-            except Exception:
-                errorlog.record('live: trunk weld')
-                trunk_key = '|trunks-failed'
         if (trunk_key != '|trunks-failed' and ob is not None and ob.data is not None
                 and ob.data.get(SHOWN_KEY) == want + trunk_key
                 and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts)):   # (a mesh of a file older than TUBES_KEY, refilled once)
@@ -1514,27 +1623,10 @@ def rebuild(context, root, P=None):
                 _paint_clear(ob.data)                               # (colors that came back with an undo, or in a file saved with the brush on)
             out[gid] = ob
             continue                                                # it shows these very grids: the mesh stays
-        welded = {}
-        if trunk_key and trunk_key != '|trunks-failed':
-            try:
-                # Without Weld Seam there are no shared mirror vertices to protect.
-                keep = None
-                if weld is not None:
-                    axis, plane = mirror
-
-                    def keep(p):
-                        return abs(getattr(p, axis) - plane) < weld
-
-                with slow.part('live trunk weld', name):
-                    welded = CV.liveTrunkWeld(P, vis_walls, g, CP, locks=locks, keep=keep)
-            except Exception:
-                errorlog.record('live: trunk weld')
-                welded = {}
-                trunk_key = '|trunks-failed'                         # the next rebuild retries instead of reusing this mesh
         verts = []; faces = []; owners = []; spots = []; halves = []
         for sf in vis_walls:
             d = g[sf.id]
-            pos = welded.get(sf.id, d.pos)
+            pos = displayed.get(sf.id, d).pos
             base = len(verts)
             if mirror is None or not CV.wallOnPlane(P, sf, mirror[0]):   # (ours, lot 1.4c: a wall lying in the plane is not mirrored onto itself, as Apply Symmetry does not copy it)
                 halves.append((pos, d.pos, d.faces, sf.id, None, base))
@@ -1618,6 +1710,8 @@ def rebuild(context, root, P=None):
                 del ob.data[SHOWN_KEY]
         ob.hide_viewport = not (grp is None or edit.isVisible(P, grp))
         out[gid] = ob
+    for gid in set(st.get('shown_walls', {})) - by_group.keys():
+        del st['shown_walls'][gid]
     for key, ob in existing.items():                                # groups that lost their last wall
         me = ob.data
         bpy.data.objects.remove(ob, do_unlink=True)

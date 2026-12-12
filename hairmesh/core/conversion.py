@@ -331,7 +331,10 @@ def patchSignature(P, pt):
     from .rowhist import _sample_digest
     cache = {}
     digests = [_sample_digest(cache, c) if (c := P.items.get(sd['c'])) is not None and c.type == 'curve' else None for sd in pt.sides]
-    return [pt.id, _j(pt.sides), pt.rows, pt.cols, repr(pt.bulge), bool(pt.flip), digests, P.S.center.toArray()]
+    sig = [pt.id, _j(pt.sides), pt.rows, pt.cols, repr(pt.bulge), bool(pt.flip), digests, P.S.center.toArray()]
+    if not pt.match:                                                # fork.18: keep the existing signature at the default
+        sig.append(['match', False])
+    return sig
 
 
 def meshSignature(P, mesh, grid_rev):
