@@ -644,6 +644,7 @@ def modifier_tool_rows(context, room, sheet=False, label=True):
     # row and a gap before their own settings: two rows of pages, not one block of six buttons with a field stuck under it)
     rows = [[('label', 'Topology', 'MESH_GRID')]] if label else []
     rows += [[GAP], *pages_rows(context, [('op', 'hairmesh.set_topo_tab', lab, icon, {'tab': k}, {'depress': d.topo_tab == k}) for k, lab, _t, icon, _n in TOPO_TABS]), [GAP]]
+    rows.append([buttons(context, ('op', 'hairmesh.topology_check', 'Check Topology', 'VIEWZOOM', {}))])
     if d.topo_tab == 'CAP':
         what = 'Cap'
         bevel = {'active': d.cap_def_size > 0}

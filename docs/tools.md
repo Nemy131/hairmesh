@@ -375,6 +375,25 @@ The brush stays on until you press **Esc**, click its button again, or change th
 
 ### Topology page
 
+Click **Check Topology** here or in **Sidebar (N) > HairMesh > Topology Check** with Live Preview on.
+The check reads visible Live meshes. Open edges are counted separately so an intentional opening can stay open.
+Each color marks a different check.
+
+- **Seam gap** (red) compares boundaries within a group. It checks walls that share a curve, wall ends with
+  the same pair of anchors, a patch side along a wall, and two patch sides covering the same curve run.
+- **Winding** (orange) flags neighboring faces that traverse their shared edge in the same direction.
+- **Bad join** (pink) flags abnormal connections such as three faces sharing an edge.
+- **Distorted quad** (yellow) flags a longest-to-shortest edge ratio over 40, a corner of about 3 degrees
+  or less, a fold or a concave corner.
+- **Possible overlap** (purple) flags coincident faces and partial overlaps between simple convex faces
+  in the same plane. Intersections between faces in different planes are outside this check.
+- **Mirror mismatch** (cyan) checks reflected face positions for walls, patches and tubes that Live Preview
+  duplicates by symmetry.
+
+Use the arrows to browse results. **Show Overlays** draws the current page of up to eight issues.
+Click an issue to frame it and select its HairMesh items and source curves. Undo restores the selection.
+Use **X** to clear the report. Run the check again after editing, changing visibility, undoing or reopening a file.
+
 Pick **Cap**, **Fill**, **Density**, **Even** or **Shell**, set the values for the new item and click **Add Cap**, **Add Fill
 Holes**, **Add Density**, **Add Even Loops** or **Add Proxy Shell** (the button names the group it adds to). The sheet of each item:
 
