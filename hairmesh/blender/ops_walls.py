@@ -21,10 +21,11 @@ selected wall. A wall is an item of the selection like a curve (S.sel); Backspac
 
 Every operator has a form that needs no viewport (the selection), ends with session.save_project (one undo step) and
 live.update (the preview rebuilt inside the same undo step)."""
+import json
 from typing import TYPE_CHECKING, Any, Callable
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
 from ..core import curves as CM, effects as E, patches, selection as SL, walls as WL, xjunc as XJ
 from ..core.selection import Selection
@@ -621,7 +622,132 @@ class HAIRMESH_OT_recalc_glued_locks(bpy.types.Operator):
         return {'FINISHED'} if changed else {'CANCELLED'}
 
 
-_CLASSES = (HAIRMESH_OT_wall_key, HAIRMESH_OT_volume_key, HAIRMESH_OT_unite_locks, HAIRMESH_OT_recalc_glued_locks, HAIRMESH_OT_create_walls, HAIRMESH_OT_x_path_walls, HAIRMESH_OT_fill_hole, HAIRMESH_OT_make_patch, HAIRMESH_OT_average_curve, HAIRMESH_OT_segments_to_curves,
+def _preset_object(pairs):
+    """Reject duplicate names and fields instead of silently keeping the last one."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate wall preset name or setting')
+        result[key] = value
+    return result
+
+
+def _preset_name(value):
+    name = value.strip()
+    if not name or not name.isprintable():
+        raise ValueError('Enter a wall preset name without control characters')
+    return name
+
+
+def wall_presets(context):
+    """Read an independent, validated copy. A damaged library must not be overwritten on save."""
+    from ..core.wall_presets import validate
+    try:
+        records = json.loads(context.scene.hairmesh.wall_presets_json, object_pairs_hook=_preset_object)
+        if not isinstance(records, dict) or any(_preset_name(k) != k for k in records):
+            raise ValueError('Invalid wall preset library')
+        return {name: validate(data) for name, data in records.items()}
+    except (ValueError, RecursionError, OverflowError) as exc:
+        raise ValueError('Invalid wall preset data in this scene') from exc
+
+
+class HAIRMESH_OT_save_wall_preset(bpy.types.Operator):
+    """Store the last selected wall's settings in this scene"""
+    bl_idname = 'hairmesh.save_wall_preset'
+    bl_label = 'Save Wall Preset'
+    bl_options = {'UNDO'}
+
+    name: StringProperty(name='Name', options={'SKIP_SAVE'})
+    overwrite: BoolProperty(name='Overwrite Existing', description='Replace the preset with this exact name',
+                             default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        return _poll(context)
+
+    def invoke(self, context, event):
+        self.overwrite = False
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        from ..core.wall_presets import capture
+        _root, P, sel = select.current(context)
+        walls = select.walls_of(P, sel) if P else []
+        if not walls:
+            self.report({'INFO'}, 'Select a wall to save its settings')
+            return {'CANCELLED'}
+        try:
+            name = _preset_name(self.name)
+            records = wall_presets(context)
+            if name in records and not self.overwrite:
+                self.report({'WARNING'}, 'Name already in use. Choose another name or enable Overwrite Existing')
+                return {'CANCELLED'}
+            records[name] = capture(walls[-1])
+            encoded = json.dumps(records, allow_nan=False, separators=(',', ':'))
+        except ValueError as exc:
+            self.report({'WARNING'}, str(exc))
+            return {'CANCELLED'}
+        context.scene.hairmesh.wall_presets_json = encoded
+        select.redraw(context)
+        self.report({'INFO'}, f'Saved wall preset "{name}"')
+        return {'FINISHED'}
+
+
+class HAIRMESH_OT_apply_wall_preset(bpy.types.Operator):
+    """Apply this scene's preset to every selected wall, keeping junction fade specific to junctions"""
+    bl_idname = 'hairmesh.apply_wall_preset'
+    bl_label = 'Apply Wall Preset'
+    bl_options = {'UNDO'}
+
+    name: StringProperty(name='Name', options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        return _poll(context)
+
+    def execute(self, context):
+        from ..core.wall_presets import apply
+        root, P, sel = select.current(context)
+        walls = select.walls_of(P, sel) if P else []
+        if not walls:
+            self.report({'INFO'}, 'Select one or more walls')
+            return {'CANCELLED'}
+        try:
+            name = _preset_name(self.name)
+            record = wall_presets(context).get(name)
+            if record is None:
+                self.report({'INFO'}, 'No wall preset with that name in this scene')
+                return {'CANCELLED'}
+            changed = apply(P, walls, record)
+        except ValueError as exc:
+            self.report({'WARNING'}, str(exc))
+            return {'CANCELLED'}
+        if not changed:
+            self.report({'INFO'}, 'Selected walls already match the preset')
+            return {'CANCELLED'}
+        touch = {cid for wall in changed for cid in (wall.a, wall.b)}
+        return select.commit(context, root, P, report=self.report, touch=touch,
+                             msg=f'Applied "{name}" to {len(changed)} wall(s)')
+
+
+class HAIRMESH_MT_wall_presets(bpy.types.Menu):
+    bl_idname = 'HAIRMESH_MT_wall_presets'
+    bl_label = 'Apply Wall Preset'
+
+    def draw(self, context):
+        try:
+            records = wall_presets(context)
+        except ValueError as exc:
+            self.layout.label(text=str(exc), icon='ERROR')
+            return
+        if not records:
+            self.layout.label(text='Save a wall preset in this scene first', icon='INFO')
+        for name in records:
+            self.layout.operator('hairmesh.apply_wall_preset', text=name, icon='MOD_LATTICE').name = name
+
+
+_CLASSES = (HAIRMESH_OT_save_wall_preset, HAIRMESH_OT_apply_wall_preset, HAIRMESH_MT_wall_presets,
+            HAIRMESH_OT_wall_key, HAIRMESH_OT_volume_key, HAIRMESH_OT_unite_locks, HAIRMESH_OT_recalc_glued_locks, HAIRMESH_OT_create_walls, HAIRMESH_OT_x_path_walls, HAIRMESH_OT_fill_hole, HAIRMESH_OT_make_patch, HAIRMESH_OT_average_curve, HAIRMESH_OT_segments_to_curves,
             HAIRMESH_OT_select_wall, HAIRMESH_OT_select_wall_curves, HAIRMESH_OT_select_lock_curves)
 
 
