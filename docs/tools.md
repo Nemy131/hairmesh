@@ -306,6 +306,13 @@ symmetric crown the paired anchors follow as well.)
 - A fainter blue circle shows where the other side is painted (at the depth of the head center). The header shows
   "Mirror X" (or Y, Z) while it is on.
 
+With **Show Overlays** enabled, hover over the viewport before starting a Mirror stroke.
+An **orange X** marks a target without a mirror partner. A **magenta diamond** marks a target
+whose hidden partner will move as well. A **magenta square** shows that partner's position
+when it falls inside the view. The counts cover all eligible anchors under **Affect**, including
+those outside the circle. An unselected but visible partner is not hidden. The marks disappear
+during the stroke and return after release. The check leaves visibility and pairing unchanged.
+
 ## Edges
 
 For making curves from the edges of a converted mesh. Press **V**, or More Tools in the Q pie.

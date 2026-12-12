@@ -13,7 +13,7 @@ curvesWith for the whole stroke (no item changes in one) and `dirty` is the fixe
 from dataclasses import dataclass, field
 
 from .brush import brushWeight
-from .edit import isRingAnchor, isVisible, planeHit
+from .edit import isVisible, planeHit
 from math import hypot, tan
 from .groups import activeGroups, curvesIn, guidesShown, looseCurveIds, shownCurves, visibleCurves
 from .guides import discRings
@@ -92,6 +92,10 @@ def anchorOp(shift, ctrl, alt):
     return 'move'
 
 
+def _ringAnchors(P):
+    return {a for c in P.curves() if c.ring for a in c.anchors}
+
+
 def brushAnchors(P, sel_items, anchor_list):
     """port of brushAnchors (hair-modeler.clean.html:8918): with curves (or a NURBS disc) selected the brush works only on
     their anchors; else on every anchor shown but a disc's rings. `anchor_list`: S.anchorList (edit.anchorList)"""
@@ -99,7 +103,8 @@ def brushAnchors(P, sel_items, anchor_list):
     sc = [it for it in items if it.type == 'curve']
     discs = [g for g in items if getattr(g, 'kind', None) == 'disc']
     if not sc and not discs:
-        return [a for a in anchor_list if not isRingAnchor(P, a)]
+        ring = _ringAnchors(P)
+        return [a for a in anchor_list if a not in ring]
     keep = set()
     for c in sc:
         keep.update(c.anchors)
@@ -154,7 +159,8 @@ def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
     brushAnchors with nothing selected); `anchor_list` is what the viewport shows, so a curve a group's Auto mode hides
     stays out"""
     if limit == 'ALL':                                              # fork.13: every anchor shown, whatever is selected
-        return [a for a in anchor_list if not isRingAnchor(P, a)]
+        ring = _ringAnchors(P)
+        return [a for a in anchor_list if a not in ring]
     if limit == 'ANCHORS':
         asel = set(sel_anchors)
         return [a for a in anchor_list if a.id in asel]
@@ -191,7 +197,8 @@ def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
                 c = P.items.get(cid) if cid is not None else None
                 if c is not None and c.type == 'curve':
                     keep.update(a.id for a in c.anchors)
-    return [a for a in anchor_list if a.id in keep and not isRingAnchor(P, a)]
+    ring = _ringAnchors(P)
+    return [a for a in anchor_list if a.id in keep and a not in ring]
 
 
 def brushVisible(P, sel_items, sel_anchors, drawing=None, active_group=None):
@@ -456,10 +463,7 @@ def _cell(tol, x, y, z):
 
 def mirrorMap(P, axis='x'):
     """the MirrorMap of a stroke: every anchor of a curve but a NURBS disc's rings"""
-    tol = mirrorTol(P); ring = set()
-    for c in P.curves():
-        if c.ring:
-            ring.update(c.anchors)
+    tol = mirrorTol(P); ring = _ringAnchors(P)
     cells = {}; start = {}
     for c in P.curves():
         if c.ring:
@@ -520,6 +524,21 @@ def partnerOf(mm, a):
         b = a if sum((u - v) ** 2 for u, v in zip(p, q)) <= mm.tol * mm.tol else None
     mm.found[a] = b
     return b
+
+
+def mirrorWarnings(mm, targets, visible):
+    """Warn only for brush targets. Affect limits the stroke, not mirrorFollow's partners."""
+    shown = set(visible)
+    warnings = []
+    for source in dict.fromkeys(targets):
+        if source not in mm.start:  # mirrorMap excludes ring anchors, even on a shared curve.
+            continue
+        partner = partnerOf(mm, source)
+        if partner is None:
+            warnings.append(('MISSING', source, None))
+        elif partner is not source and partner not in shown:
+            warnings.append(('HIDDEN', source, partner))
+    return warnings
 
 
 def _flip(d, axis):
