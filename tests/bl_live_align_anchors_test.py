@@ -102,5 +102,24 @@ def test():
     with ov():
         check('Reopen preserves selection order', m('blender.select').load(bpy.context.scene.hairmesh).anchors == ids)
 
+    # A new rounded curve can legitimately acquire a zero-length segment on alignment.
+    import math
+    rounded = edit.newCurveLook(curve((0, 0, 0), (1, 0, 0), (2, 1, 0)))
+    cid = rounded.id
+    with ov():
+        bpy.context.scene.hairmesh.anchor_space = 'LOCAL'
+    commit(root, P, anchors=[a.id for a in rounded.anchors[:2]])
+    align('X', 'LAST')
+    yield from redraw()
+    for label in ('Aligned', 'Reopened'):
+        if label == 'Reopened':
+            root, P = yield from reopen()
+        m('core.curves').rebuild_dirty(P)
+        c = P.items[cid]
+        check(label + ' coincident rounded anchors keep finite samples and length',
+              c.anchors[0].pos.equals(c.anchors[1].pos) and c.arc[-1] > 0
+              and all(math.isfinite(d) for d in c.arc)
+              and all(math.isfinite(x) for s in c.samples for x in s.p.toArray()))
+
 
 run(test)

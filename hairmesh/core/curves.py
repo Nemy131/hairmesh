@@ -101,7 +101,7 @@ def circleThrough(a, b, c):
     # port of circleThrough (hair-modeler.clean.html:831)
     ab = b.clone().sub(a); ac = c.clone().sub(a); n = V3().crossVectors(ab, ac); n2 = n.lengthSq()
     lim = 1e-10 * ab.lengthSq() * ac.lengthSq()
-    if _dec('circleThrough.n2', n2, lim) < lim:
+    if _dec('circleThrough.n2', n2, lim) < lim or n2 == 0:  # coincident anchors can also make lim zero
         _br('circleThrough.collinear'); return None
     o = V3().crossVectors(n, ab).multiplyScalar(ac.lengthSq()).add(V3().crossVectors(ac, n).multiplyScalar(ab.lengthSq())).divideScalar(2 * n2).add(a)
     return {'o': o, 'n': n.normalize(), 'r': o.distanceTo(a)}

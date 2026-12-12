@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Align in the Blender adapter without starting bpy. Run with Blender 5.3 bundled Python."""
+import math
 import os
 import sys
 import unittest
@@ -9,7 +10,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from hairmesh.core import edit
+from hairmesh.core import curves, edit
 from hairmesh.core.model import Attachment
 from hairmesh.core.vec3 import V3
 
@@ -29,6 +30,19 @@ class AlignAnchors(unittest.TestCase):
         self.left, self.right = [edit.makeCurve(self.P, None) for _ in range(2)]
         self.left.anchors = [self.a, self.b]
         self.right.anchors = [self.b, self.c]
+
+    def test_align_x_coincident_rounded_anchors_stay_finite(self):
+        c = edit.newCurveLook(edit.makeCurve(self.P, None))
+        c.anchors = [edit.newAnchor(self.P, V3(x, y, 0)) for x, y in ((0, 0), (1, 0), (2, 1))]
+        curves.rebuild_dirty(self.P)
+        self.assertIsNotNone(curves.circleThrough(*(a.pos for a in c.anchors)))
+        self.assertTrue(align(self.root, self.P, c.anchors[:2], 'LOCAL', 0, 'LAST'))
+        curves.rebuild_dirty(self.P)
+        self.assertTrue(c.anchors[0].pos.equals(c.anchors[1].pos))
+        self.assertTrue(all(math.isfinite(v) for s in c.samples for v in s.p.toArray()))
+        self.assertTrue(all(math.isfinite(d) for d in c.arc))
+        self.assertGreater(c.arc[-1], 0)
+        self.assertIsNone(curves.circleThrough(*(a.pos for a in c.anchors)))
 
     def test_modes_axes_spaces(self):
         for space in ('WORLD', 'LOCAL'):
