@@ -317,7 +317,7 @@ def junctionNeighbours(P, a):
     return jn(P, a)
 
 
-def junctionChoices(P, a):
+def junctionChoices(P, a, *, preview_directions=None):
     """port of junctionChoices (hair-modeler.clean.html:7450), the list part: the pie items "<curve> — smooth
     through" as (label, pair) for every curve using the anchor, and ('↺ Automatic', None) when a.pass is set; empty
     with fewer than 3 directions. setPass applies a choice."""
@@ -325,11 +325,15 @@ def junctionChoices(P, a):
     if len(nb) < 3:
         return []
 
+    # Preview ranks only neighbors whose open curves actually use passRule.
+    if preview_directions is not None:
+        nb = {k: v for k, v in nb.items() if k in preview_directions}
+
     def dr(n):
         return n.pos.clone().sub(a.pos).normalize()
     out = []
     for c in P.curves():
-        if c.ring:
+        if c.ring or (preview_directions is not None and (c.closed or c.junc)):
             continue
         A = c.anchors; i = index_of(A, a)
         if i < 0:

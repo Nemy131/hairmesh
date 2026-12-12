@@ -34,12 +34,12 @@ group's Loop Step edits the group alone since U4, 15/10/2026) and the Conversion
 ticked groups as setConv does). Every operator ends with session.save_project (one undo step), sync_collections
 and live.update (inside the same undo step)."""
 import bpy
-from bpy.props import BoolProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
 from ..core import convert as CV, edit, effects as E, groups as G
 from ..core.names import unique_names
 from ..core.selection import Selection
-from . import live, naming, owner, select, session
+from . import anchorcoords, live, naming, owner, select, session
 
 
 # ---------------- collections <-> groups ----------------
@@ -1035,7 +1035,159 @@ class HAIRMESH_OT_snap_mirror_plane(bpy.types.Operator):
         return {'FINISHED'}
 
 
-_CLASSES = (HAIRMESH_OT_apply_symmetry, HAIRMESH_OT_snap_mirror_plane, HAIRMESH_OT_add_group, HAIRMESH_OT_select_group, HAIRMESH_OT_delete_group, HAIRMESH_OT_move_to_group, HAIRMESH_OT_parent_to_last, HAIRMESH_OT_unparent,
+class HAIRMESH_OT_align_anchors(bpy.types.Operator):
+    """Align free anchors on one axis in the selected position space. Attached anchors count toward the target and stay attached"""
+    bl_idname = 'hairmesh.align_anchors'
+    bl_label = 'Align Anchors'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    axis: EnumProperty(name='Axis', items=tuple((a, a, 'Align on ' + a) for a in 'XYZ'), default='X')
+    mode: EnumProperty(name='Align To', items=anchorcoords.ALIGN_MODES, default='LAST')
+
+    @classmethod
+    def poll(cls, context):
+        return owner.visible(context) and session.find_root(context) is not None
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        anchors = select.anchors_of(P, sel) if P is not None else []
+        if not anchorcoords.align(root, P, anchors, context.scene.hairmesh.anchor_space, 'XYZ'.index(self.axis), self.mode):
+            self.report({'INFO'}, 'No change. Select distinct anchors including a free one and check the root transform')
+            return {'CANCELLED'}
+        session.save_project(root, P)
+        live.update(context, root)
+        select.redraw(context)
+        return {'FINISHED'}
+
+
+def alignment_curves(P, sel=None):
+    from ..core.anchorcoords import alignment_curves as visible_curves
+    if sel is None:
+        sel = select.load(bpy.context.scene.hairmesh).prune(P)
+    return visible_curves(P, sel.items, sel.anchors)
+
+
+def _alignment_key(root, P, curve):
+    # A button left open must not bind to an unrelated project with the same numeric ID.
+    return f'{root.as_pointer()}:{id(P)}:{id(curve)}'
+
+
+def alignment_curve(root, P, curves=None):
+    """Keep the picker out of the saved project. Reparsing a model clears its choice."""
+    st = session.runtime(root) if root else None
+    if P is None or st is None or st.get('P') is not P:
+        return None
+    curve = st.get('alignment_curve')
+    if (curve is not None and P.items.get(curve.id) is curve
+            and st.get('alignment_key') == _alignment_key(root, P, curve)
+            and curve in (alignment_curves(P) if curves is None else curves)):
+        return curve
+    return None
+
+
+def _alignment_label(curve):
+    return f'#{curve.id}  {curve.name}'
+
+
+def _requested_curve(op, root, P):
+    curve = P.items.get(op.guide_id) if P else None
+    if curve is None:
+        return None
+    if op.guide_key and op.guide_key != _alignment_key(root, P, curve):
+        return None
+    return curve
+
+
+class HAIRMESH_OT_pick_alignment_curve(bpy.types.Operator):
+    """Choose an ordinary HairMesh curve without replacing the selected anchors"""
+    bl_idname = 'hairmesh.pick_alignment_curve'
+    bl_label = 'Choose Alignment Curve'
+    bl_options = {'INTERNAL'}
+
+    guide_id: IntProperty(default=-1, options={'SKIP_SAVE', 'HIDDEN'})
+    guide_key: StringProperty(options={'SKIP_SAVE', 'HIDDEN'})
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        curve = _requested_curve(self, root, P)
+        if curve is None or curve not in alignment_curves(P, sel):
+            self.report({'INFO'}, 'Choose a visible HairMesh curve again')
+            return {'CANCELLED'}
+        session.state(root, P).update(alignment_curve=curve, alignment_key=_alignment_key(root, P, curve))
+        select.redraw(context)
+        return {'FINISHED'}
+
+
+class HAIRMESH_MT_alignment_curve(bpy.types.Menu):
+    bl_idname = 'HAIRMESH_MT_alignment_curve'
+    bl_label = 'Choose Alignment Curve'
+
+    def draw(self, context):
+        root, P, sel = select.current(context)
+        curves = alignment_curves(P, sel) if P else []
+        if not curves:
+            self.layout.label(text='No visible HairMesh curves')
+        current = alignment_curve(root, P, curves)
+        for curve in curves:
+            op = self.layout.operator('hairmesh.pick_alignment_curve', text=_alignment_label(curve),
+                                      icon='CHECKMARK' if current is curve else 'CURVE_DATA')
+            op.guide_id = curve.id
+            op.guide_key = _alignment_key(root, P, curve)
+
+
+class HAIRMESH_OT_align_to_curve(bpy.types.Operator):
+    """Move free anchors in Root Local space. Skip the reference curve's own anchors, attached points and disc rings"""
+    bl_idname = 'hairmesh.align_to_curve'
+    bl_label = 'Align Anchors to Curve'
+    bl_options = {'UNDO'}
+
+    guide_id: IntProperty(default=-1, options={'SKIP_SAVE', 'HIDDEN'})
+    guide_key: StringProperty(options={'SKIP_SAVE', 'HIDDEN'})
+    mode: EnumProperty(name='Placement', items=(
+        ('PROJECT', 'Project', 'Project each free anchor to its nearest point in Root Local space'),
+        ('EVEN', 'Even Spacing', 'Place free anchors in selection order by Root Local arc length')),
+        default='PROJECT', options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        return owner.visible(context) and session.find_root(context) is not None
+
+    def execute(self, context):
+        from ..core.anchorcoords import align_to_curve
+        root, P, sel = select.current(context)
+        curve = _requested_curve(self, root, P)
+        if curve is None:
+            self.report({'INFO'}, 'Choose a visible HairMesh curve again')
+            return {'CANCELLED'}
+        # The core rechecks the guide against this selection's display modes before editing.
+        if not align_to_curve(P, select.anchors_of(P, sel), curve.id, self.mode, sel_items=sel.items):
+            self.report({'INFO'}, 'No change. Check the curve and free anchors. Even Spacing needs at least two')
+            return {'CANCELLED'}
+        return select.commit(context, root, P)
+
+
+def alignment_rows(context, anchors):
+    from .tool import GAP, buttons, text
+    root, P, _sel = select.current(context)
+    curve = alignment_curve(root, P)
+    label = _alignment_label(curve) if curve else 'Choose Alignment Curve'
+    rows = [[GAP], [('menu', HAIRMESH_MT_alignment_curve.bl_idname, label, 'CURVE_DATA')]]
+    if curve:
+        from ..core.anchorcoords import _guide_dependencies
+        protected = _guide_dependencies(P, curve)
+        protected.update(a for c in P.curves() if c.ring for a in c.anchors)
+        n = len({a.id for a in anchors if a.att is None and a not in protected})
+        args = {'guide_id': curve.id, 'guide_key': _alignment_key(root, P, curve)}
+        rows += [[text('Root Local. Even Spacing follows selection order. Skips reference anchors, attached points and disc rings.')],
+                 [buttons(context, ('op', 'hairmesh.align_to_curve', 'Project', 'NONE',
+                                    dict(args, mode='PROJECT'), {'enabled': n >= 1}),
+                          ('op', 'hairmesh.align_to_curve', 'Even Spacing', 'NONE',
+                           dict(args, mode='EVEN'), {'enabled': n >= 2}))]]
+    return rows
+
+
+_CLASSES = (HAIRMESH_OT_pick_alignment_curve, HAIRMESH_MT_alignment_curve, HAIRMESH_OT_align_to_curve,
+            HAIRMESH_OT_align_anchors, HAIRMESH_OT_apply_symmetry, HAIRMESH_OT_snap_mirror_plane, HAIRMESH_OT_add_group, HAIRMESH_OT_select_group, HAIRMESH_OT_delete_group, HAIRMESH_OT_move_to_group, HAIRMESH_OT_parent_to_last, HAIRMESH_OT_unparent,
             HAIRMESH_OT_match_project_step, HAIRMESH_OT_detach_group, HAIRMESH_OT_tick_group, HAIRMESH_OT_tick_all, HAIRMESH_OT_tick_top, HAIRMESH_OT_clear_group_color,
             HAIRMESH_OT_step_from_object, HAIRMESH_OT_merge_dist_auto)
 

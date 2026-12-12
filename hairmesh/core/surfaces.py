@@ -138,6 +138,9 @@ def surfaceData(P, sf, T):
             if delta:
                 q.addScaledVector(delta[j], 1 - f)
             pos.append(q)
+    if Mw > 2 and R > 2:
+        from .relax import relaxGrid
+        relaxGrid(P, sf, A, B, pos, Mw)
     faces = []; vote = 0
     for k in range(R - 1):
         for j in range(segs):

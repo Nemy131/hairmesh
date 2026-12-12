@@ -126,7 +126,7 @@ class HairMeshBrushProps(PropertyGroup):
                                                            ('ALL', 'All', 'Every anchor shown, whatever is selected (not the ring of a NURBS disc)', 3)), default='SELECTION')   # (ALL: fork.13)
     # fork.14 (the owner's request): the Brush's Mirror, painting one side moves the mirror partners on the other (core/anchorbrush.py mirrorFollow)
     brush_mirror: BoolProperty(name='Mirror', update=lambda self, context: _mode_changed(context),
-                               description='Painting one side moves the mirrored anchors on the other side too: the anchor at the mirror image of each moved anchor across the plane through the head center (curves made real by Apply Symmetry, curves drawn symmetric). Anchors on the plane stay on it. The mirrored anchors move whatever the Affect', default=False)
+                               description='Painting one side moves the mirrored anchors on the other side too: the anchor at the mirror image of each moved anchor across the plane through the head center (curves made real by Apply Symmetry, curves drawn symmetric). Anchors on the plane stay on it. The mirrored anchors move whatever the Affect. An orange X marks a missing partner. A magenta diamond means a hidden partner will also move', default=False)
     brush_mirror_axis: EnumProperty(name='Mirror Axis', update=lambda self, context: _mode_changed(context), items=(
         ('X', 'X', 'Mirror across the X plane through the head center (left / right)', 0),
         ('Y', 'Y', 'Mirror across the Y plane through the head center (the vertical axis, Z in Blender)', 1),
@@ -427,6 +427,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if properties.kind == 'TIP':
             return 'Paint with the Density Brush: ' + HINTS['TIP'] + '. With Density modifiers selected only their locks are painted. ' + through_hint(context, 'TIP') + KEYS_HINT
         if properties.kind == 'EVEN':
+            from .ops_topology import _mask_targets, even_brush_name
+            name = even_brush_name(_mask_targets(context, 'even'))
+            if 'Relax' in name:
+                return f'{name}: paint interior spacing with pinned boundaries. Ctrl erases, Shift smooths. Esc cancels the current stroke and exits'
             return 'Paint with the Even Loops Brush: ' + HINTS['EVEN'] + '. With Even Loops selected only their locks are painted. ' + through_hint(context, 'EVEN') + KEYS_HINT   # (evenBrushControls 10704)
         if properties.kind == 'SHELL':
             why = None if running('SHELL') is not None else why_off(context, 'SHELL')
@@ -530,6 +534,13 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return
         k = self.kind if self.kind in ('TIP', 'EVEN', 'SHELL', 'ANCHOR') else props(context).brush_weight_kind
         name = {'TIP': 'Density ', 'EVEN': 'Even Loops ', 'SHELL': 'Shell ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
+        if k == 'EVEN':
+            from .ops_topology import _mask_targets, even_brush_name
+            label = even_brush_name(_mask_targets(context, 'even'))
+            if 'Relax' in label:
+                keys = ((('LMB',), 'Paint'), *PAINT_KEYS[k][1:], *BRUSH_KEYS[:-1], (('Esc',), 'Cancel Stroke / Exit'))
+                live.header(context.area or self.area, f'HairMesh {label} ({self.values(context)})', keys)
+                return
         live.header(context.area or self.area, f'HairMesh {name}Brush ({self.values(context)})', PAINT_KEYS[k] + (ANCHOR_BRUSH_KEYS if k == 'ANCHOR' else BRUSH_KEYS))
 
     def values(self, context):
@@ -579,6 +590,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     def _modal(self, context, event):
         if not _still_on(self, context):
             if self.stroke is not None:
+                if 'relax_before' in self.stroke:
+                    return self._end(context)
                 self._end_stroke(context, closing=True)
                 return self._end(context)
             # (lot 1.2c, item 15: ended by a state changed under it — the Mode, the sub-tool, a tab — the event is the one
@@ -654,6 +667,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                     return {'PASS_THROUGH'}                         # (Alt alone: Blender's — the original's navigation)
                 self.mouse = (event.mouse_region_x, event.mouse_region_y)
                 self._warm(context)
+                if self.stroke and 'relax_before' in self.stroke:
+                    self._restore_relax(context)  # release was lost outside the window
                 self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
                 if self.stroke['op'] in ('lasso', 'lasso_erase'):
                     self.stroke['lasso'] = [self.mouse]              # (8532: the lasso, painted at the release)
@@ -664,6 +679,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 return {'RUNNING_MODAL'}
         if self.stroke is not None:
             if t == 'ESC' and v == 'PRESS':
+                if 'relax_before' in self.stroke:
+                    return self._end(context)
                 self.stroke.pop('lasso', None)                      # (a lasso dropped: nothing painted)
                 self._end_stroke(context)                           # (the stroke kept, as the original's release: one undo step)
             return {'RUNNING_MODAL'}                                # (nothing else while the button is down)
@@ -933,7 +950,34 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         sel = select.load(context.scene.hairmesh).prune(P)
         project = pick.region_projector(context.region, context.region_data, root.matrix_world)
         bp = props(context)
-        changed = PAINTERS[self.kind](self, context, root, P, sel, project, (x, y), self.stroke['op'], amt, bp)
+        if self.kind == 'EVEN' and 'even_checked' not in self.stroke:
+            targets = [P.items[i] for i in sel.items if P.items[i].type == 'even'] or P.of_type('even')
+            if any(k.p.get('relax') for k in targets):
+                # Keep the exact None/empty distinction and detach mutable per-curve weights.
+                masks = {k.id: _copy_mask(k) for k in targets}
+                self.stroke['relax_before'] = (P, masks)
+                self.stroke['relax_text'] = session._sha(session._text_of(root) or '')
+                self.stroke['relax_owned'] = {k.id: (k, k.mask, masks[k.id]) for k in targets}
+                self.stroke['relax_painted'] = set()
+            self.stroke['even_checked'] = True
+        if 'relax_before' in self.stroke:
+            original, masks = self.stroke['relax_before']
+            if P is not original:
+                return
+            sel.items = _owned_relax(P, self.stroke)
+            if not sel.items:
+                return  # an empty selection would paint every Even modifier
+        try:
+            changed = PAINTERS[self.kind](self, context, root, P, sel, project, (x, y), self.stroke['op'], amt, bp)
+        finally:
+            if 'relax_before' in self.stroke:
+                # dabMask can replace the dictionary when it adds a curve. Keep its new
+                # identity even if a later curve failed partway through the same dab.
+                for iid in sel.items:
+                    k = P.items[iid]
+                    if k.mask != self.stroke['relax_owned'][iid][2]:
+                        self.stroke['relax_painted'].add(iid)
+                    self.stroke['relax_owned'][iid] = (k, k.mask, _copy_mask(k))
         if changed:
             self.stroke['changed'] = True
             if self.kind in ('WEIGHT', 'RIB'):
@@ -955,8 +999,32 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if _paint_shell(self, context, root, P, sel, project, None, s['op'], 1, props(context), lasso=pts):
             s['changed'] = True
 
+    def _restore_relax(self, context):
+        stroke = self.stroke
+        if not stroke or 'relax_before' not in stroke:
+            return
+        self.stroke = None
+        P, masks = stroke.pop('relax_before')
+        root = bpy.data.objects.get(self.root_name)
+        if root is None or session.get_project(root) is not P:
+            return  # undo or a file load already replaced this project
+        changed = stroke['relax_painted'].intersection(_owned_relax(P, stroke))
+        if changed:
+            for iid in changed:
+                P.items[iid].mask = masks[iid]
+            _end_tip(self, context, root, P, {'cache': {'tips': changed}})
+            if stroke.get('saving_relax') or session._sha(session._text_of(root) or '') != stroke['relax_text']:
+                # A concurrent save may have included an unfinished dab. Write the
+                # current model with just our masks restored, keeping unrelated edits.
+                session.save_project(root, P)
+            else:
+                P.rev += 1
+            live.update(context, root, commit=False)
+
     def _end_stroke(self, context, closing=False):
-        s = self.stroke; self.stroke = None
+        s = self.stroke
+        if not s or 'relax_before' not in s:
+            self.stroke = None
         live.hold(self.root_name, False)                            # (the anchor brush held the root through the stroke: _paint_anchor)
         root = bpy.data.objects.get(self.root_name)
         if s is None or root is None:
@@ -964,10 +1032,17 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if s['changed']:
             t0 = time.perf_counter()
             P = session.get_project(root)
+            if 'relax_before' in s and (P is not s['relax_before'][0]
+                                        or not s['relax_painted'].intersection(_owned_relax(P, s))):
+                self.stroke = None
+                return
             END[self.kind](self, context, root, P, s)
+            if 'relax_before' in s:
+                s['saving_relax'] = True
             session.save_project(root, P)
             live.update(context, root)                              # (the Density's loops too, 6002-6004, here and not later: this undo step has to carry them)
             bpy.ops.ed.undo_push(message=UNDO.get(self.kind, 'HairMesh Paint'))
+            self.stroke = None
             TIMES['stroke'].append(time.perf_counter() - t0)
             del TIMES['stroke'][:-50]
             if not closing:                                         # (the session died: its area may be gone)
@@ -975,12 +1050,17 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 if context.area is not None:
                     self.header(context)                            # (a long rebuild just said so in the headers, and took this one)
         else:
+            self.stroke = None
             live.cancel(root.name)
         if pointer.holds('brush'):
             self._pointer(context, True)                            # (a rebuild's wait cursor took it)
         select.redraw(context)
 
     def _end(self, context):
+        try:
+            self._restore_relax(context)
+        except Exception:
+            errorlog.record('brush: restoring Relax mask')
         live.hold(self.root_name, False)                            # (a stroke cut short by an error)
         if STATE.get('op') is self:
             STATE['op'] = None
@@ -1130,6 +1210,20 @@ def _seen_all(L, c, i, p):
     return True
 
 
+def _copy_mask(k):
+    return None if k.mask is None else {c: list(w) for c, w in k.mask.items()}
+
+
+def _owned_relax(P, stroke):
+    # Drop ownership permanently if another operation replaces an item, replaces
+    # its mask, or edits its weights between dabs. Never overwrite that edit.
+    owned = stroke['relax_owned']
+    for iid, (item, mask, sample) in list(owned.items()):
+        if P.items.get(iid) is not item or item.mask is not mask or item.mask != sample:
+            del owned[iid]
+    return list(owned)
+
+
 def _paint_tip(op, context, root, P, sel, project, m, how, amt, bp):
     """4.8: a dab of the Density brush (paintTipMask 9817) over the locks of the row tables, a point painted only where it
     is seen (pick.Occluder: built by the session's _warm, aimed at the view by the stroke's first dab), or every point
@@ -1231,6 +1325,7 @@ ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer 
                          'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
                          'With curves, walls, anchors or a NURBS disc selected, only those anchors. Affect: Selected Groups, Selected Anchors or All (whatever is selected) instead.',
                          'Mirror (X / Y / Z): the mirrored anchors on the other side move too (a fainter circle shows where).',
+                         'Before a stroke, an orange X marks a missing partner. A magenta diamond marks a source whose hidden partner is at the square.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
                          'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
@@ -1370,6 +1465,33 @@ def _shown_guides(P, sel):
     return {g.id for g in G.shownGuides(P, *G.shownCurves(P, sel.items, sel.anchors)[1:])}
 
 
+def _anchor_targets(P, sel, bp):
+    hair = {c.id for c in G.shownCurves(P, sel.items, sel.anchors)[0]}
+    visible = edit.anchorList(P, sel.items, sel.anchors, shown=hair)
+    return AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, visible), visible
+
+
+def mirror_warnings(context, root, P, op):
+    """Check all potential sources, independent of brush radius and camera occlusion."""
+    bp = props(context)
+    if not bp.brush_mirror or op.kind != 'ANCHOR' or op.stroke is not None:
+        return []
+    hm = context.scene.hairmesh
+    iso = P.iso or {}
+    visibility = tuple((it.id, it.visible, it.guides, G.looseOn(it)) if it.type == 'group'
+                       else (it.id, it.visible) for it in P.items.values())
+    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, bp.brush_anchor_limit,
+           bp.brush_anchor_mode, bp.brush_mirror_axis, P.settings.view.get('showAnchors'),
+           visibility, iso.get('group'), frozenset(iso.get('keep', ())), P.iso is not None)
+    cached = getattr(op, '_mirror_check', None)
+    if cached is None or cached[0] != key:
+        targets, visible = _anchor_targets(P, select.load(hm).prune(P), bp)
+        warnings = AB.mirrorWarnings(AB.mirrorMap(P, bp.brush_mirror_axis.lower()), targets, visible)
+        op._mirror_check = (key, warnings)
+        op._mirror_marks = None
+    return op._mirror_check[1]
+
+
 def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
     """the press and the moves of a stroke (6123-6143, 5938-5953): on the anchors and in memory alone; the draw handler
     resamples the dirty curves it draws, and the release (_end_stroke) saves, rebuilds the walls and pushes the undo step"""
@@ -1382,10 +1504,9 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
             pick.wall_soup(root, P)
         live.hold(root.name)                                        # (nothing rebuilds the locks until the release: a redraw that reads the walls keeps them as they are)
         shown = AB.brushVisible(P, sel.items, sel.anchors)
-        hair = {c.id for c in G.shownCurves(P, sel.items, sel.anchors)[0]}
+        anchors, _visible = _anchor_targets(P, sel, bp)
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
-        anchors = AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, edit.anchorList(P, sel.items, sel.anchors, shown=hair))   # (fork.8: Affect)
         if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
             live.notify(context, AB.NOTHING_TO_LIMIT[bp.brush_anchor_limit])
         mirror = AB.mirrorMap(P, bp.brush_mirror_axis.lower()) if bp.brush_mirror else None   # (fork.14: Mirror)
@@ -1468,6 +1589,68 @@ def circle_points(x, y, r, n=48):
     return [(x + r * math.cos(2 * math.pi * j / n), y + r * math.sin(2 * math.pi * j / n)) for j in range(n + 1)]
 
 
+def _mirror_marks(warnings, project, region, size):
+    missing, hidden = [], []
+    count = 0
+
+    def position(a):
+        p = project(a.pos)
+        if p and -1 <= p[2] <= 1 and 0 <= p[0] <= region.width and 0 <= p[1] <= region.height:
+            return p[:2]
+
+    def loop(points):
+        for i, point in enumerate(points):
+            hidden.extend((points[i - 1], point))
+
+    for kind, a, b in warnings:
+        source = position(a)
+        if kind == 'MISSING':
+            count += 1
+            if source:
+                x, y = source
+                missing.extend(((x-size, y-size), (x+size, y+size), (x-size, y+size), (x+size, y-size)))
+            continue
+        if source:
+            x, y = source
+            loop(((x-size, y), (x, y+size), (x+size, y), (x, y-size)))
+        partner = position(b)
+        if partner:
+            x, y = partner
+            h = size * .7
+            loop(((x-h, y-h), (x-h, y+h), (x+h, y+h), (x+h, y-h)))
+    return ((missing, (1, .35, .03, 1), f'X  Missing partner  {count}'),
+            (hidden, (1, .08, .65, 1), f'Diamond  Hidden partner  {len(warnings) - count}'))
+
+
+def _draw_mirror_warnings(ctx, op, root, P, project):
+    import blf
+    from .draw import overlays_on, polyline2d
+    if op.stroke is not None or not overlays_on(ctx):
+        return
+    warnings = mirror_warnings(ctx, root, P, op)
+    if not warnings:
+        return
+    region = ctx.region
+    ui = pick.ui_scale(ctx)
+    key = (project.key, ui)
+    if op._mirror_marks is None or op._mirror_marks[0] != key:
+        op._mirror_marks = (key, _mirror_marks(warnings, project, region, 7 * ui))
+    # Two line batches regardless of how many targets are in the project.
+    blf.size(0, 13 * ui)
+    for i, (segments, color, text) in enumerate(op._mirror_marks[1]):
+        if segments:
+            polyline2d(region, segments, color, 2 * pick.line_scale(ctx), mode='LINES')
+        w, _ = blf.dimensions(0, text)
+        x = max(4 * ui, (region.width - w) / 2)
+        y = (58 - i * 18) * ui
+        blf.color(0, 0, 0, 0, 1)
+        blf.position(0, x + ui, y - ui, 0)
+        blf.draw(0, text)
+        blf.color(0, *color)
+        blf.position(0, x, y, 0)
+        blf.draw(0, text)
+
+
 def _mirror_circle(ctx, op, x, y):
     """fork.14: the centre of the Brush's mirrored circle (core/anchorbrush.py mirrorCursor), or None"""
     try:
@@ -1477,7 +1660,9 @@ def _mirror_circle(ctx, op, x, y):
             return None
         P = session.get_project(root)
         cam_dir, _piv = pick.model_cam(root, rv3d)
-        view = AB.BrushView(pick.region_projector(ctx.region, rv3d, root.matrix_world), lambda m: pick.model_ray(root, ctx.region, rv3d, m), cam_dir, None, ctx.region.height)
+        project = pick.region_projector(ctx.region, rv3d, root.matrix_world)
+        view = AB.BrushView(project, lambda m: pick.model_ray(root, ctx.region, rv3d, m), cam_dir, None, ctx.region.height)
+        _draw_mirror_warnings(ctx, op, root, P, project)
         return AB.mirrorCursor(view, (x, y), P.S.center, props(ctx).brush_mirror_axis.lower())
     except Exception:                                               # (a draw never raises)
         errorlog.record('brush: mirror circle')
