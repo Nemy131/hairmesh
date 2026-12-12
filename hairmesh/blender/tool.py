@@ -1249,7 +1249,7 @@ def gizmo_rows(context, hm, ok):
     return [[*gz, ('sep',), space, dup], locks]
 
 
-def gizmo_block(key, context, hm, ok, why=None):
+def gizmo_block(key, context, hm, ok, why=None, anchors=None):
     """the Transform block, closed by default; `why`: the reason the selection cannot move, in the "i" of its header"""
     say = ('The gizmo and G / R / S work with the HairMesh tool active (Shift+Alt+H), in Select.' if not is_active(context) else
            why or 'The gizmo and G / R / S act on the selection: anchors, curves, walls or a group.' if not ok else
@@ -1257,6 +1257,14 @@ def gizmo_block(key, context, hm, ok, why=None):
     icons_, locks = gizmo_rows(context, hm, ok)
     modes = [it for it in icons_[:3]]
     rows = [[buttons(context, modes, *(it for it in icons_[3:] if it[0] != 'sep'))], [buttons(context, locks)]]   # (G12, G14: the modes a family, the axes and Duplicate apart; the locks X Y Z a family, at the width of their texts)
+    if anchors:
+        editable = anchors[-1].att is None
+        rows.extend([[GAP], [field('Position', ('prop', 'anchor_space', ''))]])
+        rows.extend([field(axis, ('prop', 'anchor_' + axis.lower(), '', {'enabled': editable}))] for axis in 'XYZ')
+        if not editable:
+            rows.append([text('Last anchor is attached')])
+        elif any(a.att is not None for a in anchors):
+            rows.append([text('Attached anchors follow their curves')])
     return block(key, 'Transform', 'EMPTY_ARROWS', rows, False, say)
 
 
@@ -2289,7 +2297,7 @@ def anchor_rows(context, P, anchors):
     rb = ops_rib.anchor_block(context, P, select.load(hm).prune(P))  # (1.1f: Flat Lock at the Anchor)
     if rb is not None:
         rows.append(rb)
-    rows.append(gizmo_block('anchor_transform', context, hm, True))
+    rows.append(gizmo_block('anchor_transform', context, hm, True, anchors=anchors))
     return align_fields(rows)
 
 

@@ -112,6 +112,17 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
 
 **Drag on Head** (Viewport tab) makes dragged anchors follow the head surface all the time.
 
+### Anchor position (unofficial fork)
+
+Select anchors and open **Selection → Anchors → Transform** in the HairMesh menu or N sidebar.
+**X / Y / Z** show the last selected anchor in Blender units. Choose **World** for scene coordinates or
+**Root Local** for coordinates relative to the HairMesh root, before its scale, rotation and translation.
+The gizmo's Local Axes and axis locks only affect the gizmo.
+
+Enter an absolute coordinate to move all selected free anchors by the same offset. Shared anchors move once.
+Attached anchors follow their supporting curves. If the last selected anchor is attached, the fields are
+read-only. Select a free anchor last to edit the selection. World edits require an invertible root transform.
+
 ### The gizmo
 
 Press **W** for the Move gizmo on the selection. The **Gizmo** menu (bottom right of the Shift+RMB pie, when the
