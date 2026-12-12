@@ -769,6 +769,24 @@ def sync_rows(hm, P):
             hm.xrows.add().xid = xid
 
 
+def _anchor_coordinate(axis):
+    from . import anchorcoords, select
+
+    def get(self):
+        root, P, sel = _current()
+        anchors = select.anchors_of(P, sel) if P is not None else []
+        xyz = anchorcoords.position(root, anchors[-1], self.anchor_space) if anchors else None
+        return xyz[axis] if xyz is not None else 0.0
+
+    def set(self, value):
+        root, P, sel = _current()
+        if P is not None and anchorcoords.set_axis(root, P, select.anchors_of(P, sel), self.anchor_space, axis, value):
+            _after_set(root, P)
+
+    return FloatProperty(name='XYZ'[axis], description='Absolute coordinate of the last anchor in Blender units. All selected free anchors move by the same offset',
+                         precision=6, step=1, options={'SKIP_SAVE'}, get=get, set=set)
+
+
 class HairMeshSceneProps(PropertyGroup):
     subtool: EnumProperty(name='Sub-tool', items=SUBTOOLS, default='SELECT', update=_leave_pencil, get_transform=_known_subtool)
     cut_mode: EnumProperty(name='Scissors', items=CUT_MODES, default='CURVE', update=_redraw)   # (switched by hairmesh.set_cut_mode: the NURBS mode may start on the selected wall)
@@ -808,6 +826,12 @@ class HairMeshSceneProps(PropertyGroup):
     gizmo_mode: EnumProperty(name='Gizmo', description='The gizmo on the selected anchors (Select sub-tool)', items=(
         ('NONE', 'Off', 'No gizmo on the selected anchors'), ('TRANSLATE', 'Move', 'Arrows: move the selected anchors'),
         ('ROTATE', 'Rotate', 'Rings: turn the selected anchors about their median point'), ('SCALE', 'Scale', 'Boxes: scale the selected anchors about their median point')), default='NONE', update=_redraw)
+    anchor_space: EnumProperty(name='Position Space', items=(
+        ('WORLD', 'World', 'Blender world coordinates'), ('LOCAL', 'Root Local', 'Coordinates relative to the HairMesh root, independent of the curve gizmo')),
+        default='WORLD', update=_redraw)
+    anchor_x: _anchor_coordinate(0)
+    anchor_y: _anchor_coordinate(1)
+    anchor_z: _anchor_coordinate(2)
     gizmo_space: EnumProperty(name='Gizmo Axes', items=(('WORLD', 'World', 'The axes of the world'), ('LOCAL', 'Local', "The axes of the last anchor's curve and its groups")), default='WORLD', update=_redraw)
     gizmo_lock_x: BoolProperty(name='Lock X', description='The gizmo never moves the anchors along X (its X handles hide)', default=False, update=_redraw)
     gizmo_lock_y: BoolProperty(name='Lock Y', description='The gizmo never moves the anchors along Y (its Y handles hide)', default=False, update=_redraw)
