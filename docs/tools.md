@@ -597,6 +597,12 @@ why.
   anchor of a selected curve does the same.
 - **Rotate Junction**: for a junction with three or more directions. Pick the curve that passes smoothly through it;
   the others leave along its tangent. **Automatic** goes back to the automatic tangents.
+  Choose **Junction Preview** to start at the current setting and scroll the wheel over the 3D View to try
+  each distinct pair and Automatic. Cyan marks the smooth pair, orange the other branches. Automatic shows
+  all branches in orange. The live mesh follows each choice. Click or press Enter to keep it in one undo
+  step. Press Esc or right-click to cancel. The original menu choices still apply immediately.
+  Preview only highlights open curves that use the junction tangent. It needs two eligible directions.
+  If a previous choice includes a closed direction, preview starts at Automatic. Cancel restores that choice.
 - **Detach from the Connector**: for an anchor attached to a crown connector.
 - **Zip the Curves**: only when two or more curves run through the last selected anchor on one side of it. Pick
   **Above the Anchor** or **Below the Anchor** (with how many curves; a side with fewer than two is dimmed), then
