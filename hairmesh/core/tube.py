@@ -80,6 +80,7 @@ BUILTIN_PROFILES = [
     ['Triangle', [[-1, -0.35], [1, -0.35], [0, 0.5]]],
     ['Circle', [[math.cos(k * math.pi / 4 - math.pi / 2), math.sin(k * math.pi / 4 - math.pi / 2)] for k in range(8)]],
     ['Half circle', [[math.cos(k * math.pi / 5), math.sin(k * math.pi / 5) * 0.8 - 0.35] for k in range(6)]],
+    ['Diamond', [[-1, 0], [0, -0.35], [1, 0], [0, 0.35]]],
 ]
 
 

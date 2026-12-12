@@ -355,6 +355,14 @@ On the Profile page, pick a preset and click **Apply** (**Apply to N Curves** wi
 the profile along the selected curves, and each gets a Profile modifier. The icons beside the preset menu are **Edit
 Profile**, **Save Preset...** (kept in the add-on preferences) and **Delete Preset**.
 
+Choose **Diamond** for a flat, four-point strand with a central ridge. Its thickness is 35% of its width
+before the modifier's Radius and Rotation are applied. Use **Apply** to sweep it along the selected curves.
+
+If you already saved a preset named Diamond, the menu distinguishes **Diamond (User)** and
+**Diamond (Built-in)**. Existing files keep using the saved user preset. A missing user preset falls
+back to Quad. Selecting the built-in stores a separate choice that follows the file across computers.
+To customize the built-in, save a copy under a different name.
+
 The sheet of a Profile modifier has:
 
 - **Start**, **Middle** and **End**, each with **Radius** and **Rotation**. **= Start Profile** and **= Middle
