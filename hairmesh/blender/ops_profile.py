@@ -17,6 +17,7 @@ from . import deferred, live, owner, prefs, select, session
 from .coords import f32, field_same
 from .props import add_unit_twins, measure
 
+PROFILE_CLIP = [None]                                              # independent Start/Middle/End clipboard
 CLIP = [None]                                                       # modClip (10077): the copied modifier, for the session
 EDITED = '__edited__'                                               # the preset menu's "— edited —" (the panel's profile changed by hand: 4.6b; an empty identifier is a separator)
 APPLY_TIP = '\n'.join(('Draw a curve (2), select it, press Apply.',
@@ -367,13 +368,28 @@ class HAIRMESH_OT_copy_modifier(bpy.types.Operator):
     bl_label = 'Copy Modifier'
     bl_options = {'REGISTER', 'INTERNAL'}
 
+    profile_only: BoolProperty(name='Profile Only', default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.profile_only:
+            return 'Copy only the Start, Middle and End cross-sections to the profile clipboard'
+        return 'Copy the profile and all modifier settings to the modifier clipboard'
+
     @classmethod
     def poll(cls, context):
         return _tube_poll(cls, context)
 
     def execute(self, context):
         _root, _P, t = selected_tube(context)
-        CLIP[0], msg = MOD.copyModifier(t)
+        if self.profile_only:
+            clip, msg = MOD.copyProfile(t)
+            if clip is None:
+                self.report({'WARNING'}, msg)
+                return {'CANCELLED'}
+            PROFILE_CLIP[0] = clip
+        else:
+            CLIP[0], msg = MOD.copyModifier(t)
         self.report({'INFO'}, msg)
         select.redraw(context)
         return {'FINISHED'}
@@ -385,12 +401,22 @@ class HAIRMESH_OT_paste_modifier(bpy.types.Operator):
     bl_label = 'Paste Modifier'
     bl_options = {'REGISTER', 'UNDO'}
 
+    profile_only: BoolProperty(name='Profile Only', default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.profile_only:
+            if PROFILE_CLIP[0] is None:
+                return 'Use Copy Profile first'
+            return 'Paste Start, Middle and End cross-sections. Keep radius, rotation, tip and loop settings on each target'
+        return MOD.NOTHING_COPIED if CLIP[0] is None else 'Replace both the profile and modifier settings'
+
     @classmethod
     def poll(cls, context):
         if not _poll(context):
             return False
-        if CLIP[0] is None:
-            cls.poll_message_set(MOD.NOTHING_COPIED)
+        if CLIP[0] is None and PROFILE_CLIP[0] is None:
+            cls.poll_message_set('Use Copy Modifier or Copy Profile first')
             return False
         if not _targets(context):
             cls.poll_message_set(MOD.NO_CURVES)
@@ -398,9 +424,14 @@ class HAIRMESH_OT_paste_modifier(bpy.types.Operator):
         return True
 
     def execute(self, context):
+        clip = PROFILE_CLIP[0] if self.profile_only else CLIP[0]
+        if clip is None:
+            self.report({'INFO'}, 'Use Copy Profile first' if self.profile_only else MOD.NOTHING_COPIED)
+            return {'CANCELLED'}
         root, P, sel = select.current(context)
         CM.rebuild_dirty(P)
-        made, msg = MOD.pasteModifier(P, sel.items, CLIP[0])
+        paste = MOD.pasteProfile if self.profile_only else MOD.pasteModifier
+        made, msg = paste(P, sel.items, clip)
         if made is None:
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
@@ -497,7 +528,7 @@ def tube_rows(context, P, t, room):
     """the sheet of a Profile modifier (tubeProps 10493): its curve, the three parts (radius, rotation; the profile
     editor is 4.6b), Collapse the tip and its length, Convert, Auto radius, Copy / Paste"""
     from .props import measure
-    from .tool import GAP, align_fields, block, buttons, field, group_label, why_item
+    from .tool import GAP, align_fields, block, button_rows, buttons, field, group_label, why_item
     c = P.items.get(t.src)
     from .tool import named_on
     rows = [[('label', named_on(t.name, c.name if c else 'a deleted curve'), 'MOD_SCREW')],
@@ -521,7 +552,11 @@ def tube_rows(context, P, t, room):
                              ('op', 'hairmesh.profile_editor', '', 'CURVE_BEZCIRCLE', {'target': 'TUBE'}, {'list_text': 'Edit Profiles'}),
                              ('op', 'hairmesh.tube_auto_radius', '', 'FULLSCREEN_ENTER', {}, {'list_text': 'Auto Radius'}),
                              [('op', 'hairmesh.copy_modifier', '', 'COPYDOWN', {}, {'list_text': 'Copy Modifier'}),
-                              ('op', 'hairmesh.paste_modifier', '', 'PASTEDOWN', {}, {'list_text': 'Paste Modifier'})])]]
+                              ('op', 'hairmesh.paste_modifier', '', 'PASTEDOWN', {}, {'list_text': 'Paste Modifier', 'enabled': CLIP[0] is not None})])]]
+    rows += button_rows(context, [
+        ('op', 'hairmesh.copy_modifier', 'Copy Profile', 'COPYDOWN', {'profile_only': True}),
+        ('op', 'hairmesh.paste_modifier', 'Paste Profile', 'PASTEDOWN', {'profile_only': True}, {'enabled': PROFILE_CLIP[0] is not None}),
+    ], room)
     return align_fields(rows)
 
 
@@ -544,12 +579,13 @@ def _inherit_from(P, t):
 def tube_pie_items(context, P, t):
     """the Shift+RMB pie with a Profile modifier the last selected item: its curve (derived: a selection no click on
     the surface gives), Convert, Delete, the radii in the box, Edit Profiles, Copy / Paste, the HairMesh Menu"""
-    from .tool import MENU_OP, pie_box
+    from .tool import MENU_OP, pie_box, pie_slot
     return [('op', 'hairmesh.select', 'Its Curve', 'CURVE_DATA', {'curve': t.src}), ('op', 'hairmesh.convert_tube', 'Convert to Curves & Walls', 'OUTLINER_OB_SURFACE', {}),
             ('op', 'hairmesh.delete_selected', 'Delete Modifier', 'X', {'keep_shape': False}),
             pie_box(('prop', measure(P, 'tube_r0'), 'Start Radius'), ('prop', measure(P, 'tube_r1'), 'Middle Radius'), ('prop', measure(P, 'tube_r2'), 'End Radius')),
             ('op', 'hairmesh.profile_editor', 'Edit Profiles', 'CURVE_BEZCIRCLE', {'target': 'TUBE'}), MENU_OP,
-            ('op', 'hairmesh.copy_modifier', 'Copy Modifier', 'COPYDOWN', {}), ('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {})]
+            ('op', 'hairmesh.copy_modifier', 'Copy Modifier', 'COPYDOWN', {}),
+            pie_slot(('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {}, {'enabled': CLIP[0] is not None}))]
 
 
 CLASSES = (HairMeshProfileProps, HairMeshTubeProps, HAIRMESH_OT_apply_modifier, HAIRMESH_OT_save_profile_preset, HAIRMESH_OT_delete_profile_preset,
