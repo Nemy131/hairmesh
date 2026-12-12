@@ -134,6 +134,24 @@ select it last and choose **Last Selected**. The reference values are sampled be
 For a symmetry seam, use **Snap to Plane** in this block. It uses the group's mirror plane independently
 of the position space and alignment target. The same command remains available in the anchor pie.
 
+### Align anchors to a curve (unofficial fork)
+
+Select anchors in the order you want them placed. In **Selection > Anchors > Transform**, open
+**Choose Alignment Curve** and pick a visible HairMesh curve by name and ID. The menu uses ordinary
+curves, including closed ones. Guide items and disc rings cannot serve as the reference.
+The menu follows the group's **Curves & Anchors** display mode and the current selection. If the
+reference disappears in **Auto** or **Hide**, switch the group to **Show** before aligning.
+
+- **Project** moves each eligible anchor to the nearest point on the reference.
+- **Even Spacing** needs at least two eligible anchors. It follows selection order along the curve by
+  arc length, including both ends on an open curve. A closed curve uses its start only once.
+
+Both operations use **Root Local** distances regardless of the Position setting. The reference curve's
+own anchors, attached anchors and disc ring anchors are skipped. Points that drive the reference through
+attachments or shared tangents also stay in place. Shared anchors move once and stay shared.
+The choice belongs to the current project in memory. Choose again after reopening the file or when
+Undo replaces the project. Moving the anchors is a single undo step.
+
 ### The gizmo
 
 Press **W** for the Move gizmo on the selection. The **Gizmo** menu (bottom right of the Shift+RMB pie, when the
