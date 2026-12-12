@@ -52,28 +52,59 @@ def selected_tube(context):
 _ITEMS = []                                                         # (kept alive: Blender reads the strings of a dynamic enum later)
 
 
+# Saved user names are stripped by Save Preset. A trailing space reserves a
+# distinct .blend key without changing old files or the profile editor's undo format.
+BUILTIN_DIAMOND = 'builtin:Diamond '
+DIAMOND_NUMBER = 1_000_000_000  # the old user numbers still start at 6
+
+
+def _diamond_identifier(users):
+    names = {p['name'] for p in users}
+    key = 'Diamond'
+    if key in names:
+        key = '__builtin_diamond__'
+        while key in names:
+            key += '_'
+    return key
+
+
 def _preset_items(self, context):
+    users = prefs.user_profiles(context)
+    diamond = _diamond_identifier(users)
     items = [(EDITED, '— Edited —', 'Custom profile edited in the viewport', 'CURVE_BEZCIRCLE', 0)]
-    items += [(n, n.title(), 'A built-in preset', 'MESH_DATA', i + 1) for i, (n, _p) in enumerate(TB.BUILTIN_PROFILES)]
-    base = len(items)
-    items += [(p['name'], p['name'], 'A saved preset (the add-on preferences)', 'USER', base + i) for i, p in enumerate(prefs.user_profiles(context))]
+    for n, _points in TB.BUILTIN_PROFILES:
+        if n == 'Diamond':
+            label = 'Diamond (Built-in)' if diamond != n else n
+            items.append((diamond, label, 'A flat four-point cross-section with a central ridge', 'MESH_DATA', DIAMOND_NUMBER))
+        else:
+            items.append((n, n.title(), 'A built-in preset', 'MESH_DATA', len(items)))
+    base = len(items) - 1  # Diamond has its own number, outside the existing sequence.
+    for i, preset in enumerate(users):
+        name = preset['name']
+        label = 'Diamond (User)' if name == 'Diamond' else name
+        items.append((name, label, 'A saved preset (the add-on preferences)', 'USER', base + i))
     _ITEMS[:] = items
     return _ITEMS
 
 
 def _names(context):
-    """the identifiers in the menu's order (the enum numbers are their indices) — read without rebuilding _ITEMS, whose
-    strings Blender may still hold (the dynamic enum's known crash)"""
-    return [EDITED, *(n for n, _p in TB.BUILTIN_PROFILES), *(p['name'] for p in prefs.user_profiles(context))]
+    """Stored keys in legacy numeric order. Never rebuild _ITEMS while Blender reads it."""
+    return [EDITED, *(n for n, _p in TB.BUILTIN_PROFILES if n != 'Diamond'),
+            *(p['name'] for p in prefs.user_profiles(context))]
 
 
 def _get_preset(self):
-    names = _names(bpy.context)
     name = self.get('preset_name', 'Quad')
+    if name == BUILTIN_DIAMOND:
+        return DIAMOND_NUMBER
+    names = _names(bpy.context)
     return names.index(name) if name in names else 1                # (a preset deleted meanwhile: Quad)
 
 
 def _set_preset(self, v):
+    if v == DIAMOND_NUMBER:
+        self['preset_name'] = BUILTIN_DIAMOND
+        return
     names = _names(bpy.context)
     if 0 <= v < len(names):
         self['preset_name'] = names[v]
@@ -96,6 +127,13 @@ def panel_profile(context):
     import json
     pp = context.scene.hairmesh_profile
     name = pp.get('preset_name', 'Quad')
+    if name == BUILTIN_DIAMOND:
+        return TB.builtinProfile('Diamond')
+    if name == 'Diamond':
+        # A pre-Diamond file can only mean the saved user profile. On a PC
+        # without it, fall back to Quad as for any missing user preset.
+        user = next((p for p in prefs.user_profiles(context) if p['name'] == name), None)
+        return [list(q) for q in user['pts']] if user else TB.builtinProfile('Quad')
     if name == EDITED and pp.get('edited'):
         try:
             pts = json.loads(pp['edited'])
@@ -220,17 +258,25 @@ class HAIRMESH_OT_save_profile_preset(bpy.types.Operator):
 
     def invoke(self, context, event):
         cur = context.scene.hairmesh_profile.get('preset_name', '')
-        self.name = cur if cur and TB.builtinProfile(cur) is None else 'My profile'
+        self.name = cur if cur and cur not in (BUILTIN_DIAMOND, EDITED) and (
+            cur == 'Diamond' or TB.builtinProfile(cur) is None) else 'My profile'
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         name = self.name.strip()
         if not name:
             return {'CANCELLED'}
-        if TB.builtinProfile(name) is not None:
+        users = prefs.user_profiles(context)
+        cur = context.scene.hairmesh_profile.get('preset_name')
+        if cur == BUILTIN_DIAMOND and any(p['name'] == name for p in users):
+            self.report({'WARNING'}, 'Choose a new name to save a copy of the built-in Diamond')
+            return {'CANCELLED'}
+        existing_diamond = (name == 'Diamond' and cur == name
+                            and any(p['name'] == name for p in users))
+        if TB.builtinProfile(name) is not None and not existing_diamond:
             self.report({'WARNING'}, 'That name belongs to a built-in preset')   # (6950)
             return {'CANCELLED'}
-        lst = [p for p in prefs.user_profiles(context) if p['name'] != name]
+        lst = [p for p in users if p['name'] != name]
         lst.append({'name': name, 'pts': [list(q) for q in panel_profile(context)]})
         prefs.save_user_profiles(lst, context)
         context.scene.hairmesh_profile['preset_name'] = name
@@ -250,13 +296,15 @@ class HAIRMESH_OT_delete_profile_preset(bpy.types.Operator):
         if not owner.visible(context):
             return False
         name = context.scene.hairmesh_profile.get('preset_name', 'Quad')
-        if not any(p['name'] == name for p in prefs.user_profiles(context)):
+        if name == BUILTIN_DIAMOND or not any(p['name'] == name for p in prefs.user_profiles(context)):
             cls.poll_message_set('Pick a saved preset to delete (the built-in presets stay)')   # (6957)
             return False
         return True
 
     def execute(self, context):
         name = context.scene.hairmesh_profile.get('preset_name', 'Quad')
+        if name == BUILTIN_DIAMOND:
+            return {'CANCELLED'}
         import json
         pts = panel_profile(context)
         prefs.save_user_profiles([p for p in prefs.user_profiles(context) if p['name'] != name], context)
