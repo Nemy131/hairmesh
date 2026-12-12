@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.0+fork.19 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.18 and were checked only in Blender 5.3.0. See the [tool guide](docs/tools.md)
+for the full controls.
+
+- **Anchor Transform.** Enter an absolute X, Y or Z in World or Root Local space. Selected free anchors move
+  by the same offset. The fields are read-only when the last selected anchor is attached.
+- **Align Anchors.** Choose Last Selected, Average, Minimum or Maximum and click an axis in Transform.
+  Attached anchors count toward the target and follow their curves. Shared anchors move once.
+- **Junction Preview.** In Rotate Junction, scroll through Automatic and pairs of eligible open directions.
+  Cyan marks the smooth pair on the live preview. Click or press Enter to keep it, or Esc to cancel.
+- **Check Topology.** Inspect visible Live meshes for seam gaps, inconsistent winding, bad joins, distorted
+  quads, possible overlaps and mirror mismatches. Open edges are counted separately. Overlap checks cover
+  coincident faces and coplanar convex overlaps. Click a result to frame its sources. Recheck after edits.
+- **Relax Brush.** Enable Relax (Pin Boundaries) on Even Loops to reuse its mask. Paint to redistribute
+  interior loops with all four wall borders and division counts fixed. Esc cancels the current stroke.
+- **Brush Mirror warnings.** With overlays on, hover before painting. An orange X marks a missing partner.
+  A magenta diamond warns that a hidden partner will move. A square marks that partner when in view.
+- **Copy Profile / Paste Profile.** Transfer Start, Middle and End sections for this session. Existing
+  modifiers keep Radius, Rotation, tip settings and Loop Step. New modifiers use the usual Apply defaults.
+- **Choose Alignment Curve.** Project anchors or use Even Spacing in selection order along a visible HairMesh
+  curve. Both use Root Local distances and skip attached anchors and points that drive the reference.
+  Choose the curve again after reopening the file.
+- **Diamond.** Apply a four-point profile with a central ridge and a thickness of 35% of its width.
+  A saved Diamond preset remains available separately from the built-in shape.
+- **Wall presets.** Save settings from the last selected wall in the current scene and apply them to selected
+  walls. Each wall keeps its curves, group and type. Junction fade transfers only between junction walls.
+
 ## 1.2.0+fork.18 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.17 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

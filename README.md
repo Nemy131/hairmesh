@@ -43,6 +43,22 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **Dome preview** (fork.7): before the click, the dome it would make is drawn under the pointer (its curves and rim),
   following the Crown page's Radius, Height, Curves and Symmetric.
 
+### Editing tools in 1.2.0+fork.19
+
+- **Anchor Transform** shows the last selected anchor in World or Root Local space. Type a coordinate to
+  move the selection, or use **Align X / Y / Z** to line up free anchors. **Choose Alignment Curve** lets
+  you project them onto a HairMesh curve or space them evenly along it.
+- In **Rotate Junction**, start **Junction Preview** and scroll through smooth pairs. **Check Topology**
+  highlights issues on visible Live meshes. Click a result to frame the area and select its sources.
+- **Relax Brush** evens out interior loops while keeping wall borders fixed. With **Brush Mirror** and
+  overlays on, hover before painting to see missing or hidden mirror partners.
+- **Copy Profile** and **Paste Profile** transfer cross-sections while preserving strand settings.
+  Try **Diamond** for a ridged strand. Use **Save Wall Preset** and **Apply Wall Preset** to reuse
+  wall settings across a scene.
+
+See the [tool guide](docs/tools.md) for controls and the [changelog](CHANGELOG.md) for limits.
+These additions were checked only in Blender 5.3.0.
+
 ## Installing
 
 The fork needs Blender 5.1 or newer (its own tests ran on Blender 5.3). It publishes no release files, so you build
@@ -81,11 +97,9 @@ project: its author does not support this fork.
 
 ## Documentation
 
-The pages under [`docs/`](docs/) are the original HairMesh documentation. Earlier fork versions added short notes
-and shortcut rows to a few of them (marked "(Fork:)" or "Unofficial fork" where they describe a fork feature);
-otherwise they are as the original wrote them, so their links and instructions (for example on updates) point to the
-original project. What the fork changes is described in
-[CHANGELOG.md](CHANGELOG.md).
+The pages under [`docs/`](docs/) include the original HairMesh documentation and additions for this fork.
+Some links and update instructions still refer to the original project. Follow [Installing](#installing)
+above for this fork.
 
 ## Credits
 
@@ -96,6 +110,6 @@ HairMesh itself is the work of **Riel**. See [CREDITS.md](CREDITS.md) for the fu
 
 - Code: GPL-3.0-or-later, see [LICENSE](LICENSE).
 - Documentation and media: see [ASSETS-LICENSE.md](ASSETS-LICENSE.md). This README is the fork maintainer's own text
-  (see the fork note there); the pages under `docs/` are the original's, with the earlier fork versions' additions.
+  (see the fork note there); the pages under `docs/` are the original's, with additions from this fork.
 - Name and logo: see [TRADEMARKS.md](TRADEMARKS.md). The fork does not use the HairMesh logo; it shows Blender's
   built-in icons instead.
