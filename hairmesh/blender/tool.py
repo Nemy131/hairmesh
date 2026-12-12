@@ -1249,7 +1249,7 @@ def gizmo_rows(context, hm, ok):
     return [[*gz, ('sep',), space, dup], locks]
 
 
-def gizmo_block(key, context, hm, ok, why=None, anchors=None):
+def gizmo_block(key, context, hm, ok, why=None, anchors=None, snap=None):
     """the Transform block, closed by default; `why`: the reason the selection cannot move, in the "i" of its header"""
     say = ('The gizmo and G / R / S work with the HairMesh tool active (Shift+Alt+H), in Select.' if not is_active(context) else
            why or 'The gizmo and G / R / S act on the selection: anchors, curves, walls or a group.' if not ok else
@@ -1265,6 +1265,13 @@ def gizmo_block(key, context, hm, ok, why=None, anchors=None):
             rows.append([text('Last anchor is attached')])
         elif any(a.att is not None for a in anchors):
             rows.append([text('Attached anchors follow their curves')])
+        if len(anchors) >= 2:
+            rows.extend([[GAP], [field('Align To', ('prop', 'anchor_align_mode', ''))]])
+            axes = [('op', 'hairmesh.align_anchors', 'Align ' + axis, 'NONE',
+                     {'axis': axis, 'mode': hm.anchor_align_mode}, {'enabled': any(a.att is None for a in anchors)}) for axis in 'XYZ']
+            rows.append([buttons(context, axes)])
+        if snap is not None:
+            rows.append([buttons(context, snap)])
     return block(key, 'Transform', 'EMPTY_ARROWS', rows, False, say)
 
 
@@ -2291,13 +2298,16 @@ def anchor_rows(context, P, anchors):
     rows = [[a['label']], [buttons(context, a['delete_s'], a['keep_s'])],
             block('anchor_shape', 'Shape', 'SMOOTHCURVE', shape, True, a['smooth_why'])]
     more = ops_weld.anchor_more_items_short(P, anchors)
+    snap = next((it for it in more if it[0] == 'op' and it[1] == 'hairmesh.snap_mirror_plane'), None)
+    if snap is not None:
+        more.remove(snap)
     if more:
         rows.append(block('anchor_weld', 'Weld / Split / Curves', 'DECORATE_KEYFRAME', button_rows(context, more, ROOM - BOX_PAD)))
     from . import ops_rib
     rb = ops_rib.anchor_block(context, P, select.load(hm).prune(P))  # (1.1f: Flat Lock at the Anchor)
     if rb is not None:
         rows.append(rb)
-    rows.append(gizmo_block('anchor_transform', context, hm, True, anchors=anchors))
+    rows.append(gizmo_block('anchor_transform', context, hm, True, anchors=anchors, snap=snap))
     return align_fields(rows)
 
 

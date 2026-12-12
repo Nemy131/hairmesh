@@ -7,7 +7,7 @@ from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatPrope
 from bpy.types import PropertyGroup
 
 from ..core import groups as G
-from . import slow
+from . import anchorcoords, slow
 from .coords import LENGTH_PRECISION, LENGTH_UNITS, f32, field_same, length_text as coords_length_text, root_scale
 
 # every sub-tool of the WorkSpaceTool (the original's S.tool: 'cursor' = select, 'draw', 'scissors', 'guide', 'crown';
@@ -770,7 +770,7 @@ def sync_rows(hm, P):
 
 
 def _anchor_coordinate(axis):
-    from . import anchorcoords, select
+    from . import select
 
     def get(self):
         root, P, sel = _current()
@@ -829,6 +829,7 @@ class HairMeshSceneProps(PropertyGroup):
     anchor_space: EnumProperty(name='Position Space', items=(
         ('WORLD', 'World', 'Blender world coordinates'), ('LOCAL', 'Root Local', 'Coordinates relative to the HairMesh root, independent of the curve gizmo')),
         default='WORLD', update=_redraw)
+    anchor_align_mode: EnumProperty(name='Align To', items=anchorcoords.ALIGN_MODES, default='LAST', update=_redraw)
     anchor_x: _anchor_coordinate(0)
     anchor_y: _anchor_coordinate(1)
     anchor_z: _anchor_coordinate(2)
