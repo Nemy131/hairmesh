@@ -1141,7 +1141,7 @@ def named(item):
     """an icon-only 'op' item with its long text (the 'list_text' it carries, else long_name), keeping whether it is
     dimmed or pressed: the list menu's form, and a stacked row's (draw_rows: a row of its own has room for the name)"""
     opts = item[5] if len(item) > 5 else {}
-    keep = {k: opts[k] for k in ('active', 'depress') if k in opts and opts[k] is (False if k == 'active' else True)}
+    keep = {k: opts[k] for k in ('active', 'enabled', 'depress') if k in opts and opts[k] is (k == 'depress')}
     return (item[0], item[1], opts.get('list_text') or long_name(item), item[3], item[4], *([keep] if keep else []))
 
 
@@ -2221,9 +2221,14 @@ def curve_rows(context, P, cs, room=ROOM):
         rows.append(block('curve_walls_rib', 'Walls', 'MOD_LATTICE', walls, False) if rib else block('curve_walls', 'Walls', 'MOD_LATTICE', walls))
     why = gizmo_why(context, P)
     rows.append(gizmo_block('curve_transform', context, hm, why is None, why))   # 3.8d: the curves move as items (gizmoTargets 4575)
-    from .ops_profile import CLIP
-    if CLIP[0] is not None and not c['ring']:                       # (4.6: the curve panel's "Paste modifier" when one is copied and the curve is no ring, 12682)
-        rows.append([buttons(context, ('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {}))])
+    from .ops_profile import CLIP, PROFILE_CLIP
+    if not c['ring']:
+        pastes = []
+        if CLIP[0] is not None:
+            pastes.append(('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {}))
+        if PROFILE_CLIP[0] is not None:
+            pastes.append(('op', 'hairmesh.paste_modifier', 'Paste Profile', 'PASTEDOWN', {'profile_only': True}))
+        rows += button_rows(context, pastes, room)
     return align_fields(rows)
 
 

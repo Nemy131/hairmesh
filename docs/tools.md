@@ -345,6 +345,10 @@ The sheet of a Profile modifier has:
 - **Auto Radius**: sets the radius from the width of the existing locks (or the curve length);
 - **Copy Modifier** and **Paste Modifier**: the paste puts the copied profile and settings on the selected curves (a
   curve without a modifier gets one). **Paste Modifier** is also on the sheet of a curve while one is copied;
+- **Copy Profile** copies just the Start, Middle and End cross-sections. Select one or more curves or Profile
+  modifiers and click **Paste Profile** on the curve or modifier sheet. Each existing modifier keeps its Radius,
+  Rotation, Collapse the Tip, Tip Length and Loop Step. Curves without a modifier use the defaults from **Apply**.
+  The profile and full modifier clipboards are independent and last for the session.
 - **Convert to Curves & Walls**: makes a curve along every corner of the profile and walls between them, and deletes
   the modifier and its source curve;
 - **Delete Modifier**, and in the pie **Its Curve**, which selects the source curve.
