@@ -7,6 +7,7 @@ import json
 import math
 import re
 import os
+import sys
 from typing import Any
 
 from . import model as M
@@ -80,6 +81,16 @@ def project_from_dict(P, name='project', strip=STRIP_KEYS, load=True):
     # ---- items, in file order (restore 1236-1257) ----
     for o in P['items']:
         proj.items[o['id']] = _item_from_dict(o, proj)
+
+    # Bind legacy closed sides before any insert or reversal can change the preferred arc.
+    for pt in proj.patches():
+        from .patches import _cycle, _run
+        for sd in pt.sides:
+            r = _run(proj, sd)
+            if r is not None and _cycle(r[0]) is not None:
+                sd['dir'] = 1 if r[2] > r[1] else -1
+            else:
+                sd.pop('dir', None)
 
     # ---- no head: the frame comes from the hair (loadProject 14394 calls fitToHair) ----
     if proj.head is None:
@@ -379,16 +390,18 @@ _PATCH_KNOWN = ('id', 'type', 'name', 'parent', 'visible', 'q', 'sides', 'rows',
 def _patch_from_dict(o, c):
     """fork.13: a Patch record: rows / cols whole numbers >= 1 (read as int), bulge a finite number (float), 3 or 4 sides
     each with c, a0, a1; anything else is a ProjectFormatError, as an unknown anchor of a curve is"""
+    from .patches import MAX_COUNT
+
     def num(k):
         v = o.get(k)
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not -sys.float_info.max <= v <= sys.float_info.max:
             raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, not a number')
         return v
     rc = {}
     for k in ('rows', 'cols'):
         v = num(k)
-        if v < 1 or v != int(v):
-            raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, not a whole number of 1 or more')
+        if not 1 <= v <= MAX_COUNT or v != int(v):
+            raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, expected a whole number from 1 to {MAX_COUNT}')
         rc[k] = int(v)
     sides = o.get('sides')
     if not isinstance(sides, list) or len(sides) not in (3, 4):
@@ -396,7 +409,9 @@ def _patch_from_dict(o, c):
     for sd in sides:
         if not isinstance(sd, dict) or any(sd.get(k) is None for k in ('c', 'a0', 'a1')):
             raise ProjectFormatError(f'patch {o["id"]}: a side without c / a0 / a1 ({sd!r})')
-    return M.Patch(**c, sides=[{'c': sd['c'], 'a0': sd['a0'], 'a1': sd['a1']} for sd in sides], rows=rc['rows'], cols=rc['cols'],
+        if 'dir' in sd and (type(sd['dir']) is not int or sd['dir'] not in (-1, 1)):
+            raise ProjectFormatError(f'patch {o["id"]}: invalid side direction')
+    return M.Patch(**c, sides=[{k: sd[k] for k in ('c', 'a0', 'a1', 'dir') if k in sd} for sd in sides], rows=rc['rows'], cols=rc['cols'],
                    bulge=float(num('bulge')), flip=bool(o.get('flip')), match=bool(o.get('match', True)))
 
 
@@ -552,8 +567,8 @@ def snapshot(proj, mesh_data=True):
         elif t == 'crown':
             o.update(part=it.part, low=it.low, p=dict(it.p))
         elif t == 'patch':                                          # fork.13 (core/patches.py)
-            o.update(sides=[{'c': sd['c'], 'a0': sd['a0'], 'a1': sd['a1']} for sd in it.sides], rows=it.rows, cols=it.cols, bulge=it.bulge, flip=bool(it.flip))
-            if not it.match:                                        # fork.17: the default keeps the old file byte for byte
+            o.update(sides=[dict(sd) for sd in it.sides], rows=it.rows, cols=it.cols, bulge=it.bulge, flip=bool(it.flip))
+            if not it.match:                                        # fork.18: the default keeps the old file byte for byte
                 o['match'] = False
             for k, v in it.raw.items():                             # (keys of a later version, as read; not a known one the item dropped, e.g. q)
                 if k not in _PATCH_KNOWN:

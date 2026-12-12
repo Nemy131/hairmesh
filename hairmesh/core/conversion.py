@@ -332,7 +332,7 @@ def patchSignature(P, pt):
     cache = {}
     digests = [_sample_digest(cache, c) if (c := P.items.get(sd['c'])) is not None and c.type == 'curve' else None for sd in pt.sides]
     sig = [pt.id, _j(pt.sides), pt.rows, pt.cols, repr(pt.bulge), bool(pt.flip), digests, P.S.center.toArray()]
-    if not pt.match:                                                # fork.17: keep the existing signature at the default
+    if not pt.match:                                                # fork.18: keep the existing signature at the default
         sig.append(['match', False])
     return sig
 

@@ -354,7 +354,7 @@ def _applyOne(P, g, later, pending, made=None):
         for pt in pts:
             if pt.sides and all(curveOnPlane(P, P.items.get(sd['c']), ax) for sd in pt.sides):
                 continue
-            sides = [{'c': imap.get(sd['c'], sd['c']), 'a0': aid_map.get(sd['a0'], sd['a0']), 'a1': aid_map.get(sd['a1'], sd['a1'])} for sd in pt.sides]
+            sides = [{**sd, 'c': imap.get(sd['c'], sd['c']), 'a0': aid_map.get(sd['a0'], sd['a0']), 'a1': aid_map.get(sd['a1'], sd['a1'])} for sd in pt.sides]
             cand = M.Patch(id=0, type='patch', name='', sides=sides, rows=pt.rows, cols=pt.cols, bulge=pt.bulge, flip=pt.flip, match=pt.match, dirty=True)
             if not validPatch(P, cand):
                 continue

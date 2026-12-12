@@ -9,7 +9,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from hairmesh.core import edit, hairmesh_io as IO, patches as PT, walls as WL   # noqa: E402
+from hairmesh.core import duplicate, edit, groups, hairmesh_io as IO, patches as PT, symmetry, walls as WL   # noqa: E402
 from hairmesh.core.js import js_round                               # noqa: E402
 from hairmesh.core.vec3 import V3                                   # noqa: E402
 
@@ -325,6 +325,58 @@ if ptB is not None:
 # a side forced the long way round is refused by the loop check
 fake = [{'c': ring.id, 'a0': R[1].id, 'a1': R[5].id}]
 check('닫힌 커브: 루프와 다른 방향의 변은 _followsLoop False', not PT._followsLoop(Pr, fake, (R[1].id, R[2].id, R[3].id, R[4].id, R[5].id, cm.id)))
+
+# fork.18: the selected arc must survive becoming the longer one, then reversal and reload.
+assert PT.toggleCorner(Pr, ptB, R[0].id)[0]
+legacy = IO.project_to_dict(Pr)
+for item in legacy['items']:
+    if item['type'] == 'patch':
+        for sd in item['sides']:
+            sd.pop('dir', None)
+Pr = IO.project_from_dict(legacy)
+ring = Pr.items[ring.id]
+ptB = Pr.items[ptB.id]
+ringSide = next(sd for sd in ptB.sides if sd['c'] == ring.id)
+extra = [edit.newAnchor(Pr, R[0].pos.clone().lerp(R[1].pos, t)) for t in (0.2, 0.4, 0.6, 0.8)]
+ring.anchors[1:1] = extra
+ring.dirty = True
+want = (R[5].id, R[0].id, *(a.id for a in extra), R[1].id)
+check('닫힌 커브: 구버전 로드 직후 삽입으로 길어진 호 유지', PT._runIds(*PT._run(Pr, ringSide)) == want)
+edit.reverseCurves(Pr, [ring])
+check('닫힌 커브: 뒤집기 후에도 같은 호', PT._runIds(*PT._run(Pr, ringSide)) == want and ringSide['dir'] == -1)
+Pr = IO.load_project_text(IO.project_file_text(Pr))
+ptB = Pr.items[ptB.id]
+ringSide = next(sd for sd in ptB.sides if sd['c'] == ring.id)
+check('닫힌 커브: 길어진 호 저장 후 복원', PT._runIds(*PT._run(Pr, ringSide)) == want)
+assert PT.toggleCorner(Pr, ptB, R[0].id)[0]
+assert PT.toggleCorner(Pr, ptB, R[0].id)[0]
+check('닫힌 커브: 코너 추가·제거 후에도 긴 호 유지', PT._runIds(*PT._run(Pr, ptB.sides[0])) == want)
+g = groups.createGroup(Pr, None, 'Closed arc')
+for it in [*Pr.curves(), ptB]:
+    Pr.roots.remove(it.id)
+    it.parent = g.id
+    g.children.append(it.id)
+for a in Pr.anchors.values():
+    a.pos.x += 3
+groups.setSym(Pr, g, on=True, axis='x')
+mg, _ = symmetry.applySymmetry(Pr, g)
+mirrored = next(pt for pt in Pr.patches() if pt.parent == mg.id)
+duplicate.duplicateSelection(Pr, [ptB.id], [])
+copied = next(pt for pt in Pr.patches() if pt not in (ptB, mirrored))
+for op, pt in [('대칭', mirrored), ('복제', copied)]:
+    sd = pt.sides[0]
+    check(f'닫힌 커브: {op} 후 긴 호 유지', sd['dir'] == -1 and len(PT._runIds(*PT._run(Pr, sd))) == len(want))
+
+for key, value in [('rows', PT.MAX_COUNT + 1), ('cols', 10 ** 400), ('bulge', float('nan')), ('dir', True)]:
+    raw = IO.project_to_dict(Pr)
+    item = next(it for it in raw['items'] if it['type'] == 'patch')
+    (item['sides'][0] if key == 'dir' else item)[key] = value
+    try:
+        IO.project_from_dict(raw)
+    except IO.ProjectFormatError:
+        check(f'파일의 비정상 {key} 거부', True)
+    else:
+        check(f'파일의 비정상 {key} 거부', False)
 
 bad = [n for ok, n in RESULTS if not ok]
 print(f'SUMMARY 통과 {len(RESULTS) - len(bad)} / 실패 {len(bad)}')

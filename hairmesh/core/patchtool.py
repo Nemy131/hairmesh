@@ -66,19 +66,42 @@ def action(event_type, value, shift=False, ctrl=False, alt=False):
     return 'other'                                                  # (review C1: any other key or click: swallowed over the viewport)
 
 
-def snapshot(pt):
-    """fork.17: deep copy of a patch's editable fields for Esc / cancel in edit mode"""
-    return {'sides': [dict(sd) for sd in pt.sides], 'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match}
+def snapshot(pt, P=None):
+    """fork.18: deep copy of a patch's editable fields for Esc / cancel in edit mode"""
+    snap = {'sides': [dict(sd) for sd in pt.sides], 'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match}
+    if P is not None:
+        snap['loop'] = patches.patchLoop(P, pt)
+    return snap
 
 
-def restore(P, pt, snap):
-    """fork.16: put a snapshot back on `pt`, mark it dirty, bump P.rev and refresh patches._RUNS"""
-    pt.sides = [dict(sd) for sd in snap['sides']]
-    pt.rows = snap['rows']
-    pt.cols = snap['cols']
-    pt.bulge = snap['bulge']
-    pt.flip = snap['flip']
-    pt.match = snap.get('match', True)
+def restore(P, pt, snap, preview=None):
+    """Undo the tool's edits while keeping changes made after its last preview."""
+    sides = [dict(sd) for sd in snap['sides']]
+    if preview is not None:
+        if snap['sides'] == preview['sides']:
+            sides = pt.sides  # the tool did not change the corners
+        else:
+            # Welding replaces ids in place, even at a temporarily removed corner.
+            before = preview.get('loop')
+            after = patches.patchLoop(P, pt)
+            if before and after and len(before[0]) == len(after[0]):
+                amap = dict(zip(before[0], after[0]))
+            elif len(pt.sides) == len(preview['sides']):
+                amap = {old['a0']: new['a0'] for old, new in zip(preview['sides'], pt.sides)}
+            else:
+                amap = {}
+            for sd in sides:
+                for key in ('a0', 'a1'):
+                    sd[key] = amap.get(sd[key], sd[key])
+    # Legacy callers have no preview. Never resurrect detached anchor references.
+    if sides is not pt.sides and any(patches._run(P, sd) is None for sd in sides):
+        sides = pt.sides
+    pt.sides = sides
+    for key in ('rows', 'cols', 'bulge', 'flip', 'match'):
+        if preview is None or getattr(pt, key) == preview[key]:
+            setattr(pt, key, snap.get(key, True))
+    if patches.countsError(len(sides), pt.rows, pt.cols):
+        pt.rows, pt.cols = patches.defaultCounts(P, sides)
     pt.dirty = True
     P.rev += 1
     patches._recordRuns(P, pt)
@@ -90,7 +113,7 @@ def apply(P, pt, act, fixed=()):
     (-1..1 in 0.05 steps, rounded to 4 decimals). At a limit nothing changes and None is returned."""
     tri = len(pt.sides) == 3
     if act in ('cols+', 'cols-'):
-        if 'cols' in fixed:                                         # fork.17: keep the stored count for when the side is free again
+        if 'cols' in fixed:                                         # fork.18: keep the stored count for when the side is free again
             return patches.MATCH_FIXED.format(what='Columns')
         step = 2 if tri else 1
         delta = step if act == 'cols+' else -step

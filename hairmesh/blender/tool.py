@@ -2240,17 +2240,17 @@ def patch_rows(context, P, pt, room=ROOM):
     Group and Delete, then the Patch block with Rows, Columns, Bulge, Flip, Match Walls and Edit Patch."""
     from . import live
     fixed = notes = ()
-    try:                                                            # fork.17: the sheet also draws before a live grid is available
+    try:                                                            # fork.18: the sheet also draws before a live grid is available
         root = session.find_root(context)
         if root is not None:
-            _, _, fixed, notes = live.patch_match_info(root, P, pt)
+            nrows, ncols, fixed, notes = live.patch_match_info(root, P, pt)
     except Exception:
         pass
     delete = ('op', 'hairmesh.delete_selected', 'Delete', 'X', {'keep_shape': False})
     label = ('label', f'{pt.name} ({len(pt.sides)} sides)', 'MESH_GRID')
     shape = [
-        [field('Rows (matched)' if 'rows' in fixed else 'Rows', ('prop', 'patch_rows', ''))],
-        [field('Columns (matched)' if 'cols' in fixed else 'Columns', ('prop', 'patch_cols', ''))],
+        [field('Rows (matched)', ('label', str(nrows), 'LOCKED')) if 'rows' in fixed else field('Rows', ('prop', 'patch_rows', ''))],
+        [field('Columns (matched)', ('label', str(ncols), 'LOCKED')) if 'cols' in fixed else field('Columns', ('prop', 'patch_cols', ''))],
         [field('Bulge', ('prop', 'patch_bulge', ''))],
         [field('Flip', ('prop', 'patch_flip', ''))],
         [field('Match Walls', ('prop', 'patch_match', ''))],

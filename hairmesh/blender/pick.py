@@ -286,9 +286,8 @@ def wall_meshes(root, P):
     the manual test of 15/10/2026, an addition of this port: the original cannot pick a hidden surface)."""
     from ..core.raycast import DoubleSide, TriMesh
     from . import live, session
-    g, _changed = live.grids(root, P)
+    g, rev = live.picking_grids(root, P)
     st = session.state(root, P)
-    rev = st.get('grid_rev') or {}
     cache = st.setdefault('pick_meshes', {})
     out = {}
     for sid, d in g.items():
@@ -445,8 +444,7 @@ def wall_soup(root, P):
     c = st.get('wall_soup')
     if c is not None and c[0] == (P.gen, P.rev, live.revision(root)):
         return c[1]
-    g, _changed = live.grids(root, P)
-    rev = st.get('grid_rev') or {}
+    g, rev = live.picking_grids(root, P)
     parts = st.setdefault('wall_soup_parts', {})                    # wall id -> (grid revision, tri_arrays): only the changed walls again
     for sid in [k for k in parts if k not in g]:
         del parts[sid]
