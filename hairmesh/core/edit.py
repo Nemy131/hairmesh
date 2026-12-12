@@ -996,6 +996,11 @@ def reverseCurves(P, cs):
     if not cs:
         return []
     ids = {c.id for c in cs}
+    for pt in P.patches():
+        for sd in pt.sides:
+            if sd['c'] in ids and 'dir' in sd:
+                sd['dir'] = -sd['dir']
+                pt.dirty = True
     for c in cs:
         c.anchors.reverse()
         for k, o in list(c.ovr.items()):

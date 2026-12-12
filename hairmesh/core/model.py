@@ -185,7 +185,7 @@ class Patch(Item):
     the curve); side[i].a1 is side[i + 1].a0, the last's a1 the first's a0. 4 sides: cols faces along sides 0 and 2,
     rows along sides 1 and 3. 3 sides: the apex is side 0's a1; rows faces along sides 0 and 1, cols along side 2
     (valid iff cols even, 2 <= cols < 2 * rows). bulge: the interior pushed along the patch normal (times the mean side
-    length); flip: the other winding. match (fork.17): sides along a wall of the same group take the wall's border
+    length); flip: the other winding. match (fork.18): sides along a wall of the same group take the wall's border
     vertices (patches.sideMatches)."""
     sides: list[dict] = field(default_factory=list)
     rows: int = 1

@@ -244,9 +244,13 @@ def _patch_prop(key, kind):
     as it was and live.notify says so. Bulge, a slider, saves once its drag ends (_after_slide, as the walls' Bulge);
     the others save at once (_after_set). Ignored while the Patch tool runs (review C1: the tool owns the patch then)."""
     def get(self):
-        _root, _P, pt = _patch()
+        root, P, pt = _patch()
         if pt is None:
             return False if kind == 'bool' else (0.0 if kind == 'float' else 0)
+        if kind == 'int' and pt.match:
+            from . import live
+            rows, cols, _, _ = live.patch_match_info(root, P, pt)
+            return rows if key == 'rows' else cols
         v = getattr(pt, key)
         if kind == 'bool':
             return bool(v)
@@ -271,6 +275,9 @@ def _patch_prop(key, kind):
             return
         bad = []
         for q in todo:
+            if kind == 'int' and q.match and key in live.patch_match_info(root, P, q)[2]:
+                bad.append(patches.MATCH_FIXED.format(what='Rows' if key == 'rows' else 'Columns'))
+                continue
             msg = patches.setPatchProp(P, q, key, val)
             if msg:
                 bad.append(msg)
@@ -446,13 +453,13 @@ def _sym_weld_dist_get(self):
 
 
 def _sym_weld_dist_set(self, v):
-    from ..core import convert as CV
-    _r, P, g = _group()
+    root, P, g = _group()
     if g is None:
         return
     if abs(v - _sym_weld_dist_get(self)) <= SAME_TOL * max(1.0, abs(v)):
         return
     G.setSym(P, g, weldDist=f32(v) if v > 0 else 0.0); G.panelsRendered(P, g.id)
+    _after_group(root, P)
 
 
 def _group_flag(what):
@@ -814,11 +821,11 @@ class HairMeshSceneProps(PropertyGroup):
     wall_b2on: BoolProperty(name='Second Surface', description='A second wall between the same two curves with its own settings — together they make a closed lock (e.g. triangular). Available when Bulge is not 0', get=_wall_prop('b2on', 'b2on')[0], set=_wall_prop('b2on', 'b2on')[1])
     wall_b2flip: BoolProperty(name='Second: Bulge to the Other Side', description='The second surface bulges to the other side', get=_wall_prop('b2flip', 'bool')[0], set=_wall_prop('b2flip', 'bool')[1])
     # fork.16: the Patch sheet (the last selected patch)
-    patch_rows: IntProperty(name='Rows', description='Quad rows of the patch (along sides 1 and 3 on a 4-sided patch; along sides 0 and 1 on a 3-sided patch). Applies to every selected patch; a 3-sided one the value does not suit is left as it was', min=1, soft_max=64, get=_patch_prop('rows', 'int')[0], set=_patch_prop('rows', 'int')[1])
-    patch_cols: IntProperty(name='Columns', description='Quad columns of the patch (along sides 0 and 2 on a 4-sided patch; along side 2 on a 3-sided patch, even and fewer than twice the rows). Applies to every selected patch; a 3-sided one the value does not suit is left as it was', min=1, soft_max=64, get=_patch_prop('cols', 'int')[0], set=_patch_prop('cols', 'int')[1])
+    patch_rows: IntProperty(name='Rows', description='Quad rows of the patch (along sides 1 and 3 on a 4-sided patch; along sides 0 and 1 on a 3-sided patch). Applies to every selected patch; a 3-sided one the value does not suit is left as it was', min=1, max=128, soft_max=64, get=_patch_prop('rows', 'int')[0], set=_patch_prop('rows', 'int')[1])
+    patch_cols: IntProperty(name='Columns', description='Quad columns of the patch (along sides 0 and 2 on a 4-sided patch; along side 2 on a 3-sided patch, even and fewer than twice the rows). Applies to every selected patch; a 3-sided one the value does not suit is left as it was', min=1, max=128, soft_max=64, get=_patch_prop('cols', 'int')[0], set=_patch_prop('cols', 'int')[1])
     patch_bulge: FloatProperty(name='Bulge', description='How much the interior of the patch bulges out along its normal (0: flat, negative: the other way). Applies to every selected patch', min=-1.0, max=1.0, subtype='FACTOR', get=_patch_prop('bulge', 'float')[0], set=_patch_prop('bulge', 'float')[1])
     patch_flip: BoolProperty(name='Flip', description='Flip the patch face winding (reverses the normal and the bulge direction). Applies to every selected patch', get=_patch_prop('flip', 'bool')[0], set=_patch_prop('flip', 'bool')[1])
-    patch_match: BoolProperty(name='Match Walls', description="Sides that run along a wall of the same group take the wall's vertices, so Convert joins the whole edge; the count of that dimension then follows the wall. Applies to every selected patch", get=_patch_prop('match', 'bool')[0], set=_patch_prop('match', 'bool')[1])  # fork.17
+    patch_match: BoolProperty(name='Match Walls', description="Sides that run along a wall of the same group take the wall's vertices, so Convert joins the whole edge; the count of that dimension then follows the wall. Applies to every selected patch", get=_patch_prop('match', 'bool')[0], set=_patch_prop('match', 'bool')[1])  # fork.18
     # the active group (3.6): the group panel of the original (8640-8690) over the active collection's group
     group_name: StringProperty(name='Name', description='The group name (its collection follows the model)', get=_get_group_name, set=_set_group_name)
     group_color: FloatVectorProperty(name='Marker Color', default=(0x4a / 255.0, 0x7f / 255.0, 0xd6 / 255.0), description='The color of the group: its curves and its live walls show it, and its converted meshes too in Viewport Shading > Color > Object (their materials are not changed). The topmost colored group above an item covers the colors below it: then the sheet says "Color from" that group and this swatch, locked, shows that group’s color (the group’s own comes back when that one is cleared). Clear Color (or a right click) takes the color away', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, get=_get_group_color, set=_set_group_color)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.17: Match Walls, from actual wall columns through PatchJoiner and the tool.
+# Fork (Nemy131/hairmesh) 1.2.0+fork.18: Match Walls, from actual wall columns through PatchJoiner and the tool.
 #   "<Blender 5.3>/5.3/python/bin/python.exe" -X utf8 tests/test_patch_match.py
 import json
 import os
@@ -135,7 +135,7 @@ sliver = short[0].clone().lerp(sp[0][1], 0.01)
 check('corners alone cover a one-face side', coords(PT.matchSide(P, sd, [sliver, *short])) == coords(short))
 check('duplicate rows deduped; distant points ignored', coords(PT.matchSide(P, sd, [*sp[0], V3(50, 50, 50), *sp[0]])) == coords(sp[0]))
 
-# f) The default has the pre-fork.17 signature shape and file bytes; an explicit saved False survives a reload.
+# f) The default has the pre-fork.18 signature shape and file bytes; an explicit saved False survives a reload.
 legacy_sig = [pt.id, conversion._j(pt.sides), pt.rows, pt.cols, repr(pt.bulge), bool(pt.flip),
               [_sample_digest({}, P.items[sd['c']]) for sd in pt.sides], P.S.center.toArray()]
 check('default signature retains every old field', conversion.patchSignature(P, pt) == legacy_sig)

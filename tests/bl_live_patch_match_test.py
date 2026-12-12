@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.17: the shared patch edge follows its live wall grid, including after an edit,
+# Fork (Nemy131/hairmesh) 1.2.0+fork.18: the shared patch edge follows its live wall grid, including after an edit,
 # then joins the same vertices during Convert. Both views are captured with the wire overlay.
 # Blender 5.3.0 only:
 #   powershell -ExecutionPolicy Bypass -File tests/run_live.ps1 -Test tests/bl_live_patch_match_test.py -Log <log>
@@ -241,6 +241,29 @@ def gen_main():
         return R, grid
 
     n, before = check_live(root, P)
+    manual = 3 if n - 1 != 3 else 4
+    field = 'patch_' + dim
+    with ov():
+        sel_mod.store(hm, Selection([pid], []))
+        hm.patch_match = False
+        setattr(hm, field, manual)
+        check('Match OFF uses the stored count', not hm.patch_match and getattr(hm, field) == manual)
+        hm.patch_match = True
+        check('Sheet shows the effective count', hm.patch_match and getattr(hm, field) == n - 1)
+    root, P = project_state()
+    check('Match ON preserves the manual count', getattr(P.items[pid], dim) == manual)
+    for visible in (False, True):
+        P.items[wall_id].visible = visible
+        P.rev += 1
+        with ov():
+            m('blender.session').save_project(root, P)
+            live.update(bpy.context, root)
+            root, P = project_state()
+            d = live.patch_previews(root, P)[pid][1]
+            check('Wall eye updates the sheet and patch ' + str(visible),
+                  (dim in d.fixed) == visible and getattr(hm, field) == (n - 1 if visible else manual)
+                  and d.counts[0 if dim == 'rows' else 1] == getattr(hm, field))
+
     # Move both ends of the far curve. The shared curve itself is untouched; the wall must supply a fresh grid.
     far = P.items[c5.id]
     for anchor in (far.anchors[0], far.anchors[-1]):
@@ -300,6 +323,16 @@ def gen_main():
     check('every live boundary vertex joined in Convert', [joined, total] == [n, n])
     check('operator mesh has the probed topology', len(mesh.data.pos) == len(probe.data.pos) and mesh.data.faces == probe.data.faces)
 
+    # The pending mesh must follow Match edits even when none of its source walls changed.
+    original_faces = mesh.data.faces
+    for match in (False, True):
+        m('core.patches').setPatchProp(P, P.items[pid], 'match', match)
+        with ov():
+            m('blender.session').save_project(root, P)
+            live.update(bpy.context, root)
+        root, P = project_state()
+        check('Pending conversion follows Match ' + str(match), (P.items[mid].data.faces == original_faces) == match)
+
     with ov():
         r_conf = bpy.ops.hairmesh.confirm_conversion()
     yield from redraw()
@@ -315,6 +348,61 @@ def gen_main():
     frame_front(root, centre, sc * 0.85)
     yield from redraw()
     shot('patch_match_baked')
+
+    # A second project isolates a pair of connected locks with a genuine live trunk gap.
+    with ov():
+        result = bpy.ops.hairmesh.new_project(name='Patch trunk', use_head=False)
+    if not check('New trunk project', result == {'FINISHED'}, result):
+        return
+    root, P = project_state()
+    grp = G.createGroup(P, None, 'Patch trunk')
+    for key, val in [('step', 0.13), ('mergeDist', 0.03), ('mergeTrunks', True)]:
+        G.setGroupConv(P, grp, key, val)
+    start, lo, hi, tip = [edit.newAnchor(P, V3(1, y, 0)) for y in (0, 0.2, 0.8, 1)]
+    walls = []
+    for sign in (-1, 1):
+        outer = edit.makeCurve(P, grp.id)
+        outer.anchors = [edit.newAnchor(P, V3(1 + sign * 0.23, y, 0)) for y in (0, 1)]
+        inner = edit.makeCurve(P, grp.id)
+        inner.anchors = [start, lo, edit.newAnchor(P, V3(1 + sign * 0.0175, 0.5, 0)), hi, tip]
+        walls.append(edit.addItem(P, 'surface', grp.id, {
+            'a': outer.id, 'b': inner.id, 'dirty': True, 'p': {'segs': 4, 'bulge': 0},
+        }))
+    a, b = [edit.newAnchor(P, V3(1, y, 0.35)) for y in (1, 0)]
+    cs = [P.items[walls[0].b]]
+    for u, v in [(tip, a), (a, b), (b, start)]:
+        c = edit.makeCurve(P, grp.id)
+        c.anchors = [u, v]
+        cs.append(c)
+    CM.rebuild_dirty(P)
+    pt, msg = m('core.patches').makePatch(P, cs, rows=4, cols=4)
+    if not check('Trunk patch created', pt is not None, msg):
+        return
+    with ov():
+        sel_mod.commit(bpy.context, root, P, Selection([pt.id], []),
+                       after_save=lambda: ops_groups.sync_collections(bpy.context, root, P))
+    yield from redraw()
+    root, P = project_state()
+    coords = m('blender.coords')
+    wid = walls[0].id
+    for enabled in (True, False, True):
+        G.setGroupConv(P, P.items[grp.id], 'mergeTrunks', enabled)
+        with ov():
+            m('blender.session').save_project(root, P)
+            live.update(bpy.context, root)
+        root, P = project_state()
+        raw = live.grids(root, P)[0][wid]
+        d = live.patch_previews(root, P)[pt.id][1]
+        edge = [d.pos[v] for (side, k), v in sorted(d.bmap.items()) if side == 0]
+        wall = live.live_objects(root)[grp.id].data
+        picked = m('blender.pick').wall_meshes(root, P)[wid]
+        indices = list(range(4, len(raw.pos), 5))
+        delta = max(p.distanceTo(raw.pos[j]) for p, j in zip(edge, indices))
+        check('Trunk movement matches setting ' + str(enabled), (delta > 0.01) == enabled, delta)
+        check('Displayed wall, picking and patch share the trunk edge ' + str(enabled),
+              len(edge) == len(indices) and all(p.distanceTo(picked.pos[j]) < 1e-8 and
+                  (Vector(coords.to_blender(p)) - wall.vertices[j].co).length < 1e-6
+                  for p, j in zip(edge, indices)))
 
 
 def gen_all():
