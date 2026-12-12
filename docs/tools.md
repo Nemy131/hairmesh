@@ -561,6 +561,18 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   Other Side still act on the last wall only.
 - **A group:** see below.
 
+#### Wall presets
+
+Select a wall and click **Save Wall Preset** on its sheet. Enter a name such as Bangs, Sides or Back.
+With several walls selected, the last selected wall supplies the settings. Enable **Overwrite Existing**
+only when you want to replace a preset with the same name. Presets belong to the current scene and
+are saved in its .blend file.
+
+Select the destination walls, open **Apply Wall Preset** and click a name. One undo step covers all
+changed walls. A preset includes width segments, offset, spread, bulge, direction, root and tip fades,
+Clean Topology and the Second Surface switch and settings. Junction fade transfers only between two
+junction walls. Each wall keeps its own curves, group and wall type.
+
 #### Group sheet
 
 - The name, the color swatch, **Clear Color** (it only shows while the group has a color of its own) and the eye.

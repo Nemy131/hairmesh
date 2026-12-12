@@ -840,6 +840,7 @@ class HairMeshSceneProps(PropertyGroup):
     sel_curves: StringProperty(name='Selected curves', description='JSON list of curve ids (the model, not objects)', default='[]', options={'HIDDEN'})
     sel_anchors: StringProperty(name='Selected anchors', description='JSON list of anchor ids', default='[]', options={'HIDDEN'})
     edge_sel: StringProperty(name='Selected edges', description='S.edges of the Edges tool: JSON with the mesh id, its data token, the edges in order and the last picked one', default='', options={'HIDDEN'})
+    wall_presets_json: StringProperty(name='Wall Presets', default='{}', options={'HIDDEN'})
     # the surface panel (3.5): the last selected wall
     wall_flip: BoolProperty(name='Bulge to the Other Side', description='The bulge goes to the other side of the wall', get=_wall_prop('flip', 'bool')[0], set=_wall_prop('flip', 'bool')[1])
     wall_clean: BoolProperty(name='Clean Topology', description='The loops on this wall go straight across it, evenly and parallel — the cleanest topology; where a slant is unavoidable it goes into the neighboring walls of the lock. Applies to all selected walls', get=_wall_prop('clean', 'clean')[0], set=_wall_prop('clean', 'clean')[1])
