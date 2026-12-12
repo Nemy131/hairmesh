@@ -17,6 +17,7 @@ from . import deferred, live, owner, prefs, select, session
 from .coords import f32, field_same
 from .props import add_unit_twins, measure
 
+PROFILE_CLIP = [None]                                              # independent Start/Middle/End clipboard
 CLIP = [None]                                                       # modClip (10077): the copied modifier, for the session
 EDITED = '__edited__'                                               # the preset menu's "— edited —" (the panel's profile changed by hand: 4.6b; an empty identifier is a separator)
 APPLY_TIP = '\n'.join(('Draw a curve (2), select it, press Apply.',
@@ -51,28 +52,59 @@ def selected_tube(context):
 _ITEMS = []                                                         # (kept alive: Blender reads the strings of a dynamic enum later)
 
 
+# Saved user names are stripped by Save Preset. A trailing space reserves a
+# distinct .blend key without changing old files or the profile editor's undo format.
+BUILTIN_DIAMOND = 'builtin:Diamond '
+DIAMOND_NUMBER = 1_000_000_000  # the old user numbers still start at 6
+
+
+def _diamond_identifier(users):
+    names = {p['name'] for p in users}
+    key = 'Diamond'
+    if key in names:
+        key = '__builtin_diamond__'
+        while key in names:
+            key += '_'
+    return key
+
+
 def _preset_items(self, context):
+    users = prefs.user_profiles(context)
+    diamond = _diamond_identifier(users)
     items = [(EDITED, '— Edited —', 'Custom profile edited in the viewport', 'CURVE_BEZCIRCLE', 0)]
-    items += [(n, n.title(), 'A built-in preset', 'MESH_DATA', i + 1) for i, (n, _p) in enumerate(TB.BUILTIN_PROFILES)]
-    base = len(items)
-    items += [(p['name'], p['name'], 'A saved preset (the add-on preferences)', 'USER', base + i) for i, p in enumerate(prefs.user_profiles(context))]
+    for n, _points in TB.BUILTIN_PROFILES:
+        if n == 'Diamond':
+            label = 'Diamond (Built-in)' if diamond != n else n
+            items.append((diamond, label, 'A flat four-point cross-section with a central ridge', 'MESH_DATA', DIAMOND_NUMBER))
+        else:
+            items.append((n, n.title(), 'A built-in preset', 'MESH_DATA', len(items)))
+    base = len(items) - 1  # Diamond has its own number, outside the existing sequence.
+    for i, preset in enumerate(users):
+        name = preset['name']
+        label = 'Diamond (User)' if name == 'Diamond' else name
+        items.append((name, label, 'A saved preset (the add-on preferences)', 'USER', base + i))
     _ITEMS[:] = items
     return _ITEMS
 
 
 def _names(context):
-    """the identifiers in the menu's order (the enum numbers are their indices) — read without rebuilding _ITEMS, whose
-    strings Blender may still hold (the dynamic enum's known crash)"""
-    return [EDITED, *(n for n, _p in TB.BUILTIN_PROFILES), *(p['name'] for p in prefs.user_profiles(context))]
+    """Stored keys in legacy numeric order. Never rebuild _ITEMS while Blender reads it."""
+    return [EDITED, *(n for n, _p in TB.BUILTIN_PROFILES if n != 'Diamond'),
+            *(p['name'] for p in prefs.user_profiles(context))]
 
 
 def _get_preset(self):
-    names = _names(bpy.context)
     name = self.get('preset_name', 'Quad')
+    if name == BUILTIN_DIAMOND:
+        return DIAMOND_NUMBER
+    names = _names(bpy.context)
     return names.index(name) if name in names else 1                # (a preset deleted meanwhile: Quad)
 
 
 def _set_preset(self, v):
+    if v == DIAMOND_NUMBER:
+        self['preset_name'] = BUILTIN_DIAMOND
+        return
     names = _names(bpy.context)
     if 0 <= v < len(names):
         self['preset_name'] = names[v]
@@ -95,6 +127,13 @@ def panel_profile(context):
     import json
     pp = context.scene.hairmesh_profile
     name = pp.get('preset_name', 'Quad')
+    if name == BUILTIN_DIAMOND:
+        return TB.builtinProfile('Diamond')
+    if name == 'Diamond':
+        # A pre-Diamond file can only mean the saved user profile. On a PC
+        # without it, fall back to Quad as for any missing user preset.
+        user = next((p for p in prefs.user_profiles(context) if p['name'] == name), None)
+        return [list(q) for q in user['pts']] if user else TB.builtinProfile('Quad')
     if name == EDITED and pp.get('edited'):
         try:
             pts = json.loads(pp['edited'])
@@ -219,17 +258,25 @@ class HAIRMESH_OT_save_profile_preset(bpy.types.Operator):
 
     def invoke(self, context, event):
         cur = context.scene.hairmesh_profile.get('preset_name', '')
-        self.name = cur if cur and TB.builtinProfile(cur) is None else 'My profile'
+        self.name = cur if cur and cur not in (BUILTIN_DIAMOND, EDITED) and (
+            cur == 'Diamond' or TB.builtinProfile(cur) is None) else 'My profile'
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         name = self.name.strip()
         if not name:
             return {'CANCELLED'}
-        if TB.builtinProfile(name) is not None:
+        users = prefs.user_profiles(context)
+        cur = context.scene.hairmesh_profile.get('preset_name')
+        if cur == BUILTIN_DIAMOND and any(p['name'] == name for p in users):
+            self.report({'WARNING'}, 'Choose a new name to save a copy of the built-in Diamond')
+            return {'CANCELLED'}
+        existing_diamond = (name == 'Diamond' and cur == name
+                            and any(p['name'] == name for p in users))
+        if TB.builtinProfile(name) is not None and not existing_diamond:
             self.report({'WARNING'}, 'That name belongs to a built-in preset')   # (6950)
             return {'CANCELLED'}
-        lst = [p for p in prefs.user_profiles(context) if p['name'] != name]
+        lst = [p for p in users if p['name'] != name]
         lst.append({'name': name, 'pts': [list(q) for q in panel_profile(context)]})
         prefs.save_user_profiles(lst, context)
         context.scene.hairmesh_profile['preset_name'] = name
@@ -249,13 +296,15 @@ class HAIRMESH_OT_delete_profile_preset(bpy.types.Operator):
         if not owner.visible(context):
             return False
         name = context.scene.hairmesh_profile.get('preset_name', 'Quad')
-        if not any(p['name'] == name for p in prefs.user_profiles(context)):
+        if name == BUILTIN_DIAMOND or not any(p['name'] == name for p in prefs.user_profiles(context)):
             cls.poll_message_set('Pick a saved preset to delete (the built-in presets stay)')   # (6957)
             return False
         return True
 
     def execute(self, context):
         name = context.scene.hairmesh_profile.get('preset_name', 'Quad')
+        if name == BUILTIN_DIAMOND:
+            return {'CANCELLED'}
         import json
         pts = panel_profile(context)
         prefs.save_user_profiles([p for p in prefs.user_profiles(context) if p['name'] != name], context)
@@ -367,13 +416,28 @@ class HAIRMESH_OT_copy_modifier(bpy.types.Operator):
     bl_label = 'Copy Modifier'
     bl_options = {'REGISTER', 'INTERNAL'}
 
+    profile_only: BoolProperty(name='Profile Only', default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.profile_only:
+            return 'Copy only the Start, Middle and End cross-sections to the profile clipboard'
+        return 'Copy the profile and all modifier settings to the modifier clipboard'
+
     @classmethod
     def poll(cls, context):
         return _tube_poll(cls, context)
 
     def execute(self, context):
         _root, _P, t = selected_tube(context)
-        CLIP[0], msg = MOD.copyModifier(t)
+        if self.profile_only:
+            clip, msg = MOD.copyProfile(t)
+            if clip is None:
+                self.report({'WARNING'}, msg)
+                return {'CANCELLED'}
+            PROFILE_CLIP[0] = clip
+        else:
+            CLIP[0], msg = MOD.copyModifier(t)
         self.report({'INFO'}, msg)
         select.redraw(context)
         return {'FINISHED'}
@@ -385,12 +449,22 @@ class HAIRMESH_OT_paste_modifier(bpy.types.Operator):
     bl_label = 'Paste Modifier'
     bl_options = {'REGISTER', 'UNDO'}
 
+    profile_only: BoolProperty(name='Profile Only', default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.profile_only:
+            if PROFILE_CLIP[0] is None:
+                return 'Use Copy Profile first'
+            return 'Paste Start, Middle and End cross-sections. Keep radius, rotation, tip and loop settings on each target'
+        return MOD.NOTHING_COPIED if CLIP[0] is None else 'Replace both the profile and modifier settings'
+
     @classmethod
     def poll(cls, context):
         if not _poll(context):
             return False
-        if CLIP[0] is None:
-            cls.poll_message_set(MOD.NOTHING_COPIED)
+        if CLIP[0] is None and PROFILE_CLIP[0] is None:
+            cls.poll_message_set('Use Copy Modifier or Copy Profile first')
             return False
         if not _targets(context):
             cls.poll_message_set(MOD.NO_CURVES)
@@ -398,9 +472,14 @@ class HAIRMESH_OT_paste_modifier(bpy.types.Operator):
         return True
 
     def execute(self, context):
+        clip = PROFILE_CLIP[0] if self.profile_only else CLIP[0]
+        if clip is None:
+            self.report({'INFO'}, 'Use Copy Profile first' if self.profile_only else MOD.NOTHING_COPIED)
+            return {'CANCELLED'}
         root, P, sel = select.current(context)
         CM.rebuild_dirty(P)
-        made, msg = MOD.pasteModifier(P, sel.items, CLIP[0])
+        paste = MOD.pasteProfile if self.profile_only else MOD.pasteModifier
+        made, msg = paste(P, sel.items, clip)
         if made is None:
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
@@ -497,7 +576,7 @@ def tube_rows(context, P, t, room):
     """the sheet of a Profile modifier (tubeProps 10493): its curve, the three parts (radius, rotation; the profile
     editor is 4.6b), Collapse the tip and its length, Convert, Auto radius, Copy / Paste"""
     from .props import measure
-    from .tool import GAP, align_fields, block, buttons, field, group_label, why_item
+    from .tool import GAP, align_fields, block, button_rows, buttons, field, group_label, why_item
     c = P.items.get(t.src)
     from .tool import named_on
     rows = [[('label', named_on(t.name, c.name if c else 'a deleted curve'), 'MOD_SCREW')],
@@ -521,7 +600,11 @@ def tube_rows(context, P, t, room):
                              ('op', 'hairmesh.profile_editor', '', 'CURVE_BEZCIRCLE', {'target': 'TUBE'}, {'list_text': 'Edit Profiles'}),
                              ('op', 'hairmesh.tube_auto_radius', '', 'FULLSCREEN_ENTER', {}, {'list_text': 'Auto Radius'}),
                              [('op', 'hairmesh.copy_modifier', '', 'COPYDOWN', {}, {'list_text': 'Copy Modifier'}),
-                              ('op', 'hairmesh.paste_modifier', '', 'PASTEDOWN', {}, {'list_text': 'Paste Modifier'})])]]
+                              ('op', 'hairmesh.paste_modifier', '', 'PASTEDOWN', {}, {'list_text': 'Paste Modifier', 'enabled': CLIP[0] is not None})])]]
+    rows += button_rows(context, [
+        ('op', 'hairmesh.copy_modifier', 'Copy Profile', 'COPYDOWN', {'profile_only': True}),
+        ('op', 'hairmesh.paste_modifier', 'Paste Profile', 'PASTEDOWN', {'profile_only': True}, {'enabled': PROFILE_CLIP[0] is not None}),
+    ], room)
     return align_fields(rows)
 
 
@@ -544,12 +627,13 @@ def _inherit_from(P, t):
 def tube_pie_items(context, P, t):
     """the Shift+RMB pie with a Profile modifier the last selected item: its curve (derived: a selection no click on
     the surface gives), Convert, Delete, the radii in the box, Edit Profiles, Copy / Paste, the HairMesh Menu"""
-    from .tool import MENU_OP, pie_box
+    from .tool import MENU_OP, pie_box, pie_slot
     return [('op', 'hairmesh.select', 'Its Curve', 'CURVE_DATA', {'curve': t.src}), ('op', 'hairmesh.convert_tube', 'Convert to Curves & Walls', 'OUTLINER_OB_SURFACE', {}),
             ('op', 'hairmesh.delete_selected', 'Delete Modifier', 'X', {'keep_shape': False}),
             pie_box(('prop', measure(P, 'tube_r0'), 'Start Radius'), ('prop', measure(P, 'tube_r1'), 'Middle Radius'), ('prop', measure(P, 'tube_r2'), 'End Radius')),
             ('op', 'hairmesh.profile_editor', 'Edit Profiles', 'CURVE_BEZCIRCLE', {'target': 'TUBE'}), MENU_OP,
-            ('op', 'hairmesh.copy_modifier', 'Copy Modifier', 'COPYDOWN', {}), ('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {})]
+            ('op', 'hairmesh.copy_modifier', 'Copy Modifier', 'COPYDOWN', {}),
+            pie_slot(('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {}, {'enabled': CLIP[0] is not None}))]
 
 
 CLASSES = (HairMeshProfileProps, HairMeshTubeProps, HAIRMESH_OT_apply_modifier, HAIRMESH_OT_save_profile_preset, HAIRMESH_OT_delete_profile_preset,

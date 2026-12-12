@@ -5,7 +5,7 @@
 original keeps in localStorage and the port in the add-on's preferences: passed in), the panel's profile (modProfile,
 6371), and Copy / Paste modifier (copyModifier 10078, pasteModifier 10079). Apply is tube.applyModifier (4.5)."""
 from .js import index_of, truthy
-from .tube import builtinProfile, modTargets
+from .tube import applyModifier, builtinProfile, modTargets
 
 COPIED = 'Modifier copied — select a curve and press Paste modifier'          # (6736)
 NOTHING_COPIED = 'Copy a modifier first'                                       # (6738)
@@ -60,3 +60,47 @@ def pasteModifier(P, sel_ids, clip):
             t.profile = t.profs[0] if t.profs else None   # ([] is true in JS: profs[0] undefined)
     P.gen += 1
     return made, f'Modifier pasted onto {len(made)} curve{"s" if len(made) > 1 else ""}'
+
+
+def _validProfile(points):
+    return (isinstance(points, (list, tuple)) and len(points) >= 3
+            and all(isinstance(q, (list, tuple)) and len(q) == 2
+                    and all(type(x) in (int, float) and -3.4e38 < x < 3.4e38 for x in q)
+                    for q in points))
+
+
+def _validSections(profile, profs):
+    return _validProfile(profile) and (
+        profs is None or (isinstance(profs, (list, tuple)) and len(profs) == 3
+                          and all(_validProfile(p) and len(p) == len(profile) for p in profs)
+                          and profs[0] == profile))
+
+
+def _copySections(profs):
+    return [[list(q) for q in section] for section in profs]
+
+
+def copyProfile(t):
+    """Snapshot only the cross sections. Keep the start profile aliased within this copy."""
+    profile, profs = getattr(t, 'profile', None), getattr(t, 'profs', None)
+    if not _validSections(profile, profs):
+        return None, 'Select a modifier with a valid profile'
+    sections = _copySections(profs) if profs is not None else None
+    start = sections[0] if sections else [list(q) for q in profile]
+    return {'profile': start, 'profs': sections}, 'Profile copied'
+
+
+def pasteProfile(P, sel_ids, clip):
+    """Use Apply for target resolution, existing settings and defaults on new modifiers."""
+    if not clip:
+        return None, 'Copy a profile first'
+    if not isinstance(clip, dict) or not _validSections(clip.get('profile'), clip.get('profs')):
+        return None, 'Invalid profile clipboard'
+    made, _ = applyModifier(P, sel_ids, clip['profile'])
+    if not made:
+        return None, 'Select curves or modifiers to paste the profile onto'
+    if clip.get('profs') is not None:
+        for t in made:
+            t.profs = _copySections(clip['profs'])
+            t.profile = t.profs[0]
+    return made, f'Profile pasted onto {len(made)} curve{"s" if len(made) > 1 else ""}'

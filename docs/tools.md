@@ -112,6 +112,46 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
 
 **Drag on Head** (Viewport tab) makes dragged anchors follow the head surface all the time.
 
+### Anchor position (unofficial fork)
+
+Select anchors and open **Selection → Anchors → Transform** in the HairMesh menu or N sidebar.
+**X / Y / Z** show the last selected anchor in Blender units. Choose **World** for scene coordinates or
+**Root Local** for coordinates relative to the HairMesh root, before its scale, rotation and translation.
+The gizmo's Local Axes and axis locks only affect the gizmo.
+
+Enter an absolute coordinate to move all selected free anchors by the same offset. Shared anchors move once.
+Attached anchors follow their supporting curves. If the last selected anchor is attached, the fields are
+read-only. Select a free anchor last to edit the selection. World edits require an invertible root transform.
+
+### Align anchors (unofficial fork)
+
+With at least two anchors selected, choose **Align To** in the same **Transform** block and click **Align X**,
+**Align Y** or **Align Z**. The chosen axis uses **World** or **Root Local** from **Position**. The other
+two coordinates stay unchanged. **Last Selected**, **Average**, **Minimum** and **Maximum** use each
+selected anchor once, including attached points. Only free anchors move. To align to an attached point,
+select it last and choose **Last Selected**. The reference values are sampled before moving the anchors.
+
+For a symmetry seam, use **Snap to Plane** in this block. It uses the group's mirror plane independently
+of the position space and alignment target. The same command remains available in the anchor pie.
+
+### Align anchors to a curve (unofficial fork)
+
+Select anchors in the order you want them placed. In **Selection > Anchors > Transform**, open
+**Choose Alignment Curve** and pick a visible HairMesh curve by name and ID. The menu uses ordinary
+curves, including closed ones. Guide items and disc rings cannot serve as the reference.
+The menu follows the group's **Curves & Anchors** display mode and the current selection. If the
+reference disappears in **Auto** or **Hide**, switch the group to **Show** before aligning.
+
+- **Project** moves each eligible anchor to the nearest point on the reference.
+- **Even Spacing** needs at least two eligible anchors. It follows selection order along the curve by
+  arc length, including both ends on an open curve. A closed curve uses its start only once.
+
+Both operations use **Root Local** distances regardless of the Position setting. The reference curve's
+own anchors, attached anchors and disc ring anchors are skipped. Points that drive the reference through
+attachments or shared tangents also stay in place. Shared anchors move once and stay shared.
+The choice belongs to the current project in memory. Choose again after reopening the file or when
+Undo replaces the project. Moving the anchors is a single undo step.
+
 ### The gizmo
 
 Press **W** for the Move gizmo on the selection. The **Gizmo** menu (bottom right of the Shift+RMB pie, when the
@@ -284,6 +324,13 @@ symmetric crown the paired anchors follow as well.)
 - A fainter blue circle shows where the other side is painted (at the depth of the head center). The header shows
   "Mirror X" (or Y, Z) while it is on.
 
+With **Show Overlays** enabled, hover over the viewport before starting a Mirror stroke.
+An **orange X** marks a target without a mirror partner. A **magenta diamond** marks a target
+whose hidden partner will move as well. A **magenta square** shows that partner's position
+when it falls inside the view. The counts cover all eligible anchors under **Affect**, including
+those outside the circle. An unselected but visible partner is not hidden. The marks disappear
+during the stroke and return after release. The check leaves visibility and pairing unchanged.
+
 ## Edges
 
 For making curves from the edges of a converted mesh. Press **V**, or More Tools in the Q pie.
@@ -308,6 +355,14 @@ On the Profile page, pick a preset and click **Apply** (**Apply to N Curves** wi
 the profile along the selected curves, and each gets a Profile modifier. The icons beside the preset menu are **Edit
 Profile**, **Save Preset...** (kept in the add-on preferences) and **Delete Preset**.
 
+Choose **Diamond** for a flat, four-point strand with a central ridge. Its thickness is 35% of its width
+before the modifier's Radius and Rotation are applied. Use **Apply** to sweep it along the selected curves.
+
+If you already saved a preset named Diamond, the menu distinguishes **Diamond (User)** and
+**Diamond (Built-in)**. Existing files keep using the saved user preset. A missing user preset falls
+back to Quad. Selecting the built-in stores a separate choice that follows the file across computers.
+To customize the built-in, save a copy under a different name.
+
 The sheet of a Profile modifier has:
 
 - **Start**, **Middle** and **End**, each with **Radius** and **Rotation**. **= Start Profile** and **= Middle
@@ -316,6 +371,10 @@ The sheet of a Profile modifier has:
 - **Auto Radius**: sets the radius from the width of the existing locks (or the curve length);
 - **Copy Modifier** and **Paste Modifier**: the paste puts the copied profile and settings on the selected curves (a
   curve without a modifier gets one). **Paste Modifier** is also on the sheet of a curve while one is copied;
+- **Copy Profile** copies just the Start, Middle and End cross-sections. Select one or more curves or Profile
+  modifiers and click **Paste Profile** on the curve or modifier sheet. Each existing modifier keeps its Radius,
+  Rotation, Collapse the Tip, Tip Length and Loop Step. Curves without a modifier use the defaults from **Apply**.
+  The profile and full modifier clipboards are independent and last for the session.
 - **Convert to Curves & Walls**: makes a curve along every corner of the profile and walls between them, and deletes
   the modifier and its source curve;
 - **Delete Modifier**, and in the pie **Its Curve**, which selects the source curve.
@@ -353,6 +412,25 @@ The brush stays on until you press **Esc**, click its button again, or change th
 
 ### Topology page
 
+Click **Check Topology** here or in **Sidebar (N) > HairMesh > Topology Check** with Live Preview on.
+The check reads visible Live meshes. Open edges are counted separately so an intentional opening can stay open.
+Each color marks a different check.
+
+- **Seam gap** (red) compares boundaries within a group. It checks walls that share a curve, wall ends with
+  the same pair of anchors, a patch side along a wall, and two patch sides covering the same curve run.
+- **Winding** (orange) flags neighboring faces that traverse their shared edge in the same direction.
+- **Bad join** (pink) flags abnormal connections such as three faces sharing an edge.
+- **Distorted quad** (yellow) flags a longest-to-shortest edge ratio over 40, a corner of about 3 degrees
+  or less, a fold or a concave corner.
+- **Possible overlap** (purple) flags coincident faces and partial overlaps between simple convex faces
+  in the same plane. Intersections between faces in different planes are outside this check.
+- **Mirror mismatch** (cyan) checks reflected face positions for walls, patches and tubes that Live Preview
+  duplicates by symmetry.
+
+Use the arrows to browse results. **Show Overlays** draws the current page of up to eight issues.
+Click an issue to frame it and select its HairMesh items and source curves. Undo restores the selection.
+Use **X** to clear the report. Run the check again after editing, changing visibility, undoing or reopening a file.
+
 Pick **Cap**, **Fill**, **Density**, **Even** or **Shell**, set the values for the new item and click **Add Cap**, **Add Fill
 Holes**, **Add Density**, **Add Even Loops** or **Add Proxy Shell** (the button names the group it adds to). The sheet of each item:
 
@@ -375,6 +453,18 @@ until it is painted again.
 An Even Loops item has the **Even Loops Brush**, with the same keys: where it is painted, the loops of the group's
 locks are spaced evenly along every curve and run parallel to each other. The painted mask shows on the curves, dark
 teal (weak) to light green (full).
+
+### Relax Brush
+
+In **Modifiers > Topology > Even**, enable **Relax (Pin Boundaries)** before clicking **Add Relax**.
+To reuse a painted mask, select the group's existing Even Loops item and enable the same option on its sheet.
+Both modes use one modifier per group. Switching modes preserves the mask and the sheet's Strength.
+
+Use **Relax Brush** to paint along the source curves. **Ctrl** erases and **Shift** smooths the mask.
+Release the mouse to rebuild the wall and record one undo step. The brush redistributes interior loop
+positions while keeping all four wall boundaries and the division count fixed. A wall with no interior
+vertices stays unchanged. Press **Esc** during a Relax stroke to discard that stroke and leave the brush.
+Earlier strokes remain. With mixed Even Loops and Relax targets, cancellation covers both in that stroke.
 
 ### Shell brush
 
@@ -471,6 +561,18 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   Other Side still act on the last wall only.
 - **A group:** see below.
 
+#### Wall presets
+
+Select a wall and click **Save Wall Preset** on its sheet. Enter a name such as Bangs, Sides or Back.
+With several walls selected, the last selected wall supplies the settings. Enable **Overwrite Existing**
+only when you want to replace a preset with the same name. Presets belong to the current scene and
+are saved in its .blend file.
+
+Select the destination walls, open **Apply Wall Preset** and click a name. One undo step covers all
+changed walls. A preset includes width segments, offset, spread, bulge, direction, root and tip fades,
+Clean Topology and the Second Surface switch and settings. Junction fade transfers only between two
+junction walls. Each wall keeps its own curves, group and wall type.
+
 #### Group sheet
 
 - The name, the color swatch, **Clear Color** (it only shows while the group has a color of its own) and the eye.
@@ -562,7 +664,7 @@ why.
 - **Snap to Mirror Plane**: puts the selected anchors exactly on the symmetry plane, so Apply Symmetry keeps them
   shared between both halves. Only the coordinate along the axis changes. The plane is the one of the Symmetry of the
   anchor's group (or of a group above it); with no Symmetry, the head center's X. It is dimmed when every selected
-  anchor already lies on the plane. In the block, the button reads **Snap to Plane**.
+  anchor already lies on the plane. In **Transform**, the button reads **Snap to Plane**.
 - **Separate Zones at This X**: only when the last selected anchor is an X junction with walls across it. The walls
   above and below become separate locks, joined only at the cut. The curves stay whole, and the new walls run on edge
   curves that follow them.
@@ -575,6 +677,12 @@ why.
   anchor of a selected curve does the same.
 - **Rotate Junction**: for a junction with three or more directions. Pick the curve that passes smoothly through it;
   the others leave along its tangent. **Automatic** goes back to the automatic tangents.
+  Choose **Junction Preview** to start at the current setting and scroll the wheel over the 3D View to try
+  each distinct pair and Automatic. Cyan marks the smooth pair, orange the other branches. Automatic shows
+  all branches in orange. The live mesh follows each choice. Click or press Enter to keep it in one undo
+  step. Press Esc or right-click to cancel. The original menu choices still apply immediately.
+  Preview only highlights open curves that use the junction tangent. It needs two eligible directions.
+  If a previous choice includes a closed direction, preview starts at Automatic. Cancel restores that choice.
 - **Detach from the Connector**: for an anchor attached to a crown connector.
 - **Zip the Curves**: only when two or more curves run through the last selected anchor on one side of it. Pick
   **Above the Anchor** or **Below the Anchor** (with how many curves; a side with fewer than two is dimmed), then

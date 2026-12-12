@@ -19,16 +19,16 @@ HairMesh Menu; the N panel is a complement).
                                         the 1.0.1 "Optimize the selected anchors — keep the shape"
   hairmesh.merge_coincident             "Merge anchors at identical places" (2+ selected curves; the curve pie)
 
-Every operator has a form that needs no viewport (ids as properties, else the selection), ends with
+Every immediate operator has a form that needs no viewport (ids as properties, else the selection), ends with
 session.save_project (one undo step) and live.update. Move / Rotate / Scale of the original's pie are the gizmos
 of D11 (step 3.8); "Detach from the connector" is the crown's (phase 4)."""
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty
 
-from ..core import curves as CM, edit, effects as E, weld as W
+from ..core import curves as CM, edit, effects as E, junction_preview as JP, weld as W
 from ..core.js import index_of
 from ..core.selection import Selection
-from . import owner, select, session
+from . import junction_preview, owner, select, session, state
 from .ops_draw import head_visible, target_group
 
 pending = None                                                      # the weld a released drag asks about: {'a', 'b', 'choice', 'title'} (S.weldCand + the open pie)
@@ -416,8 +416,14 @@ def junction_items(context):
     a = P.anchors.get(sel.last_anchor) if P is not None and sel.anchors else None
     if a is None:
         return []
-    out = []; k = 0
-    for label, pair in W.junctionChoices(P, a):
+    choices = W.junctionChoices(P, a)
+    if not choices:
+        return []
+    out = []
+    if JP.choices(P, a):
+        out.append(('op', 'hairmesh.junction_preview', 'Junction Preview', 'HIDE_OFF', {'anchor': a.id}))
+    k = 0
+    for label, pair in choices:
         if pair is None:
             out.append(('op', 'hairmesh.rotate_junction', 'Automatic', 'HM:auto', {'anchor': a.id, 'choice': -1}))
         else:
@@ -474,9 +480,14 @@ class HAIRMESH_MT_junction(_ItemsMenu):
     bl_label = 'Rotate Junction'
     items = staticmethod(junction_items)
 
+    def draw(self, context):
+        self.layout.operator_context = 'INVOKE_DEFAULT'
+        super().draw(context)
+
 
 _CLASSES = (HAIRMESH_OT_weld_dismiss, HAIRMESH_OT_weld, HAIRMESH_OT_unweld_anchor, HAIRMESH_OT_split_at_anchor, HAIRMESH_OT_curve_between,
-            HAIRMESH_OT_curve_through, HAIRMESH_OT_rotate_junction, HAIRMESH_OT_optimize_anchors, HAIRMESH_OT_merge_coincident,
+            HAIRMESH_OT_curve_through, HAIRMESH_OT_rotate_junction, junction_preview.HAIRMESH_OT_junction_preview,
+            HAIRMESH_OT_optimize_anchors, HAIRMESH_OT_merge_coincident,
             HAIRMESH_MT_weld_pie, HAIRMESH_MT_anchor_more, HAIRMESH_MT_unweld, HAIRMESH_MT_junction)
 
 
@@ -487,6 +498,7 @@ def register():
 
 def unregister():
     global pending
+    state.remove(junction_preview.DRAW)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
     pending = None

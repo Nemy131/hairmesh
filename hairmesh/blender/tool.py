@@ -1141,7 +1141,7 @@ def named(item):
     """an icon-only 'op' item with its long text (the 'list_text' it carries, else long_name), keeping whether it is
     dimmed or pressed: the list menu's form, and a stacked row's (draw_rows: a row of its own has room for the name)"""
     opts = item[5] if len(item) > 5 else {}
-    keep = {k: opts[k] for k in ('active', 'depress') if k in opts and opts[k] is (False if k == 'active' else True)}
+    keep = {k: opts[k] for k in ('active', 'enabled', 'depress') if k in opts and opts[k] is (k == 'depress')}
     return (item[0], item[1], opts.get('list_text') or long_name(item), item[3], item[4], *([keep] if keep else []))
 
 
@@ -1249,7 +1249,7 @@ def gizmo_rows(context, hm, ok):
     return [[*gz, ('sep',), space, dup], locks]
 
 
-def gizmo_block(key, context, hm, ok, why=None):
+def gizmo_block(key, context, hm, ok, why=None, anchors=None, snap=None):
     """the Transform block, closed by default; `why`: the reason the selection cannot move, in the "i" of its header"""
     say = ('The gizmo and G / R / S work with the HairMesh tool active (Shift+Alt+H), in Select.' if not is_active(context) else
            why or 'The gizmo and G / R / S act on the selection: anchors, curves, walls or a group.' if not ok else
@@ -1257,6 +1257,23 @@ def gizmo_block(key, context, hm, ok, why=None):
     icons_, locks = gizmo_rows(context, hm, ok)
     modes = [it for it in icons_[:3]]
     rows = [[buttons(context, modes, *(it for it in icons_[3:] if it[0] != 'sep'))], [buttons(context, locks)]]   # (G12, G14: the modes a family, the axes and Duplicate apart; the locks X Y Z a family, at the width of their texts)
+    if anchors:
+        editable = anchors[-1].att is None
+        rows.extend([[GAP], [field('Position', ('prop', 'anchor_space', ''))]])
+        rows.extend([field(axis, ('prop', 'anchor_' + axis.lower(), '', {'enabled': editable}))] for axis in 'XYZ')
+        if not editable:
+            rows.append([text('Last anchor is attached')])
+        elif any(a.att is not None for a in anchors):
+            rows.append([text('Attached anchors follow their curves')])
+        if len(anchors) >= 2:
+            rows.extend([[GAP], [field('Align To', ('prop', 'anchor_align_mode', ''))]])
+            axes = [('op', 'hairmesh.align_anchors', 'Align ' + axis, 'NONE',
+                     {'axis': axis, 'mode': hm.anchor_align_mode}, {'enabled': any(a.att is None for a in anchors)}) for axis in 'XYZ']
+            rows.append([buttons(context, axes)])
+        if snap is not None:
+            rows.append([buttons(context, snap)])
+        from .ops_groups import alignment_rows
+        rows.extend(alignment_rows(context, anchors))
     return block(key, 'Transform', 'EMPTY_ARROWS', rows, False, say)
 
 
@@ -2206,9 +2223,14 @@ def curve_rows(context, P, cs, room=ROOM):
         rows.append(block('curve_walls_rib', 'Walls', 'MOD_LATTICE', walls, False) if rib else block('curve_walls', 'Walls', 'MOD_LATTICE', walls))
     why = gizmo_why(context, P)
     rows.append(gizmo_block('curve_transform', context, hm, why is None, why))   # 3.8d: the curves move as items (gizmoTargets 4575)
-    from .ops_profile import CLIP
-    if CLIP[0] is not None and not c['ring']:                       # (4.6: the curve panel's "Paste modifier" when one is copied and the curve is no ring, 12682)
-        rows.append([buttons(context, ('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {}))])
+    from .ops_profile import CLIP, PROFILE_CLIP
+    if not c['ring']:
+        pastes = []
+        if CLIP[0] is not None:
+            pastes.append(('op', 'hairmesh.paste_modifier', 'Paste Modifier', 'PASTEDOWN', {}))
+        if PROFILE_CLIP[0] is not None:
+            pastes.append(('op', 'hairmesh.paste_modifier', 'Paste Profile', 'PASTEDOWN', {'profile_only': True}))
+        rows += button_rows(context, pastes, room)
     return align_fields(rows)
 
 
@@ -2232,7 +2254,11 @@ def wall_rows(context, P, sf, room=ROOM):
         shown = ['segs', 'bulge'] + (['segOff'] if nseg > 1 else []) + (['segSpread'] if nseg > 2 else []) + ['tfade']   # (only the sliders on the sheet; a missing value reads as the slider's 0)
         differ = any(float(x.p.get(k) or 0) != float(sf.p.get(k) or 0) for x in walls for k in shown)
         many = [[('label', f'{len(walls)} walls selected: Width Segments, Bulge, Offset, Spread and Bulge Fade (Tip) apply to all' + (' (values differ, shown: the last wall)' if differ else ''), 'MOD_LATTICE')]]
-    return align_fields([[label], *many, *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
+    presets = button_rows(context, [
+        ('op', 'hairmesh.save_wall_preset', 'Save Wall Preset', 'PRESET_NEW', {}),
+        ('menu', 'HAIRMESH_MT_wall_presets', 'Apply Wall Preset', 'MOD_LATTICE'),
+    ], room)
+    return align_fields([[label], *many, *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + presets + w['blocks'])   # (G12, G14: at the width of their texts, apart)
 
 
 def patch_rows(context, P, pt, room=ROOM):
@@ -2283,13 +2309,16 @@ def anchor_rows(context, P, anchors):
     rows = [[a['label']], [buttons(context, a['delete_s'], a['keep_s'])],
             block('anchor_shape', 'Shape', 'SMOOTHCURVE', shape, True, a['smooth_why'])]
     more = ops_weld.anchor_more_items_short(P, anchors)
+    snap = next((it for it in more if it[0] == 'op' and it[1] == 'hairmesh.snap_mirror_plane'), None)
+    if snap is not None:
+        more.remove(snap)
     if more:
         rows.append(block('anchor_weld', 'Weld / Split / Curves', 'DECORATE_KEYFRAME', button_rows(context, more, ROOM - BOX_PAD)))
     from . import ops_rib
     rb = ops_rib.anchor_block(context, P, select.load(hm).prune(P))  # (1.1f: Flat Lock at the Anchor)
     if rb is not None:
         rows.append(rb)
-    rows.append(gizmo_block('anchor_transform', context, hm, True))
+    rows.append(gizmo_block('anchor_transform', context, hm, True, anchors=anchors, snap=snap))
     return align_fields(rows)
 
 
