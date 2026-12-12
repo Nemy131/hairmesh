@@ -610,7 +610,7 @@ menu follows the selection:
 
 *(Fork, 1.2.0+fork.16.)* A Patch fills a region bounded by 3 or 4 sides of curves, welded at the corners (for example
 the hairline on top, a curve down to the ear and a left edge), with a grid of quads. It has its own **Rows**,
-**Columns**, **Bulge** and **Flip**, is saved with the project, follows its curves when you edit them, and goes into
+**Columns**, **Bulge**, **Flip** and **Match Walls**, is saved with the project, follows its curves when you edit them, and goes into
 its group's mesh at Convert.
 
 **Making one.** Select the curves around the region and choose **Patch (Quad Grid)** in the Walls / Lock menu or the
@@ -637,20 +637,38 @@ there, a click on such a corner removes it. A patch has 3 or 4 corners: a fifth 
 removed below 3. Two curves that meet at both ends (an arch over a base) have only 2 corners, so the tool starts with no
 patch: the first click on a middle anchor makes a 3-sided patch, the second a 4-sided one. The two anchors may be on the
 same curve or one on each. Adding or removing a corner sets the rows and columns to their defaults again. On a closed
-curve a side always takes the shorter way round; if the loop needs the other way, add a corner on that curve.
+curve the patch remembers which arc each side follows, including after inserting anchors, reversing the curve
+or reloading the project. Older patches without a saved direction start with the shorter arc.
+
+**Counts.** Rows and Columns each take a whole number from 1 to 128. A project with a saved patch count outside
+this range will fail to load. Reduce oversized counts in the version that saved the project before opening it here.
 
 **3 sides.** A 3-sided patch is all quads: three blocks meeting at one inner point. Its columns must be even, at least
 2 and fewer than twice the rows; the wheel steps the columns by 2 and stops at these limits.
 
 **Editing later.** Select the patch (click its grid). Its sheet in the Selection tab (and the N panel's Patch panel)
-shows **Rows**, **Columns**, **Bulge** and **Flip**, each an undo step and applied to every selected patch (a 3-sided
+shows **Rows**, **Columns**, **Bulge**, **Flip** and **Match Walls**, each an undo step and applied to every selected patch (a 3-sided
 patch the value does not suit is left as it was, with a message), and **Edit Patch**, which starts the Patch tool again
 on it.
 
-**Convert.** Patches go into their group's converted mesh and join the walls at shared corners. Known limits: a side
-that runs along a wall joins it only at the corners when their subdivisions differ (to be improved); splitting a side
-curve at a middle anchor deletes the patch; a bulged patch lying on the symmetry plane mirrors into a lens at Convert,
-like walls.
+**Match Walls** *(fork.18)* is on by default. In Live, a patch side follows the vertices of a wall along the
+same curve in its group. The tool header and Patch sheet show the effective **Rows (matched)** or **Columns
+(matched)**. That count is locked in the sheet and the wheel cannot change it. Turn off **Match Walls** to use
+and edit the stored counts again. A 3-sided patch skips a match that would break its count rules.
+
+**Convert** uses the actual wall borders in the same output mesh after tapering, welding and sewing. Only open
+edges can join. Edges with two faces, including the closed borders of a wall with a **Second Surface**, and edges
+reserved for **Weld Seam** on the symmetry plane stay separate from the patch. Counts can therefore differ from
+Live. When opposite borders have different counts, the patch uses the larger count. Convert inserts vertices
+along the coarser border so the edges meet. This can leave n-gons on the wall. The patch itself stays all quads.
+
+**Editing the boundary.** Scissors > **Split Ends** keeps a patch when its corner follows the connected branch.
+Separating the curves at a corner or splitting a curve strictly inside a patch side deletes the patch. Esc in
+**Edit Patch** cancels the tool's changes and preserves welds made outside the tool.
+
+**Known limits.** Four-sided patches and matched three-sided patches move interior vertices to correct folds. If
+a fold remains, Live and Convert omit the grid. Try moving a corner or changing the counts. A bulged patch
+whose boundary lies on the symmetry plane can form a lens when Convert mirrors it.
 
 ### Weld pie, and other pies that open by themselves
 

@@ -354,12 +354,12 @@ def _applyOne(P, g, later, pending, made=None):
         for pt in pts:
             if pt.sides and all(curveOnPlane(P, P.items.get(sd['c']), ax) for sd in pt.sides):
                 continue
-            sides = [{'c': imap.get(sd['c'], sd['c']), 'a0': aid_map.get(sd['a0'], sd['a0']), 'a1': aid_map.get(sd['a1'], sd['a1'])} for sd in pt.sides]
-            cand = M.Patch(id=0, type='patch', name='', sides=sides, rows=pt.rows, cols=pt.cols, bulge=pt.bulge, flip=pt.flip, dirty=True)
+            sides = [{**sd, 'c': imap.get(sd['c'], sd['c']), 'a0': aid_map.get(sd['a0'], sd['a0']), 'a1': aid_map.get(sd['a1'], sd['a1'])} for sd in pt.sides]
+            cand = M.Patch(id=0, type='patch', name='', sides=sides, rows=pt.rows, cols=pt.cols, bulge=pt.bulge, flip=pt.flip, match=pt.match, dirty=True)
             if not validPatch(P, cand):
                 continue
             addItem(P, 'patch', par(pt), {'name': pt.name + ' mirror', 'visible': pt.visible, 'sides': sides,
-                                          'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'dirty': True})
+                                          'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match, 'dirty': True})
     for gd in [i for i in lst if i.type == 'guide']:
         n = makeGuide(P, gd.parent, [{'c': imap.get(h.get('c'), h.get('c')), 't': h.get('t')} for h in gd.hits], dict(gd.p))
         n.name = gd.name + ' mirror'; n.visible = gd.visible

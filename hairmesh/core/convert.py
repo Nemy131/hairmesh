@@ -10,7 +10,7 @@ from itertools import product
 
 from . import model as M
 from .curves import juncLine, rebuildCurve
-from .geom import faceCenter, faceNormal
+from .geom import faceCenter, faceNormal, nearestF
 from .hairmesh_io import defaultStep
 from .js import at, clamp, includes, index_of, js_max, js_min, js_or, js_sign, nullish, to_int32, truthy
 from .raycast import Box3
@@ -79,12 +79,13 @@ class Grid:
     area: float = 0.0
     capFaces: list | None = None
     capAdded: int = 0
+    capStart: int = 0
     loops: list | None = None           # lockQuery's cache
     pairs: list | None = None           # lockQuery's cache: the loop pairs' centres and normals as scalars
 
 
 # a closed lock (its walls form one ring of curves) as a rows × columns grid; None for open locks
-def lockGrid(P, walls, T):
+def lockGrid(P, walls, T, columns=None):
     # port of lockGrid (hair-modeler.clean.html:8486)
     deg = {}
     for s in walls:
@@ -108,6 +109,8 @@ def lockGrid(P, walls, T):
             R = r
         elif R != r:
             return None
+        if columns is not None:
+            columns[w.a if fwd else w.b] = len(cols)
         for jj in range(Mw - 1):
             j = jj if fwd else Mw - 1 - jj
             cols.append([d.pos[k * Mw + j] for k in range(math.ceil(R))])
@@ -395,7 +398,7 @@ def capGrid(g, p):
         if g.flip:
             Lp.reverse()
         fs = capFill(Lp, pos, p.get('mode')); faces.extend(fs); capFaces.extend(fs); _br('capGrid.end')
-    return Grid(pos=pos, faces=faces, R=R2, M=Mc, flip=g.flip, area=g.area, capFaces=capFaces, capAdded=addS + addE)
+    return Grid(pos=pos, faces=faces, R=R2, M=Mc, flip=g.flip, area=g.area, capFaces=capFaces, capAdded=addS + addE, capStart=addS)
 
 
 # Union of vertices (from `list_`) closer than tol whose pair passes ok(u, v); clusters move to their average.
@@ -461,7 +464,21 @@ def _ekey(a, b):
     return (a, b) if a <= b else (b, a)
 
 
-def sewSeams(d, tol):
+def _remapBorders(borders, remap, split=None):
+    """Keep each source column's order through a weld, edge split or reindex.
+    A removed vertex breaks the chain. Never bridge it by proximity."""
+    for cid, path in borders or ():
+        out = []
+        for i, (p, a) in enumerate(path):
+            if split and i and a is not None and path[i - 1][1] is not None:
+                q, b = path[i - 1]
+                for v, t in sorted(split.get(_ek(a, b), ()), key=lambda x: x[1], reverse=b > a):
+                    out.append((q.clone().lerp(p, t if b < a else 1 - t), remap(v)))
+            out.append((p, remap(a) if a is not None else None))
+        path[:] = out
+
+
+def sewSeams(d, tol, borders=None):
     # port of sewSeams (hair-modeler.clean.html:8876): boundary vertices welded within tol, duplicate faces dropped
     ec = {}
     for f in d.faces:
@@ -491,6 +508,7 @@ def sewSeams(d, tol):
                 mp[i] = len(out); out.append(pos[i])
             g.append(mp[i])
         nf.append(g)
+    _remapBorders(borders, lambda i: mp.get(w['rep'](i)))
     _br('sewSeams')
     return M.MeshData(pos=out, faces=nf)
 
@@ -1159,7 +1177,7 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None, keep=None):
 
 # Merge shared trunks (only between locks of one converted group that run along welded curves); the original's
 # comment block at 9050-9056 describes the three steps.
-def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
+def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBorders=None):
     # port of mergeTrunks (hair-modeler.clean.html:13933); mergeDist: CP.mergeDist of the original (the group's conv)
     dbg = dbg if dbg is not None else {'mergeOpts': {}, 'mergeWhy': {}}
     opts = dbg.setdefault('mergeOpts', {})
@@ -1177,6 +1195,10 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
         return False
     info = WeldInfo(alone=nearTip)
     m = mergeWeld(parts, h * 0.06, info)
+    borders = []
+    for di, paths in enumerate(partBorders or ()):
+        _remapBorders(paths, info.vmap[di].get)
+        borders.extend(paths)
     why = {'gapWelds': 0, 'identical': 0, 'inside': 0, 'snapped': 0, 'filled': 0}; dbg['mergeWhy'] = why
     conn, trunk = _trunkRuns(lockCurves)
     lockRad = []
@@ -1235,6 +1257,7 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
 
     def remap(rep):
         nonlocal F, wasOpen
+        _remapBorders(borders, rep)
         nf = []
         for f in F:
             g0 = [rep(i) for i in f['v']]; g = [x for k, x in enumerate(g0) if x != g0[(k + len(g0) - 1) % len(g0)]]
@@ -1340,45 +1363,69 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
                 mp[i] = len(pos); pos.append(m.pos[i])
             g.append(mp[i])
         nf.append(g)
+    _remapBorders(borders, mp.get)
     return M.MeshData(pos=pos, faces=nf)
 
 
 # Every lock is welded within itself (its walls, its tip). Neighbouring locks are not stitched — they get matching
 # loops instead. Exception ("Merge shared trunks"): where locks run along welded curves, their geometry coincides.
-def buildGroupMesh(P, surfs, T, dbg=None):
+def buildGroupMesh(P, surfs, T, dbg=None, borders=None):
     # port of buildGroupMesh (hair-modeler.clean.html:13769); T must come from buildRowTables (computed once per
     # project, where the original recomputes it per call — same table)
-    parts = []; grids = []; lockCurves = []
+    parts = []; grids = []; lockCurves = []; partBorders = []
     for walls in lockGroups(P, wallsOf(surfs)):
         CP = convOf(P, P.items.get(walls[0].a) or walls[0]); hL = levelH_of(P, CP)
-        g = lockGrid(P, walls, T); eps = hL * 0.04
+        columns = {} if borders is not None else None
+        g = lockGrid(P, walls, T, columns); eps = hL * 0.04
         if g and CP.get('tipMode') == 'gradual':
             g = taperTip(g)
         cap = capOf(P, walls[0]) if g else None                      # Cap modifier of the group: open ends closed
         if cap:
             g = capGrid(g, cap.p) or g
-        part = mergeWeld([g], eps) if g else mergeWeld([d for d in (surfaceData(P, s, T) for s in walls) if d], eps)
+        sources = [(s, d) for s in walls if (d := surfaceData(P, s, T))] if not g else []
+        info = WeldInfo() if borders is not None else None
+        part = mergeWeld([g] if g else [d for s, d in sources], eps, info)
+        paths = []
+        if info is not None:
+            if g:
+                start = g.capStart
+                for cid, j in columns.items():
+                    paths.append((cid, [(p, info.vmap[0].get((r + start) * g.M + j))
+                                        for r, p in enumerate(T[cid].rows)]))
+            else:
+                for di, (s, d) in enumerate(sources):
+                    width = max(1, to_int32(nullish(s.p.get('segs'), 0))) + 1
+                    for cid, j in ((s.a, 0), (s.b, width - 1)):
+                        paths.append((cid, [(p, info.vmap[di].get(r * width + j))
+                                            for r, p in enumerate(T[cid].rows)]))
+            partBorders.append(paths)
         if not g and any(s.p.get('jfade') is not None for s in walls):
-            part = sewSeams(part, hL * 0.4)                         # a lock with junction walls
+            part = sewSeams(part, hL * 0.4, paths)                  # a lock with junction walls
         parts.append(part); grids.append(g)
         lockCurves.append(_lockCurves(P, walls))
     CP = convOf(P, surfs[0]) if surfs else settings_conv(P)
     if truthy(CP.get('mergeTrunks')) and len(parts) > 1:
         _br('buildGroupMesh.mergeTrunks')
-        out = mergeTrunks(P, parts, grids, lockCurves, levelH_of(P, CP), dbg, CP.get('mergeDist'))
+        out = mergeTrunks(P, parts, grids, lockCurves, levelH_of(P, CP), dbg, CP.get('mergeDist'), partBorders)
     else:
         out = concatMeshes(parts)
+        offset = 0
+        for paths, part in zip(partBorders, parts):
+            _remapBorders(paths, lambda v: offset + v)
+            offset += len(part.pos)
+    if borders is not None:
+        borders.extend(path for paths in partBorders for path in paths)
     opts = dbg.get('mergeOpts', {}) if dbg is not None else {}
     if opts.get('sew') is not False:                                # seams along shared anchors; slivers; seams again
         h = levelH_of(P, CP)
-        out = sewAnchorSeams(out, h, dbg)
+        out = sewAnchorSeams(out, h, dbg, borders)
         for _pass in range(2):
             if opts.get('slivers') is False:
                 break
             o2 = dropSliverFaces(out, h)
             if o2 is out:
                 break
-            out = sewAnchorSeams(o2, h, dbg)
+            out = sewAnchorSeams(o2, h, dbg, borders)
     return out
 
 
@@ -1393,7 +1440,7 @@ def _ek(a, b):
 
 # Open edges of the mesh lying on other open edges (seams along anchors two locks share, each lock with loops of its
 # own there) are sewn: a vertex close along the other edge is welded to it, else it is put into that edge.
-def sewAnchorSeams(d, h, dbg=None):
+def sewAnchorSeams(d, h, dbg=None, borders=None):
     # port of sewAnchorSeams (hair-modeler.clean.html:13669)
     onTol = 0.06 * h; tolS = 0.4 * h
     ec = {}
@@ -1557,6 +1604,7 @@ def sewAnchorSeams(d, h, dbg=None):
                 j = len(outp); mp[i] = j; outp.append(pos[i])
             g.append(j)
         nf.append(g)
+    _remapBorders(borders, lambda i: mp.get(fd(i)), split)
     return M.MeshData(pos=outp, faces=nf)
 
 
@@ -1691,9 +1739,23 @@ def mirrorData(P, data, axis, weld=None):
             n = len(data.pos)
             pos = [onPlane(P, p, axis) if near[i] else p for i, p in enumerate(data.pos)]
             keep = [f for f in data.faces if not all(near[i] for i in f)]
-            used = sorted({i for f in keep for i in f if not near[i]}); at = {i: n + k for k, i in enumerate(used)}
-            return M.MeshData(pos=[*pos, *(mirrorPt(P, data.pos[i], axis) for i in used)],
-                              faces=[*data.faces, *([i if near[i] else at[i] for i in f][::-1] for f in keep)])
+            # An interior edge on the seam already supports two faces. Keep its
+            # mirror separate (at the same snapped coordinates) instead of adding
+            # a third or fourth face, e.g. a closed twin wall touching the plane.
+            seen = set()
+            blocked = set()
+            for f in data.faces:
+                for k, a in enumerate(f):
+                    b = f[k - 1]
+                    if near[a] and near[b]:
+                        key = _ek(a, b)
+                        if key in seen:
+                            blocked.update(key)
+                        seen.add(key)
+            used = sorted({i for f in keep for i in f if not near[i] or i in blocked})
+            at = {i: n + k for k, i in enumerate(used)}
+            return M.MeshData(pos=[*pos, *(mirrorPt(P, pos[i], axis) for i in used)],
+                              faces=[*data.faces, *([at.get(i, i) for i in f][::-1] for f in keep)])
     n = len(data.pos)
     c0 = getattr(P.S.center, axis); eps = planeEps(P)
     on = [abs(getattr(p, axis) - c0) < eps for p in data.pos]
@@ -1721,7 +1783,9 @@ class PatchJoiner:
     """fork.16: incremental patch joiner over one base MeshData. Builds the spatial hash and directed-edge index
     once over the base mesh, then joins each patch in turn without re-cloning or rehashing earlier vertices."""
 
-    def __init__(self, base, eps):
+    def __init__(self, base, eps, seam=None):
+        self.seam = seam
+        self.base_count = len(base.pos)
         self.eps = eps
         self.pos = [p.clone() for p in base.pos]
         self.faces = [list(f) for f in base.faces]
@@ -1748,7 +1812,138 @@ class PatchJoiner:
                 e = (f[k], f[(k + 1) % n])
                 self.edges[e] = self.edges.get(e, 0) + 1
 
-    def add(self, d, flip=False):
+    def _open(self, a, b):
+        return (self.edges.get((a, b), 0) + self.edges.get((b, a), 0) == 1 and
+                not (self.seam and self.seam(self.pos[a]) and self.seam(self.pos[b])))
+
+    def _border(self, P, sd, path):
+        """Select the source run, then read only its surviving, consecutive mesh edges."""
+        from . import patches as PT
+        return PT.borderRun(P, sd, path, self.pos, self._open)
+
+    def _split(self, cuts):
+        for f in self.faces:
+            out = []
+            for k, a in enumerate(f):
+                b = f[(k + 1) % len(f)]
+                out.append(a)
+                ins = cuts.get(_ek(a, b))
+                if ins:
+                    del self.edges[a, b]
+                    prev = a
+                    for t, v in sorted(ins, reverse=a > b):
+                        self.edges[prev, v] = 1
+                        out.append(v)
+                        prev = v
+                    self.edges[prev, b] = 1
+            f[:] = out
+
+    def _cornerCuts(self, pt, chains, sp):
+        """When a run ends inside an edge, insert the adjacent wall's existing
+        corner there. Plan only: patchData may still reject a side or the grid."""
+        plans = {}
+        for i in range(len(pt.sides)):
+            j = (i + 1) % len(pt.sides)
+            if i not in sp or j not in sp or pt.sides[i]['a1'] != pt.sides[j]['a0']:
+                continue
+            end = chains[i][0][-1]
+            start = chains[j][0][0]
+            left_cut = sp[i][-1].distanceToSquared(self.pos[end]) > 0
+            right_cut = sp[j][0].distanceToSquared(self.pos[start]) > 0
+            if left_cut == right_cut:
+                # Separate existing indices cannot both be pinned to one
+                # corner without rewelding the walls. Prefer the first side.
+                if not left_cut and end != start:
+                    del sp[j]
+                elif left_cut and (_ek(*chains[i][0][-2:]) != _ek(*chains[j][0][:2])
+                                   or sp[i][-1].distanceTo(sp[j][0]) > self.eps):
+                    del sp[j]
+                continue
+            side, k, v = (i, -1, start) if left_cut else (j, 0, end)
+            ids = chains[side][0]
+            a, b = ids[-2:] if k == -1 else ids[:2]
+            edge = _ek(a, b)
+            # An existing edge or repeated face vertex would create a
+            # non-manifold or degenerate face. Keep the uncut wall matched.
+            if (v in ids or any((u, v) in self.edges or (v, u) in self.edges for u in edge)
+                    or any(v in f and a in f and b in f for f in self.faces)
+                    or (self.seam and self.seam(self.pos[v]) and any(self.seam(self.pos[u]) for u in edge))):
+                del sp[side]
+                continue
+            t = nearestF([self.pos[u] for u in edge], sp[side][k])
+            if not 0 < t < 1:
+                del sp[side]
+                continue
+            plans[side, k] = (edge, t, v)
+            sp[side][k] = self.pos[v]
+        return plans
+
+    def patch(self, P, pt, borders):
+        """Bind accepted sides by mesh index. Unmatched sides may only weld to
+        their own open wall columns or to a previously added patch."""
+        from . import patches as PT
+        chains = {}
+        allowed = {}
+        for si, sd in enumerate(pt.sides):
+            for path in borders.get(sd['c'], ()):
+                found = self._border(P, sd, path)
+                if found:
+                    chains[si] = found
+                    break
+        sp = {i: list(pts) for i, (_, pts) in chains.items()} if pt.match else {}
+        plans = self._cornerCuts(pt, chains, sp)
+        d = PT.patchData(P, pt, sp)
+        if d is None and sp:
+            # A corner displaced by sewing can make a matched grid fold.
+            # Try dropping just one match before returning to stored counts.
+            for skip in sp:
+                d = PT.patchData(P, pt, {i: pts for i, pts in sp.items() if i != skip})
+                if d is not None:
+                    break
+            if d is None:
+                d = PT.patchData(P, pt)
+        if d is None or not d.faces:
+            return None, None
+        pins = {}
+        cuts = {}
+        for (si, k), (edge, t, v) in plans.items():
+            if si in d.matched:
+                corner = d.bmap[si, 0] if k == 0 else d.bmap[(si + 1) % len(pt.sides), 0]
+                pins[corner] = v
+                cuts.setdefault(edge, []).append((t, v))
+        # Keep the curve-specific lookup bounded even for an over-limit column
+        # (it cannot drive patch counts, but coincident points may still join).
+        lookup = {i: set(ids) for i, (ids, _) in chains.items()}
+        coords = {i: [self.pos[v] for v in chains[i][0]] for i in d.matched}
+        for (si, k), vi in sorted(d.bmap.items()):
+            choices = allowed.setdefault(vi, [])
+            if si not in chains:
+                continue
+            ids, _ = chains[si]
+            choices.append(lookup[si])
+            if si not in d.matched or vi in pins:
+                continue
+            p = d.pos[vi]
+            f = nearestF(coords[si], p)
+            j = min(int(f), len(ids) - 2)
+            a, b = ids[j:j + 2]
+            if p.distanceTo(self.pos[a]) == 0:
+                pins[vi] = a
+            elif p.distanceTo(self.pos[b]) == 0:
+                pins[vi] = b
+            else:
+                v = pins[vi] = len(self.pos)
+                self.pos.append(p.clone())
+                cuts.setdefault(_ek(a, b), []).append((f - j if a < b else 1 - (f - j), v))
+        if cuts:
+            self._split(cuts)
+            # A later patch may use the rest of a partially consumed edge.
+            split = {key: [(v, t) for t, v in ins] for key, ins in cuts.items()}
+            for cid in {sd['c'] for sd in pt.sides}:
+                _remapBorders([(cid, path) for path in borders.get(cid, ())], lambda v: v, split)
+        return d, self.add(d, flip=bool(pt.flip), pins=pins, allowed=allowed)
+
+    def add(self, d, flip=False, pins=None, allowed=None):
         """Join one patch MeshData `d` onto the mesh built so far. Only boundary vertices (`d.bmap.values()`)
         join to the nearest existing finite vertex within `eps`; non-finite vertices never join. Winding follows
         the joined neighbours' directed edges, with the user's `flip` applied on top. Returns stats
@@ -1763,15 +1958,17 @@ class PatchJoiner:
         added = []
         for vi, p in enumerate(d.pos):
             if vi in bverts:
-                best = -1
+                best = pins.get(vi, -1) if pins else -1
                 best_d = self.eps
-                key = self._cell_key(p) if self.grid else None
+                key = self._cell_key(p) if self.grid and best < 0 else None
                 if key is not None:
                     cx, cy, cz = key
                     for dx in (-1, 0, 1):
                         for dy in (-1, 0, 1):
                             for dz in (-1, 0, 1):
                                 for bi in self.grid.get((cx + dx, cy + dy, cz + dz), ()):
+                                    if allowed is not None and bi < self.base_count and not any(bi in ids for ids in allowed[vi]):
+                                        continue
                                     dist = p.distanceTo(self.pos[bi])
                                     if dist <= best_d and (best < 0 or dist < best_d):
                                         best = bi
@@ -1786,6 +1983,27 @@ class PatchJoiner:
             vmap[vi] = idx
             self.pos.append(p.clone())
             added.append(idx)
+        # A positional match alone does not make a join safe. Count the
+        # patch's own incidences too (a one-row strip has internal edges
+        # between boundary vertices). Detach both ends of conflicting edges.
+        incidence = {}
+        for f in d.faces:
+            for k, u in enumerate(f):
+                v = f[k - 1]
+                if u in joined_vs and v in joined_vs:
+                    incidence.setdefault(_ek(vmap[u], vmap[v]), []).append((u, v))
+        detach = set()
+        for (a, b), pairs in incidence.items():
+            if ((a, b) in self.edges or (b, a) in self.edges) and (len(pairs) > 1 or not self._open(a, b)):
+                for pair in pairs:
+                    detach.update(pair)
+        for vi in sorted(detach):
+            joined_vs.remove(vi)
+            joined -= 1
+            open_ += 1
+            vmap[vi] = len(self.pos)
+            added.append(len(self.pos))
+            self.pos.append(d.pos[vi].clone())
         for idx in added:
             k = self._cell_key(self.pos[idx])
             if k is not None:
@@ -1851,13 +2069,22 @@ def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):
     # port of buildConvMesh (hair-modeler.clean.html:9323); crown_data(P, k) -> MeshData | None (crown.py, subphase e)
     surfs = [s for s in (P.items.get(i) for i in mesh.srcSurfs) if s]
     units = mergeUnits(P, surfs, mesh.parent)
-    if not surfs:
-        mesh.data = M.MeshData()
-    elif len(units) > 1:
+    pts = [pt for pt in (P.items.get(i) for i in (mesh.srcPatches or ())) if pt is not None and pt.type == 'patch']
+    g = P.items.get(mesh.parent); sym = symOf(P, g) if g else None
+    borders = {}
+    pieces = []
+    offset = 0
+    if len(units) > 1:
         _br('buildConvMesh.units')
-        mesh.data = concatMeshes([buildGroupMesh(P, u, T, dbg) for u in units])
-    else:
-        mesh.data = buildGroupMesh(P, surfs, T, dbg)
+    for u in units:
+        paths = [] if pts else None
+        piece = buildGroupMesh(P, u, T, dbg, paths)
+        _remapBorders(paths, lambda v: offset + v)
+        for cid, path in paths or ():
+            borders.setdefault(cid, []).append(path)
+        pieces.append(piece)
+        offset += len(piece.pos)
+    mesh.data = pieces[0] if len(pieces) == 1 else concatMeshes(pieces)
     crs = [k for k in (P.items.get(i) for i in (mesh.srcCrowns or [])) if k]
     if crs:
         if crown_data is None:
@@ -1865,23 +2092,27 @@ def buildConvMesh(P, mesh, T, dbg=None, crown_data=None):
         pieces = [d for d in (crown_data(P, k) for k in crs) if d]   # crowns: their own piece each
         if pieces:
             mesh.data = concatMeshes([mesh.data, *pieces])
-    pts = [pt for pt in (P.items.get(i) for i in (mesh.srcPatches or ())) if pt is not None and pt.type == 'patch']
-    if pts:                                                         # fork.16: join patches before Symmetry mirrors
-        from . import patches as PT
-        eps = patchJoinEps(P)
-        joiner = PatchJoiner(mesh.data, eps)
+    if pts:
+        dist = seamWeldDist(P, sym)
+        seam = None
+        if dist is not None:
+            axis = sym['axis']
+            plane = getattr(P.S.center, axis)
+            seam = lambda p: abs(getattr(p, axis) - plane) < dist
+        joiner = PatchJoiner(mesh.data, patchJoinEps(P), seam)
+        matched = {}; counts = {}; notes = {}
         J = 0; O = 0; sides = {}
         for pt in pts:
-            d = PT.patchData(P, pt)
-            if d is None or not d.faces:
+            d, st = joiner.patch(P, pt, borders)
+            if st is None:
                 continue
-            st = joiner.add(d, flip=bool(pt.flip))
             J += st['joined']; O += st['open']
             sides[pt.id] = {si: [jc, tc] for si, (jc, tc) in st['sides'].items()}
+            if dbg is not None:
+                matched[pt.id] = list(d.matched); counts[pt.id] = list(d.counts); notes[pt.id] = list(d.notes)
         mesh.data = joiner.data()
         if dbg is not None:
-            dbg['patchJoin'] = {'joined': J, 'open': O, 'sides': sides}
-    g = P.items.get(mesh.parent); sym = symOf(P, g) if g else None
+            dbg['patchJoin'] = {'joined': J, 'open': O, 'sides': sides, 'matched': matched, 'counts': counts, 'notes': notes}
     mesh.symBaked = bool(sym)
     if sym:
         mesh.data = mirrorData(P, mesh.data, sym['axis'], seamWeldDist(P, sym))   # the original: a separate piece, no auto stitching; fork.12: Weld Seam joins them on the plane

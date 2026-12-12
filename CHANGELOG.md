@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0+fork.18 (unofficial fork, github.com/Nemy131/hairmesh)
+
+This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.17 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).
+
+- **Match Walls** is on by default. The Patch sheet and tool header show the effective **(matched)** counts.
+  Turn it off to edit the stored counts. Live follows the group's wall borders. Convert uses the open edges left
+  after tapering, welding and sewing, skipping edges with two faces and those reserved for **Weld Seam**.
+  When opposite walls have different counts, Convert splits edges on the coarser wall, which can create n-gons
+  there. The patch stays all quads.
+- **Weld Distance** now saves immediately and refreshes the live mirror when the distance changes.
+- **Patch editing.** Split Ends keeps corners that follow a branch together. Esc in Edit Patch preserves external
+  welds. Closed curves keep the chosen arc through edits and reloads. Splitting inside a side still deletes the patch.
+- **Patch limits.** Four-sided grids and matched three-sided grids adjust interior vertices to correct folds. If a fold remains, the grid is
+  omitted. Rows and Columns each accept 1–128. Projects with saved counts outside that range cannot be loaded.
+
 ## 1.2.0+fork.17 (unofficial fork, github.com/Nemy131/hairmesh)
 
 This is not an official HairMesh release: a fork of 1.2.0 with the additions of 1.2.0+fork.1 to +fork.16 (below) and the change in this entry. It installs over HairMesh 1.2.0 (same id).

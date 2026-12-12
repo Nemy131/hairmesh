@@ -265,6 +265,7 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
         o = c.ovr.get(a.id)
         if o:
             nb.ovr[a.id] = _cloneO(o)
+    branch_ids = [a.id for a in A[iJ + 1:]]
     touched = {c: None, nb: None}
     for k in range(iJ + 1, n - 1):                                  # the branches' own anchors
         a = A[k]; f = fOf(k); o = c.ovr.get(a.id)
@@ -283,6 +284,7 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
     if o:
         nb.ovr[E2.id] = _cloneO(o)
     Ebefore = A[n - 2].pos.clone().addScaledVector(w, rw * fOf(n - 2))   # (where the curve's last own anchor was)
+    moved = set()
     for h in curvesWith(P, E):
         if h is c:
             continue
@@ -290,7 +292,10 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
         prev = h.anchors[pk] if pk < len(h.anchors) else None       # (h.anchors[1] of a one-anchor curve: undefined)
         two = side[h.id] == 2 if h.id in side else prev is not None and prev.pos.clone().sub(Ebefore).dot(w) > 0
         if two:
+            moved.add(h.id)
             h.anchors[j] = E2
+            if h.closed and j == 0 and h.anchors[-1] is E:
+                h.anchors[-1] = E2
             o = h.ovr.get(E.id)
             if o:
                 del h.ovr[E.id]; h.ovr[E2.id] = o
@@ -307,7 +312,25 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
     for h in touched:
         h.dirty = True
     markAnchorsDirty(P, list(dict.fromkeys(a for h in touched for a in h.anchors)))
-    from .patches import fixPatches                                 # fork.14: drop patches whose corner was unwelded by splitEnds
+    # A corner follows the actual incident curves, not every patch using the shared tip.
+    # Adjacent sides on c (a manually added corner) must move together down the branch.
+    for pt in P.patches():
+        incident = [sd for sd in pt.sides if E.id in (sd['a0'], sd['a1'])]
+        if not any(sd['c'] in moved for sd in incident):
+            continue
+        if any(sd['c'] != c.id and sd['c'] not in moved for sd in incident):
+            continue  # now unwelded, handled by fixPatches
+        branch = any(sd['c'] == c.id for sd in incident)
+        amap = {E.id: E2.id}
+        if branch:
+            amap.update((aid, b.id) for aid, b in zip(branch_ids, nA[iJ + 1:]))
+        for sd in pt.sides:
+            if branch and sd['c'] == c.id and any(sd[k] in amap for k in ('a0', 'a1')):
+                sd['c'] = nb.id
+            for key in ('a0', 'a1'):
+                sd[key] = amap.get(sd[key], sd[key])
+        pt.dirty = True
+    from .patches import fixPatches
     fixPatches(P)
     P.gen += 1; P.rev += 1
     N = len(move)

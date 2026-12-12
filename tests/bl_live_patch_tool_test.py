@@ -663,6 +663,28 @@ def gen_more():
         bpy.ops.screen.region_quadview()
     yield from wait(6)
 
+    # A different tool welds a corner and saves while the modal wheel edit is still live.
+    root, P, q = cur()
+    select_only(root, P)
+    yield from redraw()
+    ev('MOUSEMOVE', 'NOTHING', cx, cy); yield from wait(3)
+    with ov():
+        bpy.ops.hairmesh.patch_tool('INVOKE_DEFAULT')
+    yield from redraw()
+    press('WHEELUPMOUSE', cx, cy); yield from redraw()
+    root, P, q = cur()
+    changed = q.cols == before[1] + 1
+    old = P.anchors[q.sides[0]['a0']]
+    new = m('core.edit').newAnchor(P, old.pos.clone())
+    m('core.weld').weldInto(P, old, new)
+    with ov():
+        session.save_project(root, P)
+    ev('MOUSEMOVE', 'NOTHING', cx + 5, cy); yield from redraw()
+    root, P, q = cur()
+    check('모달 중 외부 용접 저장 -> 휠만 취소하고 새 연결 유지',
+          changed and not state.has(patch_tool_mod.DRAW) and q is not None and PT.validPatch(P, q)
+          and q.cols == before[1] and q.sides[0]['a0'] == new.id and saved_vals(root) == vals(q))
+
 
 def gen_all():
     try:
