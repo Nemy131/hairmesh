@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Root-local guide projection and even spacing without bpy."""
+import math
 from pathlib import Path
 import sys
 import unittest
@@ -28,6 +29,17 @@ class GuideAlign(unittest.TestCase):
 
     def move(self, selected, mode='PROJECT'):
         return align_to_curve(self.P, selected, self.guide.id, mode)
+
+    def test_project_coincident_rounded_anchors_stay_finite(self):
+        c = edit.newCurveLook(self.curve((1, 2, 0), (1, -1, 0), (2, 1, 0)))
+        curves.rebuild_dirty(self.P)
+        self.assertTrue(self.move(c.anchors[:2]))
+        curves.rebuild_dirty(self.P)
+        self.assertTrue(c.anchors[0].pos.equals(c.anchors[1].pos))
+        self.assertTrue(all(math.isfinite(v) for s in c.samples for v in s.p.toArray()))
+        self.assertTrue(all(math.isfinite(d) for d in c.arc))
+        self.assertGreater(c.arc[-1], 0)
+        self.assertFalse(self.move(c.anchors[:2]))
 
     def test_project_shared_and_idempotent(self):
         link = self.curve(self.b, (0, 4, 0))
