@@ -1272,6 +1272,8 @@ def gizmo_block(key, context, hm, ok, why=None, anchors=None, snap=None):
             rows.append([buttons(context, axes)])
         if snap is not None:
             rows.append([buttons(context, snap)])
+        from .ops_groups import alignment_rows
+        rows.extend(alignment_rows(context, anchors))
     return block(key, 'Transform', 'EMPTY_ARROWS', rows, False, say)
 
 
