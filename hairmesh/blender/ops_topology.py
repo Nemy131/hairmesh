@@ -44,9 +44,12 @@ NOT_PAINTED = 'Nothing painted yet — it does nothing. Paint with the Density B
 TIP_VIZ = 'The painted mask is shown on the curves: dark — weak, yellow — full.'   # (7304)
 EVEN_TEXT = '\n'.join(('Even loops: where it is painted with its brush, the loops of the locks (of a group and its sub-groups) are spaced evenly along every curve and run parallel to each other — for tidying a crooked stretch of the mesh.',
                        'Add it to a group, set the strength, paint with the Even Loops Brush.',
+                       'Relax (Pin Boundaries) uses the same mask and strength on interior loops only. Esc cancels an unfinished Relax stroke.',
                        'Painted over a proxy shell it takes the shell\'s place there. The eye switches it off.'))   # (evenPanel 10721, evenProps 10748 of 1.0.3)
 EVEN_NOT_PAINTED = 'Nothing painted yet — it does nothing. Paint with the Even Loops Brush.'   # (evenProps 10750)
 EVEN_VIZ = 'The painted mask is shown on the curves: dark teal — weak, light green — full.'   # (evenPanel 10727)
+RELAX_LABEL = 'Relax (Pin Boundaries)'
+RELAX_HINT = 'Even out the spacing of interior loops while keeping all four wall boundaries and the division count fixed'
 EVEN_STR = 'How strongly the loops are evened out where the mask is painted (and by the painted strength)'   # (evenControls 10692)
 SHELL_TEXT = '\n'.join(('Proxy shell: for a stretch of a lock whose loops come out crooked over dents, grooves or forks — a simple tube pulled over it like a stocking, the lock takes straight rings from it there.',
                         'Add it to a group, paint the stretch with the Shell Brush, then Convert to Shell.',
@@ -99,6 +102,7 @@ class HairMeshTopoDefaults(PropertyGroup):
     cap_def_segs: IntProperty(name='Segments', description='Rings across the bevel', default=2, min=1, max=8)
     cap_def_round: FloatProperty(name='Roundness', description='0%: a straight chamfer, 100%: a round arc', default=1.0, min=0.0, max=1.0, subtype='FACTOR')
     skin_def_open: BoolProperty(name='Also Between Open Curves', description='Edge curves of the group (used by at most one wall) get a wall to their nearest neighbor — as when two curves are picked to create a wall', default=False)
+    even_def_relax: BoolProperty(name=RELAX_LABEL, description=RELAX_HINT, default=False)
     even_def_str: FloatProperty(name='Strength', description=EVEN_STR, default=1.0, min=0.0, max=1.0, subtype='FACTOR')   # (S.evenDefaults, evenControls 10690)
     tip_def_dens: FloatProperty(name='Density', description='Loop density where the mask is painted: ×2 twice as many loops, ×0.5 half as many (in between: by the painted strength)', default=1.5, min=0.25, max=4.0)
 
@@ -118,7 +122,8 @@ def tip_defaults(context):
 
 
 def even_defaults(context):
-    return {**EVEN_DEFAULTS, 'str': f32(context.scene.hairmesh_topo.even_def_str)}
+    d = context.scene.hairmesh_topo
+    return {**EVEN_DEFAULTS, 'str': f32(d.even_def_str), 'relax': d.even_def_relax}
 
 
 # ---------------- the sheets' controls: views on the selected item ----------------
@@ -217,6 +222,8 @@ class HairMeshTopoItem(PropertyGroup):
                               get=_getter(_skin, 'bulge', 0, float), set=_setter(_skin, 'bulge', f32, rebuild=False))
     tip_dens: FloatProperty(name='Density', description='Loop density where the mask is painted: ×2 twice as many loops, ×0.5 half as many', min=0.25, max=4.0,
                             get=_getter(_tip, 'dens', 1.5, float), set=_setter(_tip, 'dens', f32, touch=True))
+    even_relax: BoolProperty(name=RELAX_LABEL, description=RELAX_HINT,
+                             get=_getter(_even, 'relax', False, bool), set=_setter(_even, 'relax', bool, touch=True))
     even_str: FloatProperty(name='Strength', description=EVEN_STR, default=1.0, min=0.0, max=1.0, subtype='FACTOR',
                             get=_getter(_even, 'str', 1, float), set=_setter(_even, 'str', f32, touch=True))   # (evenControls 10690: S.surfDirty)
     shell_eq: FloatProperty(name='Equal Spacing', description=SHELL_EQ, default=SHELL_DEFAULTS['eq'], min=0.0, max=1.0, subtype='FACTOR',
@@ -534,13 +541,19 @@ class HAIRMESH_OT_clear_even_mask(_ClearMask, bpy.types.Operator):
     type_ = 'even'
 
 
+def even_brush_name(ks):
+    if any(k.p.get('relax') for k in ks):
+        return 'Relax Brush' if all(k.p.get('relax') for k in ks) else 'Even + Relax Brush'
+    return 'Even Loops Brush'
+
+
 def even_brush_rows(context, ks):
     """evenBrushControls (10701 of 1.0.3): the Even loops brush on / off and Clear mask(s); with it on, its Strength,
     Radius, Hardness (as the Density's)"""
     from . import brush as BRU
     from .tool import GAP, buttons, field
     on = BRU.running('EVEN') is not None
-    rows = [[buttons(context, [('op', 'hairmesh.brush', 'Even Loops Brush', 'BRUSH_DATA', {'kind': 'EVEN'}, {'depress': on}),
+    rows = [[buttons(context, [('op', 'hairmesh.brush', even_brush_name(ks), 'BRUSH_DATA', {'kind': 'EVEN'}, {'depress': on}),
                                ('op', 'hairmesh.clear_even_mask', 'Clear Mask' if len(ks) == 1 else 'Clear All Masks', 'X', {})])]]
     if on:
         rows += [[GAP], [field('Strength', ('prop', 'brush_even_strength', ''))], [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))],
@@ -668,8 +681,9 @@ def modifier_tool_rows(context, room, sheet=False, label=True):
             elif shell_list(P, sel):
                 new += [[GAP], [text(SHELL_PICK, 'INFO')]]
     elif d.topo_tab == 'EVEN':
-        what = 'Even Loops'
-        new = [[field('Strength', ('prop', 'even_def_str', ''))], [GAP], [buttons(context, ('op', 'hairmesh.add_evens', _add_label('Even Loops', gs), 'ADD', {}))]]
+        what = 'Relax' if d.even_def_relax else 'Even Loops'
+        new = [[('prop', 'even_def_relax', RELAX_LABEL)], [field('Strength', ('prop', 'even_def_str', ''))],
+               [GAP], [buttons(context, ('op', 'hairmesh.add_evens', _add_label(what, gs), 'ADD', {}))]]
         if P is not None and P.of_type('even') and not sheet:       # (evenPanel 10726-10728: the mask's colours, the brush)
             new += [[GAP], [text(EVEN_VIZ, 'BLANK1')], *even_brush_rows(context, _mask_targets(context, 'even'))]
     else:
@@ -745,9 +759,11 @@ def even_rows(context, P, k, room):
     if g is None or g.type != 'group':
         rows.append([text(ES_WHY['no_group'] + ' Move it into a group in the Outliner (O): it works on that group and its sub-groups.', 'ERROR')])   # (10748)
     painted = EF.tipActs(k)
+    rows.append([('prop', 'even_relax', RELAX_LABEL)])
     rows.append([field('Strength', ('prop', 'even_str', '', {'active': painted}))])
     if not painted:
-        rows.append([text(EVEN_NOT_PAINTED if k.visible else ES_WHY['hidden'], 'ERROR')])
+        hint = 'Nothing painted yet. Paint with the Relax Brush.' if k.p.get('relax') else EVEN_NOT_PAINTED
+        rows.append([text(hint if k.visible else ES_WHY['hidden'], 'ERROR')])
     rows += [[GAP], *even_brush_rows(context, [k])]                # (evenProps 10751)
     return align_fields(rows)
 
@@ -778,7 +794,7 @@ def topo_pie_items(context, P, k):
     east = west = E
     if k.type == 'even':
         box = pie_box(('prop', 'even_str', 'Strength', {'active': EF.tipActs(k)}))
-        east = ('op', 'hairmesh.brush', 'Even Loops Brush', 'BRUSH_DATA', {'kind': 'EVEN'})
+        east = ('op', 'hairmesh.brush', even_brush_name([k]), 'BRUSH_DATA', {'kind': 'EVEN'})
         west = ('op', 'hairmesh.clear_even_mask', 'Clear Mask', 'X', {}) if EF.tipActs(k) else E
         return [E, east, ('op', 'hairmesh.delete_selected', 'Delete Even Loops', 'X', {'keep_shape': False}), box, E, MENU_OP, west, gizmo_slot(context, P)]
     if k.type == 'shell':

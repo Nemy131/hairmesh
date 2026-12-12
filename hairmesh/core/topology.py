@@ -100,11 +100,16 @@ def addEvens(P, sel_items, defaults=None):
     gs = capTargets(P, sel_items)
     if not gs:
         return None, NO_TARGET
-    made = []; df = defaults or EVEN_DEFAULTS
+    made = []; df = {**EVEN_DEFAULTS, **(defaults or {})}
     for g in gs:
         old = next((x for x in (P.items.get(i) for i in g.children) if x and x.type == 'even'), None)
         if old:
-            old.p = {**old.p, 'str': df['str']}; made.append(old); continue
+            if 'relax' in df:
+                old.p = {**old.p, **defaults}
+            else:
+                old.p = {**old.p, 'str': df['str']}
+            made.append(old)
+            continue
         k = addItem(P, 'even', g.id, {'p': dict(df)})
         k.name = f'Even loops ({g.name})'; made.append(k)
     lead = f'{len(made)} Even loops modifiers' if len(made) > 1 else made[0].name

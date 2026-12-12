@@ -120,6 +120,8 @@ def shellSets(ctx, locks):
 # mask: the part's runs only } (the same id / name / settings)
 def evenParts(ctx, k):
     # port of evenParts (hair-modeler.clean.html:3021, 1.0.3); a part is a shallow copy of the item ({ ...k, mask, src: k })
+    if k.p.get('relax') is True:
+        return []  # Relax works on existing wall columns, never on the shared row tables.
     if k.mask is None:
         return [k]
     P = ctx.P; h = levelH(ctx); runs = []

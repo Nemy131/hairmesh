@@ -427,6 +427,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if properties.kind == 'TIP':
             return 'Paint with the Density Brush: ' + HINTS['TIP'] + '. With Density modifiers selected only their locks are painted. ' + through_hint(context, 'TIP') + KEYS_HINT
         if properties.kind == 'EVEN':
+            from .ops_topology import _mask_targets, even_brush_name
+            name = even_brush_name(_mask_targets(context, 'even'))
+            if 'Relax' in name:
+                return f'{name}: paint interior spacing with pinned boundaries. Ctrl erases, Shift smooths. Esc cancels the current stroke and exits'
             return 'Paint with the Even Loops Brush: ' + HINTS['EVEN'] + '. With Even Loops selected only their locks are painted. ' + through_hint(context, 'EVEN') + KEYS_HINT   # (evenBrushControls 10704)
         if properties.kind == 'SHELL':
             why = None if running('SHELL') is not None else why_off(context, 'SHELL')
@@ -530,6 +534,13 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return
         k = self.kind if self.kind in ('TIP', 'EVEN', 'SHELL', 'ANCHOR') else props(context).brush_weight_kind
         name = {'TIP': 'Density ', 'EVEN': 'Even Loops ', 'SHELL': 'Shell ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
+        if k == 'EVEN':
+            from .ops_topology import _mask_targets, even_brush_name
+            label = even_brush_name(_mask_targets(context, 'even'))
+            if 'Relax' in label:
+                keys = ((('LMB',), 'Paint'), *PAINT_KEYS[k][1:], *BRUSH_KEYS[:-1], (('Esc',), 'Cancel Stroke / Exit'))
+                live.header(context.area or self.area, f'HairMesh {label} ({self.values(context)})', keys)
+                return
         live.header(context.area or self.area, f'HairMesh {name}Brush ({self.values(context)})', PAINT_KEYS[k] + (ANCHOR_BRUSH_KEYS if k == 'ANCHOR' else BRUSH_KEYS))
 
     def values(self, context):
@@ -579,6 +590,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     def _modal(self, context, event):
         if not _still_on(self, context):
             if self.stroke is not None:
+                if 'relax_before' in self.stroke:
+                    return self._end(context)
                 self._end_stroke(context, closing=True)
                 return self._end(context)
             # (lot 1.2c, item 15: ended by a state changed under it — the Mode, the sub-tool, a tab — the event is the one
@@ -654,6 +667,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                     return {'PASS_THROUGH'}                         # (Alt alone: Blender's — the original's navigation)
                 self.mouse = (event.mouse_region_x, event.mouse_region_y)
                 self._warm(context)
+                if self.stroke and 'relax_before' in self.stroke:
+                    self._restore_relax(context)  # release was lost outside the window
                 self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
                 if self.stroke['op'] in ('lasso', 'lasso_erase'):
                     self.stroke['lasso'] = [self.mouse]              # (8532: the lasso, painted at the release)
@@ -664,6 +679,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 return {'RUNNING_MODAL'}
         if self.stroke is not None:
             if t == 'ESC' and v == 'PRESS':
+                if 'relax_before' in self.stroke:
+                    return self._end(context)
                 self.stroke.pop('lasso', None)                      # (a lasso dropped: nothing painted)
                 self._end_stroke(context)                           # (the stroke kept, as the original's release: one undo step)
             return {'RUNNING_MODAL'}                                # (nothing else while the button is down)
@@ -933,7 +950,34 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         sel = select.load(context.scene.hairmesh).prune(P)
         project = pick.region_projector(context.region, context.region_data, root.matrix_world)
         bp = props(context)
-        changed = PAINTERS[self.kind](self, context, root, P, sel, project, (x, y), self.stroke['op'], amt, bp)
+        if self.kind == 'EVEN' and 'even_checked' not in self.stroke:
+            targets = [P.items[i] for i in sel.items if P.items[i].type == 'even'] or P.of_type('even')
+            if any(k.p.get('relax') for k in targets):
+                # Keep the exact None/empty distinction and detach mutable per-curve weights.
+                masks = {k.id: _copy_mask(k) for k in targets}
+                self.stroke['relax_before'] = (P, masks)
+                self.stroke['relax_text'] = session._sha(session._text_of(root) or '')
+                self.stroke['relax_owned'] = {k.id: (k, k.mask, masks[k.id]) for k in targets}
+                self.stroke['relax_painted'] = set()
+            self.stroke['even_checked'] = True
+        if 'relax_before' in self.stroke:
+            original, masks = self.stroke['relax_before']
+            if P is not original:
+                return
+            sel.items = _owned_relax(P, self.stroke)
+            if not sel.items:
+                return  # an empty selection would paint every Even modifier
+        try:
+            changed = PAINTERS[self.kind](self, context, root, P, sel, project, (x, y), self.stroke['op'], amt, bp)
+        finally:
+            if 'relax_before' in self.stroke:
+                # dabMask can replace the dictionary when it adds a curve. Keep its new
+                # identity even if a later curve failed partway through the same dab.
+                for iid in sel.items:
+                    k = P.items[iid]
+                    if k.mask != self.stroke['relax_owned'][iid][2]:
+                        self.stroke['relax_painted'].add(iid)
+                    self.stroke['relax_owned'][iid] = (k, k.mask, _copy_mask(k))
         if changed:
             self.stroke['changed'] = True
             if self.kind in ('WEIGHT', 'RIB'):
@@ -955,8 +999,32 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if _paint_shell(self, context, root, P, sel, project, None, s['op'], 1, props(context), lasso=pts):
             s['changed'] = True
 
+    def _restore_relax(self, context):
+        stroke = self.stroke
+        if not stroke or 'relax_before' not in stroke:
+            return
+        self.stroke = None
+        P, masks = stroke.pop('relax_before')
+        root = bpy.data.objects.get(self.root_name)
+        if root is None or session.get_project(root) is not P:
+            return  # undo or a file load already replaced this project
+        changed = stroke['relax_painted'].intersection(_owned_relax(P, stroke))
+        if changed:
+            for iid in changed:
+                P.items[iid].mask = masks[iid]
+            _end_tip(self, context, root, P, {'cache': {'tips': changed}})
+            if stroke.get('saving_relax') or session._sha(session._text_of(root) or '') != stroke['relax_text']:
+                # A concurrent save may have included an unfinished dab. Write the
+                # current model with just our masks restored, keeping unrelated edits.
+                session.save_project(root, P)
+            else:
+                P.rev += 1
+            live.update(context, root, commit=False)
+
     def _end_stroke(self, context, closing=False):
-        s = self.stroke; self.stroke = None
+        s = self.stroke
+        if not s or 'relax_before' not in s:
+            self.stroke = None
         live.hold(self.root_name, False)                            # (the anchor brush held the root through the stroke: _paint_anchor)
         root = bpy.data.objects.get(self.root_name)
         if s is None or root is None:
@@ -964,10 +1032,17 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if s['changed']:
             t0 = time.perf_counter()
             P = session.get_project(root)
+            if 'relax_before' in s and (P is not s['relax_before'][0]
+                                        or not s['relax_painted'].intersection(_owned_relax(P, s))):
+                self.stroke = None
+                return
             END[self.kind](self, context, root, P, s)
+            if 'relax_before' in s:
+                s['saving_relax'] = True
             session.save_project(root, P)
             live.update(context, root)                              # (the Density's loops too, 6002-6004, here and not later: this undo step has to carry them)
             bpy.ops.ed.undo_push(message=UNDO.get(self.kind, 'HairMesh Paint'))
+            self.stroke = None
             TIMES['stroke'].append(time.perf_counter() - t0)
             del TIMES['stroke'][:-50]
             if not closing:                                         # (the session died: its area may be gone)
@@ -975,12 +1050,17 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 if context.area is not None:
                     self.header(context)                            # (a long rebuild just said so in the headers, and took this one)
         else:
+            self.stroke = None
             live.cancel(root.name)
         if pointer.holds('brush'):
             self._pointer(context, True)                            # (a rebuild's wait cursor took it)
         select.redraw(context)
 
     def _end(self, context):
+        try:
+            self._restore_relax(context)
+        except Exception:
+            errorlog.record('brush: restoring Relax mask')
         live.hold(self.root_name, False)                            # (a stroke cut short by an error)
         if STATE.get('op') is self:
             STATE['op'] = None
@@ -1128,6 +1208,20 @@ def mask_points(c):
 def _seen_all(L, c, i, p):
     """Paint Through: every point within the circle counts as seen"""
     return True
+
+
+def _copy_mask(k):
+    return None if k.mask is None else {c: list(w) for c, w in k.mask.items()}
+
+
+def _owned_relax(P, stroke):
+    # Drop ownership permanently if another operation replaces an item, replaces
+    # its mask, or edits its weights between dabs. Never overwrite that edit.
+    owned = stroke['relax_owned']
+    for iid, (item, mask, sample) in list(owned.items()):
+        if P.items.get(iid) is not item or item.mask is not mask or item.mask != sample:
+            del owned[iid]
+    return list(owned)
 
 
 def _paint_tip(op, context, root, P, sel, project, m, how, amt, bp):
