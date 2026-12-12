@@ -417,6 +417,18 @@ An Even Loops item has the **Even Loops Brush**, with the same keys: where it is
 locks are spaced evenly along every curve and run parallel to each other. The painted mask shows on the curves, dark
 teal (weak) to light green (full).
 
+### Relax Brush
+
+In **Modifiers > Topology > Even**, enable **Relax (Pin Boundaries)** before clicking **Add Relax**.
+To reuse a painted mask, select the group's existing Even Loops item and enable the same option on its sheet.
+Both modes use one modifier per group. Switching modes preserves the mask and the sheet's Strength.
+
+Use **Relax Brush** to paint along the source curves. **Ctrl** erases and **Shift** smooths the mask.
+Release the mouse to rebuild the wall and record one undo step. The brush redistributes interior loop
+positions while keeping all four wall boundaries and the division count fixed. A wall with no interior
+vertices stays unchanged. Press **Esc** during a Relax stroke to discard that stroke and leave the brush.
+Earlier strokes remain. With mixed Even Loops and Relax targets, cancellation covers both in that stroke.
+
 ### Shell brush
 
 A Proxy Shell item has the **Shell Brush**: LMB paints the walls of the stretch the shell covers, **Ctrl** erases,
