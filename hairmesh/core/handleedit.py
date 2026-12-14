@@ -125,6 +125,13 @@ def _get(h, a, side):
 def freeze(P, a):
     """every handle at `a` (each curve holding it) into that curve's c.ovr as it is now, the smoothness 1, a.man: the shape
     stays exactly as it was. Returns the curves written."""
+    vals = _freeze_values(P, a)
+    _freeze(a, vals)
+    markAnchorsDirty(P, [a])
+    return list(dict.fromkeys(h for h, _s, _o in vals))
+
+
+def _freeze_values(P, a):
     vals = []
     for h in holders(P, a):
         if not _once(h, a):
@@ -133,12 +140,14 @@ def freeze(P, a):
         for side in ('in', 'out'):
             if _neighbour(h, i, side) is not None:
                 vals.append((h, side, (H['hin'] if side == 'in' else H['hout']).clone().sub(a.pos)))
+    return vals
+
+
+def _freeze(a, vals):
     a.smooth = 1; a.man = True
     for h, side, off in vals:
         _set(h, a, side, off)
         h.dirty = True
-    markAnchorsDirty(P, [a])
-    return list(dict.fromkeys(h for h, _s, _o in vals))
 
 
 def _pair(P, a):
@@ -187,28 +196,63 @@ class HandleDrag:
     moved: bool = False
 
 
+@dataclass(eq=False)
+class Batch:
+    """(fork.21: one snapshot and one dirty set for the whole handle brush stroke)"""
+    anchors: list
+    pairs: dict
+    snap: dict
+    anchors0: list
+    off0: dict
+    dirty: list
+
+
+def begin_batch(P, anchors):
+    from . import ownslide as OS
+    xs = list(dict.fromkeys(anchors))
+    pairs = {}
+    for x in xs:
+        pr = _pair(P, x)
+        pairs[x.id] = pr if pr is not None and can_edit(P, pr[0]) else None
+    xs = list(dict.fromkeys(xs + [pr[0] for pr in pairs.values() if pr is not None]))
+    through = P.anchor_curves()
+    curves = list(dict.fromkeys(h for x in xs for h in through.get(x.id, ())))
+    dirty = dict.fromkeys(curves)
+    for h in curves:
+        for x in h.anchors:
+            dirty.update(dict.fromkeys(through.get(x.id, ())))
+    b = Batch(xs, pairs, OS.snapshot(curves), [(x, x.smooth, x.man) for x in xs], {}, list(dirty))
+    # Read even the automatic ends before writing anything: their tangents depend on the next anchor's handles.
+    vals = [(x, _freeze_values(P, x)) for x in xs]
+    for x, sides in vals:
+        _freeze(x, sides)
+    for x, sides in vals:
+        for h, side, off in sides:
+            b.off0[(h.id, x.id, side)] = off.clone()
+    return b
+
+
+def mark(P, b):
+    for h in b.dirty:
+        h.dirty = True
+    P.rev += 1
+
+
+def restore_batch(P, b):
+    from . import ownslide as OS
+    OS.restore(P, b.snap)                                           # increments rev
+    for x, smooth, man in b.anchors0:
+        x.smooth = smooth; x.man = man
+    for h in b.dirty:
+        h.dirty = True
+
+
 def begin(P, hd):
     """the press on handle `hd` (handles_of): the anchor (and its crown pair) frozen, the state of the drag"""
-    from . import ownslide as OS
-    a = hd.a
-    pr = _pair(P, a)
-    anchors = [a] + ([pr[0]] if pr is not None and can_edit(P, pr[0]) else [])
-    if pr is not None and len(anchors) == 1:
-        pr = None
-    curves = list(dict.fromkeys(h for x in anchors for h in P.anchor_curves().get(x.id, ())))
-    st = HandleDrag(a=a, nb=hd.nb, curve=hd.curve, side=hd.side, pos0=hd.pos.clone(), snap=OS.snapshot(curves),
-                    anchors0=[(x, x.smooth, x.man) for x in anchors], pair=pr)
-    for x in anchors:
-        freeze(P, x)
-    for x in anchors:
-        for h in holders(P, x):
-            i = index_of(h.anchors, x)
-            for side in ('in', 'out'):
-                if _neighbour(h, i, side) is not None:
-                    v = _get(h, x, side)
-                    st.off0[(h.id, x.id, side)] = v.clone() if v is not None else V3()
-    P.rev += 1
-    return st
+    b = begin_batch(P, [hd.a])
+    mark(P, b)
+    return HandleDrag(a=hd.a, nb=hd.nb, curve=hd.curve, side=hd.side, pos0=hd.pos.clone(), snap=b.snap,
+                      anchors0=b.anchors0, off0=b.off0, pair=b.pairs[hd.a.id])
 
 
 def _sides(h, a):
@@ -230,28 +274,7 @@ def drag(P, st, target, corner=False):
             _apply(P, st, st.pair[0], {})
         markAnchorsDirty(P, [x for x, _s, _m in st.anchors0]); P.rev += 1
         return
-    new = target.clone().sub(a.pos)
-    writes = {st.nb.id: new}                                        # neighbour id -> the offset of the handle towards it
-    if not corner and new.lengthSq() > 1e-24:
-        d = new.clone().normalize()
-        opp = _sides(st.curve, a).get(_opp(st.side))
-        if opp is not None and opp.id not in writes:
-            L = st.off0.get((st.curve.id, a.id, _opp(st.side)), V3()).length()
-            writes[opp.id] = d.clone().multiplyScalar(-L)
-        # a curve welded on one of the written segments that leaves the anchor by another (the fork of a trunk): its
-        # other handle on the same line too, and so on through every curve reached that way (in any order)
-        hs = [h for h in holders(P, a) if editable(h)]
-        grew = True
-        while grew:
-            grew = False
-            for h in hs:
-                s = _sides(h, a)
-                for side in ('in', 'out'):
-                    x = s[side]; y = s[_opp(side)]
-                    if x is not None and y is not None and x.id in writes and y.id not in writes:
-                        L = st.off0.get((h.id, a.id, _opp(side)), V3()).length()
-                        writes[y.id] = writes[x.id].clone().normalize().multiplyScalar(-L)
-                        grew = True
+    writes = line_writes(P, a, st.off0, {st.nb.id: target.clone().sub(a.pos)}, corner)
     _apply(P, st, a, writes)
     if st.pair is not None:
         _mirror(P, st, writes)
@@ -259,7 +282,38 @@ def drag(P, st, target, corner=False):
     markAnchorsDirty(P, [x for x, _s, _m in st.anchors0]); P.rev += 1
 
 
+def line_writes(P, a, off0, base, corner=False):
+    """(fork.21) Keep every direct write. Propagate each in priority order along the opposite sides of welded curves."""
+    writes = dict(base)
+    if corner or not base:
+        return writes
+    opposites = {}
+    for h in holders(P, a):
+        if not editable(h):
+            continue
+        s = _sides(h, a)
+        for side, x in s.items():
+            y = s[_opp(side)]
+            if x is not None and y is not None:
+                opposites.setdefault(x.id, []).append((y.id, (h.id, a.id, _opp(side))))
+    for key, off in base.items():
+        if off.lengthSq() <= 1e-24:
+            continue
+        todo = [key]
+        for src in todo:
+            for dst, side in opposites.get(src, ()):
+                if dst not in writes:
+                    L = off0.get(side, V3()).length()
+                    writes[dst] = writes[src].clone().normalize().multiplyScalar(-L)
+                    todo.append(dst)
+    return writes
+
+
 def _apply(P, st, x, writes, only=None):
+    apply_writes(P, st.off0, x, writes, only)
+
+
+def apply_writes(P, off0, x, writes, only=None):
     """the offsets `writes` (neighbour id -> offset) to the handles of anchor x on every hair curve (`only`: the ids of
     the curves that may take them); every other handle of x back to the press's"""
     for h in holders(P, x):
@@ -270,7 +324,7 @@ def _apply(P, st, x, writes, only=None):
                 continue
             v = writes.get(nb.id) if editable(h) and (only is None or h.id in only) else None
             if v is None:
-                v = st.off0.get((h.id, x.id, side))
+                v = off0.get((h.id, x.id, side))
                 if v is None:
                     continue
             _set(h, x, side, v.clone())
@@ -278,11 +332,14 @@ def _apply(P, st, x, writes, only=None):
 
 
 def _mirror(P, st, writes):
+    mirror_writes(P, st.a, st.pair, st.off0, writes)
+
+
+def mirror_writes(P, a, pair, off0, writes):
     """the pair b of a symmetric crown's anchor a gets a's handles mirrored: b's neighbour n maps to a's neighbour whose
     mirror n is (the pairs; the parting line's and the middle anchors are their own mirror; else the one at n's mirrored
     place: a curve end attached to a connector has no pair)"""
-    b, pm, own, cx, mine = st.pair
-    a = st.a
+    b, pm, own, cx, mine = pair
     near = {}
     for h in holders(P, a):
         for nb in _sides(h, a).values():
@@ -307,7 +364,7 @@ def _mirror(P, st, writes):
             v = writes.get(m) if m is not None else None
             if v is not None:
                 bw[nb.id] = V3(-v.x, v.y, v.z)
-    _apply(P, st, b, bw, only=mine)
+    apply_writes(P, off0, b, bw, only=mine)
 
 
 def restore(P, st):
