@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.0+fork.25 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.24 and were checked only in Blender 5.3.0.
+
+- **Brush: Handles.** The Brush sub-tool has a new **Brush** row, **Anchors** or **Handles**, above Mode. With
+  **Handles**, LMB drag moves the Bezier handle tips inside the circle in the drag direction, softer towards its rim.
+  The anchors themselves stay where they are. Mode, Affect, Mirror, Radius and Hardness work as for Anchors.
+  - Only a handle whose tip is inside the circle moves (Screen: on screen; Surface: in 3D around the touched
+    point). An anchor inside the circle whose tips are outside it is not touched.
+  - The handle on the other side stays on one line with the moved one and keeps its length, as when a handle dot is
+    dragged (fork.9). An anchor that is a corner (its handles not on one line, made with Shift in fork.9) stays a
+    corner: only the handle under the brush moves.
+  - Brushed anchors are frozen as with the handle dots: Smoothness, Roundness and Smoothing leave their handles alone
+    until **Recalculate Handles**. Moving the anchor later carries its handles.
+  - Welded trunks share the brushed handle; at a Y junction the passing curve and the branch each keep their own.
+    Symmetric crown pairs follow. With **Mirror** on, the partner anchor's matching handle moves by the mirrored
+    step. On the mirror plane, a handle along the plane slides in it, and the two handles of an anchor that mirror
+    each other move together along the axis. A partner without the matching segment is left alone.
+  - Each stroke is one undo step, **HairMesh Handle Brush**. **Esc** during a stroke keeps it, as with Anchors.
+    A click without a drag changes nothing.
+  - Before a stroke, the handles near the circle are drawn (white, orange when frozen); the ones a press would move
+    are yellow. During a stroke the moved handles and their mirrored partners are yellow.
+  - Shift+Alt, Shift+Ctrl and Ctrl+Alt do nothing with Handles. Ctrl drag and Shift drag still set the radius and
+    the hardness, so a one-sided (corner) edit is the Shift drag of a handle dot in Select.
+  - Limits: a handle of length 0 (Smoothness 0) has no direction and is not brushed. Anchors attached to a brushed
+    curve follow the new curve, as with any edit of that curve.
+
 ## 1.2.0+fork.24 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.23 and fix the remaining review findings of the Patch tool. They were checked only in
