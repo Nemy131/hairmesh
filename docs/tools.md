@@ -64,7 +64,15 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   attached to another curve, a point of a NURBS disc, the curves of a crown (and an anchor next to a crown connector's
   end), the root of a lock started from anchors, a curve passing the same anchor twice and an anchor where curves leave
   in more than one direction besides its own curve do not slide this way; on an anchor with Smooth at 0 the shape is
-  kept only approximately. The same key works with the Move gizmo on one anchor.
+  kept only approximately. The same key works with the Move gizmo.
+- *(fork: several anchors)* Start dragging the selection, then hold **Ctrl**. Each anchor follows the mouse
+  displacement from its own position when Ctrl went down. At a fork each picks the nearest curve through it
+  and stays on that curve until another is clearly closer. With one anchor the cursor still picks the point directly.
+  - Select two neighbours on any curve, including a welded branch, and both stay where Ctrl found them.
+    This also holds for a whole selected curve.
+  - Anchors that cannot slide stay put. An anchor also stays put if its neighbour is attached to a curve
+    through another slide candidate, including a branch from that candidate. Attached ends still follow their hosts.
+  - The header counts the anchors that can slide. If none can, the ordinary drag continues.
 - *(Unofficial fork)* **Drag a handle dot** of a selected anchor to edit its Bezier handle. Each selected anchor
   (up to 100) shows a line and a dot towards each neighbouring anchor: white while automatic, orange once edited.
   The handle on the other side stays on one line with the dragged one, keeping its length (3ds Max's Bezier); hold
@@ -158,9 +166,15 @@ Press **W** for the Move gizmo on the selection. The **Gizmo** menu (bottom righ
 selection can move) and the **Transform** block of the sheets also have the **Rotate Gizmo** and the **Scale Gizmo**,
 **World Axes** or **Local Axes**, **Lock X / Y / Z**, and **Duplicate**. A lock hides the handles of its axis, so the
 gizmo never moves along it. While dragging a handle, **Ctrl** scales uniformly and **Shift**
-gives finer steps. *(Unofficial fork)* Moving one anchor, **Ctrl** slides it along its own curve, keeping the curve's
-shape (see Select above); Shift wins over it, and letting go of Ctrl puts the anchor back under the gizmo, as letting
-go of Shift does.
+gives finer steps. *(fork: Move)* **Ctrl** slides one anchor as before. With several anchors the same rules as
+in Select apply, using the gizmo displacement and the nearest point in 3D. Converted meshes stay where Ctrl
+found them during the slide. Shift takes priority. Let go of Ctrl to put the selection back under the gizmo.
+
+For several anchors, **F9** remembers the final curve for each sliding anchor. Keep Ctrl down when confirming
+to replay the free move up to the last Ctrl press and the slide that followed. F9 skips earlier slides. If you
+release Ctrl before confirming, F9 repeats only the free move and loses the changes to the handles, even for
+one anchor. If an attached end came off and moved back near its host before Ctrl went down, F9 may treat it
+as still attached.
 
 ## Draw
 
