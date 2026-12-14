@@ -168,7 +168,9 @@ def convertedHere(P, m):
     if not srcs or any(_in_tree(P, w, m.parent) for w in srcs):
         return True
     kinds = {s.type for s in srcs}
-    return not any(it.type in kinds and _in_tree(P, it, m.parent) for it in P.items.values())
+    from .patches import validPatch                                 # (a broken patch is never converted: not a copy's content)
+    return not any(it.type in kinds and _in_tree(P, it, m.parent) and (it.type != 'patch' or validPatch(P, it))
+                   for it in P.items.values())
 
 
 def regenConversion(P, T, crown_data=None, only=None):

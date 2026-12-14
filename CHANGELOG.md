@@ -17,7 +17,8 @@ Blender 5.3.0.
   it). Before, the patch stayed and converted, but **Edit Patch** refused it. Such a patch saved by an earlier
   build opens without a grid in Live or Convert.
 - **Apply Symmetry.** A mirrored patch bulges to the mirrored side even when its plane passes through the
-  centre it is oriented from.
+  centre it is oriented from. The mirror's **Flip** is set to match at that moment; after moving both halves,
+  check it again.
 - **Long boundaries.** The loop search no longer fails with a recursion error on boundaries of many hundreds of
   anchors. The patch it finds is unchanged.
 - **Duplicate.** A duplicated converted mesh keeps its source patches and crowns, as it keeps its source walls.
