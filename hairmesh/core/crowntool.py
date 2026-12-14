@@ -696,7 +696,8 @@ def crownSymSync(P, said=None):
 def syncSnapshot(P):
     """(ours, 4.3: the Esc of a Blender drag puts back what frameSync moved while it ran) the position and attachment of
     every anchor attached or on a crown's curves and connectors, and every crown's last synced positions; None when
-    there is nothing a frame step could move"""
+    there is nothing a frame step could move. Fork: the attached end's attSig too — an end that came off in the drag
+    (attSig None) and was put back would otherwise not read its fraction again on the next edit of its curve"""
     crowns = P.crowns()
     if not crowns and not any(a.att is not None for a in P.anchors.values()):
         return None
@@ -705,7 +706,7 @@ def syncSnapshot(P):
         mine = any(c.parent == k.parent or c.id in (k.part, k.low) for k in crowns)
         for a in c.anchors:
             if (mine or a.att is not None) and id(a) not in keep:
-                keep[id(a)] = (a, a.pos.clone(), a.att.copy() if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None)
+                keep[id(a)] = (a, a.pos.clone(), a.att.copy() if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None, a.attSig)
     return list(keep.values()), [(k, dict(k.sym_last) if k.sym_last is not None else None, set(k.sym_said) if k.sym_said is not None else None) for k in crowns]
 
 
@@ -714,8 +715,9 @@ def syncRestore(P, snap):
     if snap is None:
         return
     anchors, syms = snap
-    for a, pos, att, attPos in anchors:
+    for a, pos, att, attPos, sig in anchors:
         a.pos.copy(pos); a.att = att.copy() if att is not None else None; a.attPos = attPos.clone() if attPos is not None else None
+        a.attSig = sig                                              # (an immutable tuple, attach._pass)
     for k, last, said in syms:
         k.sym_last = dict(last) if last is not None else None
         k.sym_said = set(said) if said is not None else None            # (lot 1.1.2: the notice said in the drag put back, said again on the next)

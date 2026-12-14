@@ -405,7 +405,7 @@ def _patch_from_dict(o, c):
         if not 1 <= v <= MAX_COUNT or v != int(v):
             raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, expected a whole number from 1 to {MAX_COUNT}')
         rc[k] = int(v)
-    # fork.23: a finite bulge out of the sheet's range (fork.13-22 took any through the API) is clamped, so the
+    # fork.24: a finite bulge out of the sheet's range (fork.13-22 took any through the API) is clamped, so the
     # project still opens; NaN / infinity are a format error (num)
     bulge = min(BULGE_MAX, max(BULGE_MIN, float(num('bulge'))))
     sides = o.get('sides')
@@ -417,12 +417,12 @@ def _patch_from_dict(o, c):
         if 'dir' in sd and (type(sd['dir']) is not int or sd['dir'] not in (-1, 1)):
             raise ProjectFormatError(f'patch {o["id"]}: invalid side direction')
     flags = {}
-    for k, default in (('flip', False), ('match', True)):           # fork.23: only a bool (or 0 / 1), as setPatchProp
+    for k, default in (('flip', False), ('match', True)):           # fork.24: only a bool (or 0 / 1), as setPatchProp
         v = o.get(k, default)
         if type(v) is not bool and not (type(v) is int and v in (0, 1)):
             raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, expected true or false')
         flags[k] = bool(v)
-    orient = o.get('orient')                                        # fork.23: absent in older files and with a head
+    orient = o.get('orient')                                        # fork.24: absent in older files and with a head
     if orient is not None:
         if (not isinstance(orient, list) or len(orient) != 3
                 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -sys.float_info.max <= x <= sys.float_info.max
@@ -434,8 +434,8 @@ def _patch_from_dict(o, c):
 
 
 def pinOrient(proj, pts=None):
-    """fork.23: without a head the frame is refitted to the hair on every open, so a patch with no stored orient (made
-    before fork.23, or brought in by Migrate) gets the centre it faces away from now and keeps it (patches.orientRef)"""
+    """fork.24: without a head the frame is refitted to the hair on every open, so a patch with no stored orient (made
+    before fork.24, or brought in by Migrate) gets the centre it faces away from now and keeps it (patches.orientRef)"""
     if proj.head is not None:
         return
     for pt in (proj.patches() if pts is None else pts):
@@ -598,7 +598,7 @@ def snapshot(proj, mesh_data=True):
             o.update(sides=[dict(sd) for sd in it.sides], rows=it.rows, cols=it.cols, bulge=it.bulge, flip=bool(it.flip))
             if not it.match:                                        # fork.18: the default keeps the old file byte for byte
                 o['match'] = False
-            if it.orient is not None:                               # fork.23: only patches made or opened without a head
+            if it.orient is not None:                               # fork.24: only patches made or opened without a head
                 o['orient'] = list(it.orient)
             for k, v in it.raw.items():                             # (keys of a later version, as read; not a known one the item dropped, e.g. q)
                 if k not in _PATCH_KNOWN:

@@ -789,7 +789,7 @@ along the coarser border so the edges meet. This can leave n-gons on the wall. T
 
 **Editing the boundary.** Scissors > **Split Ends** keeps a patch when its corner follows the connected branch.
 Separating the curves at a corner or splitting a curve strictly inside a patch side deletes the patch. So does
-a weld that pinches its boundary, such as welding middle anchors of two opposite sides into one *(fork.23)*.
+a weld that pinches its boundary, such as welding middle anchors of two opposite sides into one *(fork.24)*.
 Ctrl+Z restores the patch. Esc in **Edit Patch** cancels the tool's changes and preserves welds made outside the
 tool.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) 1.2.0+fork.23: Patch review regressions.
+# Fork (Nemy131/hairmesh) 1.2.0+fork.24: Patch review regressions.
 import json
 import os
 import sys
@@ -230,7 +230,7 @@ far = edit.makeCurve(S, None); far.anchors = [edit.newAnchor(S, V3(0, -8, 0)), e
 spt, msg = PT.makePatch(S, scs, rows=2, cols=2); PT.setPatchProp(S, spt, 'bulge', 0.25)
 data = json.loads(IO.project_file_text(S))
 for o in data['items']:
-    o.pop('orient', None)                                           # (as a file made before fork.23)
+    o.pop('orient', None)                                           # (as a file made before fork.24)
 T = edit.new_project()
 r = MG.migrateData(T, data, 'src', wrap=False)
 tp = next(iter(T.patches()))

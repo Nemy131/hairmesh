@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.2.0+fork.23 (unofficial fork, github.com/Nemy131/hairmesh)
+## 1.2.0+fork.24 (unofficial fork, github.com/Nemy131/hairmesh)
 
-These changes build on fork.22 and fix the remaining review findings of the Patch tool. They were checked only in
+These changes build on fork.23 and fix the remaining review findings of the Patch tool. They were checked only in
 Blender 5.3.0.
 
 - **Patch bulge keeps its side after reopening.** In a project without a head, the frame is refitted to the hair
@@ -14,13 +14,26 @@ Blender 5.3.0.
   whose bulge would push a vertex beyond single precision gets no mesh.
 - **Welding pinches a patch.** A weld that makes a patch boundary pass the same anchor twice, such as welding
   middle anchors of two opposite sides, now deletes the patch as other broken boundaries do (Ctrl+Z restores
-  it). Before, the patch stayed and converted, but **Edit Patch** refused it.
+  it). Before, the patch stayed and converted, but **Edit Patch** refused it. Such a patch saved by an earlier
+  build opens without a grid in Live or Convert.
+- **Apply Symmetry.** A mirrored patch bulges to the mirrored side even when its plane passes through the
+  centre it is oriented from.
 - **Long boundaries.** The loop search no longer fails with a recursion error on boundaries of many hundreds of
   anchors. The patch it finds is unchanged.
 - **Duplicate.** A duplicated converted mesh keeps its source patches and crowns, as it keeps its source walls.
+  Converting the original group again still keeps the copy's mesh.
 - **Files.** **Match Walls** and **Flip** must be true or false (or 1 / 0) in a project file.
 - **Live preview.** Rebuilding the row tables no longer recomputes the wall match of every patch. A patch still
   follows a wall whose grid changes.
+
+## 1.2.0+fork.23 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.22 and were checked only in Blender 5.3.0.
+
+- **Esc keeps attached ends consistent.** Cancelling a drag or a gizmo move now also restores what an
+  attached end remembers about its host curve. Before, an end that came off during the drag and was put
+  back by Esc could jump along its host at the next edit of that curve, such as deleting the host's last
+  anchor.
 
 ## 1.2.0+fork.22 (unofficial fork, github.com/Nemy131/hairmesh)
 
