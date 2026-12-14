@@ -118,7 +118,7 @@ class HairMeshBrushProps(PropertyGroup):
     # like their Strengths — the two brushes paint different modifiers, and one switch would change the other unseen)
     brush_tip_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     brush_even_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
-    # (fork.21: the same brush settings for anchors and Bezier handle tips)
+    # (fork.25: the same brush settings for anchors and Bezier handle tips)
     brush_anchor_target: EnumProperty(name='Brush', items=(('ANCHORS', 'Anchors', 'Move the anchors under the circle', 0),
                                                          ('HANDLES', 'Handles', 'Move only the Bezier handle tips under the circle; the anchors stay', 1)),
                                      default='ANCHORS', update=lambda self, context: _mode_changed(context))
@@ -1045,7 +1045,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             live.update(context, root, commit=False)
 
     def _restore_handles(self):
-        """(fork.21) A lost release or an error. Esc goes through _end_stroke as for Anchors."""
+        """(fork.25) A lost release or an error. Esc goes through _end_stroke as for Anchors."""
         cache = self.stroke['cache']
         root = bpy.data.objects.get(self.root_name)
         if root is not None and session.get_project(root) is cache['project'] and cache['hst'].batch is not None:
@@ -1544,7 +1544,7 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
     resamples the dirty curves it draws, and the release (_end_stroke) saves, rebuilds the walls and pushes the undo step"""
     cache = op.stroke['cache']
     if 'target' not in cache:
-        cache['target'] = bp.brush_anchor_target                     # (fork.21: fixed for the stroke)
+        cache['target'] = bp.brush_anchor_target                     # (fork.25: fixed for the stroke)
         CM.rebuild_dirty(P)
         mode = AB.SURFACE if bp.brush_anchor_mode == 'SURFACE' else AB.SCREEN
         if mode == AB.SURFACE:

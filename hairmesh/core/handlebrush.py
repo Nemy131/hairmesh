@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Nemy131 (HairMesh fork)
 # Fork (Nemy131/hairmesh): this module is an addition of the fork, not part of HairMesh 1.2.0.
-"""(fork.21) The Brush's Handles target. Capture tips once, freeze on the first drag, then work from the press."""
+"""(fork.25) The Brush's Handles target. Capture tips once, freeze on the first drag, then work from the press."""
 from dataclasses import dataclass, field
 from math import hypot
 

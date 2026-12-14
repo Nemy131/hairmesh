@@ -11,7 +11,7 @@ from . import select
 from .coords import f32, to_blender
 
 MAX_ANCHORS = 100                                                   # the handles of at most this many selected anchors (a box over a whole lock shows none)
-MAX_BRUSH_TIPS = 200                                                # (fork.21: display limit only, never a limit on the stroke)
+MAX_BRUSH_TIPS = 200                                                # (fork.25: display limit only, never a limit on the stroke)
 PICK_PX = 9                                                         # a handle dot is picked this near (the anchors' 10 px: an anchor exactly as near wins)
 OFF_ANCHOR_PX = 4                                                   # a handle closer than this to its anchor on screen is the anchor's click
 DOT_PX = 9.0
@@ -79,7 +79,7 @@ def draw(ctx, root, P, sel, region, lw, dots_fn):
 
 
 def brush_items(ctx, root, P, sel):
-    """(fork.21) The nearest tips in the brush's own viewport. Reproject current tips, match press handles by segment."""
+    """(fork.25) The nearest tips in the brush's own viewport. Reproject current tips, match press handles by segment."""
     from . import brush, pick as picking, pointer
     from ..core import curves as CM
     op = brush.running('ANCHOR')
