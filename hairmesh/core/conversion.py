@@ -334,6 +334,8 @@ def patchSignature(P, pt):
     sig = [pt.id, _j(pt.sides), pt.rows, pt.cols, repr(pt.bulge), bool(pt.flip), digests, P.S.center.toArray()]
     if not pt.match:                                                # fork.18: keep the existing signature at the default
         sig.append(['match', False])
+    if pt.orient is not None and list(pt.orient) != P.S.center.toArray():   # fork.23: only when it is not the centre already read
+        sig.append(['orient', list(pt.orient)])
     return sig
 
 

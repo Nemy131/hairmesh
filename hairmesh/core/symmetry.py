@@ -358,8 +358,14 @@ def _applyOne(P, g, later, pending, made=None):
             cand = M.Patch(id=0, type='patch', name='', sides=sides, rows=pt.rows, cols=pt.cols, bulge=pt.bulge, flip=pt.flip, match=pt.match, dirty=True)
             if not validPatch(P, cand):
                 continue
+            orient = None
+            if pt.orient is not None:                               # fork.23: the stored centre mirrored with the curves
+                orient = list(pt.orient)
+                k = 'xyz'.index(ax)
+                orient[k] = 2 * getattr(P.S.center, ax) - orient[k]
             addItem(P, 'patch', par(pt), {'name': pt.name + ' mirror', 'visible': pt.visible, 'sides': sides,
-                                          'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match, 'dirty': True})
+                                          'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match, 'dirty': True,
+                                          'orient': orient})
     for gd in [i for i in lst if i.type == 'guide']:
         n = makeGuide(P, gd.parent, [{'c': imap.get(h.get('c'), h.get('c')), 't': h.get('t')} for h in gd.hits], dict(gd.p))
         n.name = gd.name + ' mirror'; n.visible = gd.visible
