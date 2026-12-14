@@ -5,15 +5,15 @@ from .headobj import float32
 
 
 _KEYS = (*WL.WALL_KEYS, 'b2on', 'clean')
-_REQUIRED = set(_KEYS) - {'jfade'}
+_REQUIRED = set(_KEYS) - {'jfade', 'toff'}
 _SECOND = ('b2segs', 'b2bulge', 'b2flip')
-_DEFAULTS = dict(segs=1, segOff=0.0, segSpread=0.0, bulge=0.0, flip=False, bfade=0.2, tfade=0.0,
+_DEFAULTS = dict(segs=1, segOff=0.0, segSpread=0.0, bulge=0.0, flip=False, bfade=0.2, tfade=0.0, toff=0.0,
                  b2segs=1, b2on=False, clean=False)
 _FADE_MIN = float32(0.02)  # Blender's minimum slider value rounds slightly below 0.02.
 
 
 def validate(preset):
-    """Require a complete JSON object. Only the junction-specific fade may be absent."""
+    """Require a complete JSON object. Junction fade and tip fade offset are optional."""
     if not isinstance(preset, dict) or not _REQUIRED <= preset.keys() <= set(_KEYS):
         raise ValueError('Missing or unknown wall preset setting')
     result = {}
@@ -26,7 +26,7 @@ def validate(preset):
         elif key in ('flip', 'b2flip', 'b2on', 'clean'):
             valid = type(value) is bool
         else:
-            low = _FADE_MIN if key in ('bfade', 'jfade') else 0 if key == 'tfade' else -1
+            low = _FADE_MIN if key in ('bfade', 'jfade') else 0 if key in ('tfade', 'toff') else -1
             valid = type(value) in (int, float) and low <= value <= 1
         if not valid:
             raise ValueError(f'Invalid wall preset setting {key}')

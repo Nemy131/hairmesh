@@ -565,11 +565,14 @@ The Selection tab shows a sheet for the last selected item, in blocks you can op
   curves' last anchors — Reverse Direction changes it, opposite curves follow the lock's reference direction, and a
   crown-rooted wall fades opposite the root. Multiplies with Root and Junction fades, applies to the Second Surface, is
   copied by Segments to Curves and kept by Unite Locks, and is dimmed when Width Segments is 0 without a Second Surface
-  or when Bulge is 0)*, **Bulge to the Other Side**, **Clean Topology**, **Second Surface** and,
+  or when Bulge is 0)*, **Tip Fade Offset** *(Fork, 1.2.0+fork.22: share of the lock length kept flat from the free
+  tip before the bulge fades in. At 0 the fade starts at the tip. At 1 the whole lock stays flat; with offset plus tip fade above 1 the root end
+  does not reach the full bulge either. Thicken, Segments to Curves and Unite Locks keep it. The slider dims
+  when Bulge Fade (Tip) is 0 or cannot shape the wall)*, **Bulge to the Other Side**, **Clean Topology**, **Second Surface** and,
   with width segments, **Segments to Curves**. See [Workflow](workflow.md#walls).
   *(Fork, 1.2.0+fork.2:)* with several walls selected the sheet shows the last selected wall, under a line "N walls
-  selected: Width Segments, Bulge, Offset, Spread and Bulge Fade (Tip) apply to all"; **Width Segments**, **Bulge**, **Segment Offset**,
-  **Spread from Center** and **Bulge Fade (Tip)** then set all of them at once (one undo step). If their values differ
+  selected: Width Segments, Bulge, Offset, Spread and the tip fade apply to all". **Width Segments**, **Bulge**, **Segment Offset**,
+  **Spread from Center**, **Bulge Fade (Tip)** and **Tip Fade Offset** then set all of them at once (one undo step). If their values differ
   the line says so, and the next change sets every wall to the new value. The same holds for the pie's Bulge and Width
   Segments. The Second Surface checkbox and sliders, **Bulge Fade (Root)**, **Bulge Fade (Junction)** and Bulge to the
   Other Side still act on the last wall only.
@@ -583,9 +586,9 @@ only when you want to replace a preset with the same name. Presets belong to the
 are saved in its .blend file.
 
 Select the destination walls, open **Apply Wall Preset** and click a name. One undo step covers all
-changed walls. A preset includes width segments, offset, spread, bulge, direction, root and tip fades,
+changed walls. A preset includes width segments, offset, spread, bulge, direction, root and tip fades, tip fade offset,
 Clean Topology and the Second Surface switch and settings. Junction fade transfers only between two
-junction walls. Each wall keeps its own curves, group and wall type.
+junction walls. *(Fork, 1.2.0+fork.22:)* presets saved before fork.22 leave the wall's Tip Fade Offset unchanged. Each wall keeps its own curves, group and wall type.
 
 #### Group sheet
 

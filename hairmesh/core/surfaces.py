@@ -128,7 +128,12 @@ def surfaceData(P, sf, T):
             else:
                 kTip = R - 1
         Lf2 = js_max(1, (R - 1) * clamp(tfade, 0.02, 1))
-        tf = lambda k, kTip=kTip, Lf2=Lf2: ease(clamp(abs(k - kTip) / Lf2, 0, 1))
+        toff = sf.p.get('toff')
+        if isinstance(toff, (int, float)) and not isinstance(toff, bool) and toff > 0:
+            Off = (R - 1) * clamp(toff, 0, 1)
+            tf = lambda k, kTip=kTip, Lf2=Lf2, Off=Off: ease(clamp((abs(k - kTip) - Off) / Lf2, 0, 1))
+        else:
+            tf = lambda k, kTip=kTip, Lf2=Lf2: ease(clamp(abs(k - kTip) / Lf2, 0, 1))
     bulge = nullish(sf.p.get('bulge'), math.nan)
     for k in range(R):
         w = B[k].clone().sub(A[k]); f = fade(k); ft = f if tf is None else f * tf(k)
@@ -242,7 +247,7 @@ def twinWall(sf):
     return M.Surface(id=sf.id, type='surface', name=sf.name, parent=sf.parent, visible=sf.visible, twin=True, a=sf.b, b=sf.a,
                      p={'segs': js_or(p.get('b2segs'), 1), 'bulge': nullish(p.get('b2bulge'), p.get('bulge')),
                         'flip': nullish(p.get('b2flip'), not truthy(p.get('flip'))), 'bfade': p.get('bfade'),
-                        'tfade': p.get('tfade')})
+                        'tfade': p.get('tfade'), 'toff': p.get('toff')})
 
 
 def wallsOf(surfs):
