@@ -274,6 +274,9 @@ def _migrate(proj, P, name, wrap, fit):
             o['part'] = R(o.get('part')); o['low'] = R(o.get('low'))
         if t == 'patch':                                            # fork.13: its sides' curves and corner anchors (anchors of those curves)
             o['sides'] = [{**sd, 'c': R(sd['c']), 'a0': RA(sd['a0']), 'a1': RA(sd['a1'])} for sd in o['sides']]
+            if (fit and isinstance(o.get('orient'), list) and len(o['orient']) == 3
+                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in o['orient'])):
+                o['orient'] = fitPt(o['orient'])                    # fork.23: the stored centre moves with the anchors
         new.append(o)
     tops = [imap[iid] for iid in roots if iid in keep]
     if top:
@@ -317,6 +320,8 @@ def _commit(proj, name, fit, keep, byId, top, tops, new, anchors, made_anchors, 
         frame = fit_to_hair(proj)
         if frame is not None:
             proj.S = frame
+        from .hairmesh_io import pinOrient                          # fork.23: a patch brought in keeps the centre it gets now
+        pinOrient(proj, made_items)
     # curves().forEach(c => c.dirty = true); S.surfDirty = true — restore made every curve anew. Here the curves already in
     # the project keep their samples: nothing they are sampled from changed (no anchor of theirs is shared with the hair
     # that came in: curves.sampleKey, which would keep the very same lists, costs 0.1-0.2 s over the example); the
