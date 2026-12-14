@@ -1049,7 +1049,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         root = bpy.data.objects.get(self.root_name)
         if root is not None and session.get_project(root) is cache['project'] and cache['hst'].batch is not None:
             HB.cancelHandleStroke(cache['project'], cache['hst'])
-            CT.syncRestore(cache['project'], cache['sync0'])
+            if cache.get('sync0') is not None:                      # (taken with the batch; never missing, but a restore must not raise)
+                CT.syncRestore(cache['project'], cache['sync0'])
 
     def _end_stroke(self, context, closing=False):
         s = self.stroke
