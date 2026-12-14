@@ -363,9 +363,10 @@ def _applyOne(P, g, later, pending, made=None):
                 orient = list(pt.orient)
                 k = 'xyz'.index(ax)
                 orient[k] = 2 * getattr(P.S.center, ax) - orient[k]
-            addItem(P, 'patch', par(pt), {'name': pt.name + ' mirror', 'visible': pt.visible, 'sides': sides,
-                                          'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match, 'dirty': True,
-                                          'orient': orient})
+            mp = addItem(P, 'patch', par(pt), {'name': pt.name + ' mirror', 'visible': pt.visible, 'sides': sides,
+                                               'rows': pt.rows, 'cols': pt.cols, 'bulge': pt.bulge, 'flip': pt.flip, 'match': pt.match, 'dirty': True,
+                                               'orient': orient})
+            _mirrorWinding(P, pt, mp, ax)
     for gd in [i for i in lst if i.type == 'guide']:
         n = makeGuide(P, gd.parent, [{'c': imap.get(h.get('c'), h.get('c')), 't': h.get('t')} for h in gd.hits], dict(gd.p))
         n.name = gd.name + ' mirror'; n.visible = gd.visible
@@ -399,6 +400,31 @@ def _applyOne(P, g, later, pending, made=None):
     both = ax == 'x' and len(sides) == 2                            # (off on both sides: no Mirror Again keeps them all)
     master = sides.pop() if ax == 'x' and len(sides) == 1 else None    # (the crown mirrors across X only)
     return mg, no_side, crownLooseText(len(loose), master, symmetric=loose_sym == {True}, both=both)
+
+
+def _mirrorWinding(P, pt, mp, ax):
+    """fork.23 (review X12 / final review): the mirror of a patch faces the mirror of the way the patch faces. The
+    outward test of patchData can fail to tell (a patch whose plane passes through its centre): then the mirror's Flip
+    is toggled so its normal — and so its bulge — is the original's reflected, as the Live mirror shows it."""
+    from .geom import faceNormal
+    from .vec3 import V3
+    from .patches import patchData
+
+    def total(d):
+        t = V3()
+        for f in d.faces:
+            t.add(faceNormal(d.pos, f))
+        return t
+    try:
+        d0 = patchData(P, pt); d1 = patchData(P, mp)
+    except Exception:                                               # (a broken grid is left as it is: Live reports it)
+        return
+    if d0 is None or d1 is None:
+        return
+    want = total(d0)
+    setattr(want, ax, -getattr(want, ax))
+    if total(d1).dot(want) < 0:
+        mp.flip = not mp.flip
 
 
 def _groupsAbove(P, it):

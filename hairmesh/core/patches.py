@@ -959,6 +959,8 @@ def patchData(P, pt, side_points=None):
     rows, cols, used, fixed, notes = resolveCounts(pt, side_points)
     if ns not in (3, 4) or countsError(ns, rows, cols) or not _finite(pt.bulge) or not BULGE_MIN <= pt.bulge <= BULGE_MAX:
         return None
+    if _patchLoopData(P, pt) is None:                               # fork.23: a pinched boundary (an older file) — no grid,
+        return None                                                 # as Convert (validPatch) and Edit Patch (patchLoop) refuse it
     cnt = [cols, rows, cols, rows] if ns == 4 else [rows, rows, cols]
     sp = []; size = 0.0
     for i, sd in enumerate(pt.sides):
@@ -1039,7 +1041,7 @@ def orientRef(P, pt):
     """fork.23: the point a patch faces away from — its stored orient (a patch made or opened without a head, whose
     frame fit_to_hair refits on every load) or else the scene centre, as surfaceData's walls"""
     o = getattr(pt, 'orient', None)
-    if o is not None and len(o) == 3 and all(_finite(x) for x in o):
+    if o is not None and len(o) == 3 and all(type(x) in (float, int) and math.isfinite(x) for x in o):   # (as the file allows)
         return V3(*o)
     return P.S.center
 

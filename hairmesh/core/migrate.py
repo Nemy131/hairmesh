@@ -275,7 +275,7 @@ def _migrate(proj, P, name, wrap, fit):
         if t == 'patch':                                            # fork.13: its sides' curves and corner anchors (anchors of those curves)
             o['sides'] = [{**sd, 'c': R(sd['c']), 'a0': RA(sd['a0']), 'a1': RA(sd['a1'])} for sd in o['sides']]
             if (fit and isinstance(o.get('orient'), list) and len(o['orient']) == 3
-                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in o['orient'])):
+                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= 1e300 for x in o['orient'])):
                 o['orient'] = fitPt(o['orient'])                    # fork.23: the stored centre moves with the anchors
         new.append(o)
     tops = [imap[iid] for iid in roots if iid in keep]
