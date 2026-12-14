@@ -97,6 +97,8 @@ def project_from_dict(P, name='project', strip=STRIP_KEYS, load=True):
         frame = fit_to_hair(proj)
         if frame is not None:
             proj.S = frame
+        if load:                                                    # (a session's own text: session._parse pins them to its frame)
+            pinOrient(proj)
 
     proj.roots = list(P['roots'])
     proj.counters = dict(P.get('counters') or {})
@@ -384,13 +386,13 @@ def _item_from_dict(o, proj):
     return M.Item(**c)
 
 
-_PATCH_KNOWN = ('id', 'type', 'name', 'parent', 'visible', 'q', 'sides', 'rows', 'cols', 'bulge', 'flip', 'match')
+_PATCH_KNOWN = ('id', 'type', 'name', 'parent', 'visible', 'q', 'sides', 'rows', 'cols', 'bulge', 'flip', 'match', 'orient')
 
 
 def _patch_from_dict(o, c):
     """fork.13: a Patch record: rows / cols whole numbers >= 1 (read as int), bulge a finite number (float), 3 or 4 sides
     each with c, a0, a1; anything else is a ProjectFormatError, as an unknown anchor of a curve is"""
-    from .patches import MAX_COUNT
+    from .patches import BULGE_MAX, BULGE_MIN, MAX_COUNT
 
     def num(k):
         v = o.get(k)
@@ -403,6 +405,9 @@ def _patch_from_dict(o, c):
         if not 1 <= v <= MAX_COUNT or v != int(v):
             raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, expected a whole number from 1 to {MAX_COUNT}')
         rc[k] = int(v)
+    # fork.24: a finite bulge out of the sheet's range (fork.13-22 took any through the API) is clamped, so the
+    # project still opens; NaN / infinity are a format error (num)
+    bulge = min(BULGE_MAX, max(BULGE_MIN, float(num('bulge'))))
     sides = o.get('sides')
     if not isinstance(sides, list) or len(sides) not in (3, 4):
         raise ProjectFormatError(f'patch {o["id"]}: sides is {sides!r}, not 3 or 4 sides')
@@ -411,8 +416,31 @@ def _patch_from_dict(o, c):
             raise ProjectFormatError(f'patch {o["id"]}: a side without c / a0 / a1 ({sd!r})')
         if 'dir' in sd and (type(sd['dir']) is not int or sd['dir'] not in (-1, 1)):
             raise ProjectFormatError(f'patch {o["id"]}: invalid side direction')
+    flags = {}
+    for k, default in (('flip', False), ('match', True)):           # fork.24: only a bool (or 0 / 1), as setPatchProp
+        v = o.get(k, default)
+        if type(v) is not bool and not (type(v) is int and v in (0, 1)):
+            raise ProjectFormatError(f'patch {o["id"]}: {k} is {v!r}, expected true or false')
+        flags[k] = bool(v)
+    orient = o.get('orient')                                        # fork.24: absent in older files and with a head
+    if orient is not None:
+        if (not isinstance(orient, list) or len(orient) != 3
+                or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -sys.float_info.max <= x <= sys.float_info.max
+                       for x in orient)):
+            raise ProjectFormatError(f'patch {o["id"]}: orient is {orient!r}, not three numbers')
+        orient = [float(x) for x in orient]
     return M.Patch(**c, sides=[{k: sd[k] for k in ('c', 'a0', 'a1', 'dir') if k in sd} for sd in sides], rows=rc['rows'], cols=rc['cols'],
-                   bulge=float(num('bulge')), flip=bool(o.get('flip')), match=bool(o.get('match', True)))
+                   bulge=float(bulge), flip=flags['flip'], match=flags['match'], orient=orient)
+
+
+def pinOrient(proj, pts=None):
+    """fork.24: without a head the frame is refitted to the hair on every open, so a patch with no stored orient (made
+    before fork.24, or brought in by Migrate) gets the centre it faces away from now and keeps it (patches.orientRef)"""
+    if proj.head is not None:
+        return
+    for pt in (proj.patches() if pts is None else pts):
+        if pt.type == 'patch' and pt.orient is None:
+            pt.orient = [proj.S.center.x, proj.S.center.y, proj.S.center.z]
 
 
 def fit_to_hair(proj):
@@ -570,6 +598,8 @@ def snapshot(proj, mesh_data=True):
             o.update(sides=[dict(sd) for sd in it.sides], rows=it.rows, cols=it.cols, bulge=it.bulge, flip=bool(it.flip))
             if not it.match:                                        # fork.18: the default keeps the old file byte for byte
                 o['match'] = False
+            if it.orient is not None:                               # fork.24: only patches made or opened without a head
+                o['orient'] = list(it.orient)
             for k, v in it.raw.items():                             # (keys of a later version, as read; not a known one the item dropped, e.g. q)
                 if k not in _PATCH_KNOWN:
                     o.setdefault(k, _copy(v))

@@ -481,8 +481,12 @@ def fadeActs(P, sf, which):
     (jfade) only scales the bulge (it also blends the root row on a crown-rooted wall) and the second surface does not
     copy it: it acts with 2+ segments and a bulge, or 2+ segments on a crown-rooted wall; the tip fade (tfade) only
     scales the bulge, also of the second surface (twinWall copies it): acts with 2+ segments and a bulge, or through a
-    second surface of 2+ segments with a bulge"""
+    second surface of 2+ segments with a bulge. The tip offset (toff) acts only when the tip fade acts and is positive."""
     from .surfaces import hasTwin, wallCrownRoot
+    if which == 'toff':
+        tfade = sf.p.get('tfade')
+        return (isinstance(tfade, (int, float)) and not isinstance(tfade, bool) and tfade > 0
+                and fadeActs(P, sf, 'tfade'))
     if which == 'tfade':
         segs = max(1, int(sf.p.get('segs') or 0))
         bulge = sf.p.get('bulge')

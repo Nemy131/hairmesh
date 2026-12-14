@@ -247,7 +247,8 @@ def duplicateSelection(P, sel_items, sel_anchors):
             n = addItem(P, 'surface', parent, {'a': it.a, 'b': it.b, 'p': dict(it.p), 'dirty': True}); new_surfs.append(n)
         elif it.type == 'patch':                                    # fork.14
             n = addItem(P, 'patch', parent, {'sides': [dict(sd) for sd in it.sides], 'rows': it.rows, 'cols': it.cols,
-                                             'bulge': it.bulge, 'flip': it.flip, 'match': it.match, 'dirty': True}); new_patches.append(n)
+                                             'bulge': it.bulge, 'flip': it.flip, 'match': it.match, 'dirty': True,
+                                             'orient': list(it.orient) if it.orient is not None else None}); new_patches.append(n)   # fork.24
         elif it.type == 'guide' and it.kind == 'disc':
             rs = discRings(P, it)
             if len(rs) < 2:
@@ -265,7 +266,8 @@ def duplicateSelection(P, sel_items, sel_anchors):
                 # copies would be two meshes of one group shown together
                 return None
             # (the same data object, as the original's `data: it.data`; setItemObj is the Blender side's)
-            n = addItem(P, 'mesh', parent, {'data': it.data, 'pending': False, 'srcSurfs': list(it.srcSurfs), 'symBaked': it.symBaked, 'smoothN': bool(it.smoothN), 'token': it.token})   # smoothN: 1.0.2 (12589)
+            n = addItem(P, 'mesh', parent, {'data': it.data, 'pending': False, 'srcSurfs': list(it.srcSurfs), 'symBaked': it.symBaked, 'smoothN': bool(it.smoothN), 'token': it.token,   # smoothN: 1.0.2 (12589)
+                                             'srcCrowns': list(it.srcCrowns or ()), 'srcPatches': list(it.srcPatches or ())})   # fork.24: as srcSurfs
         elif it.type == 'crown':
             n = addItem(P, 'crown', parent, {'part': it.part, 'low': it.low, 'p': {**it.p, 'sym': None}, 'dirty': True}); new_crowns.append(n)
         elif it.type == 'xmod' and it.mesh is not None:             # a mesh modifier: copied with its mesh when that is copied too
