@@ -193,6 +193,7 @@ class Patch(Item):
     bulge: float = 0.0
     flip: bool = False
     match: bool = True
+    orient: list[float] | None = None  # fork.24: the point the patch faces away from (None: P.S.center); set without a head
     dirty: bool = True
 
 

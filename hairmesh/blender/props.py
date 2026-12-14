@@ -138,7 +138,7 @@ def _wall(key):
 
 
 # fork (1.2.0+fork.2): the Shape sliders below change every selected wall, not only the last one (Clean already did)
-MULTI_WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'tfade')
+MULTI_WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'tfade', 'toff')
 
 
 def selected_walls(P, sel, last):
@@ -203,11 +203,11 @@ def _wall_prop(key, kind, default=0.0):
                 for w in todo:
                     WL.setWallProp(P, w, key, f32(v))
                 return _after_slide(root)
-            if key == 'tfade' and float(sf.p.get(key) or 0) == f32(v):
+            if key in ('tfade', 'toff') and float(sf.p.get(key) or 0) == f32(v):
                 return
             if field_same(sf.p.get(key), f32(v)):
                 return
-            acts = key not in ('bfade', 'jfade', 'tfade') or E.fadeActs(P, sf, key)
+            acts = key not in ('bfade', 'jfade', 'tfade', 'toff') or E.fadeActs(P, sf, key)
             was = sf.dirty
             WL.setWallProp(P, sf, key, f32(v))
             if not acts:
@@ -890,6 +890,7 @@ class HairMeshSlideProps(PropertyGroup):
     wall_bfade: FloatProperty(name='Bulge Fade (Root)', description='Share of the lock length over which the bulge fades in from the crown (shorter — sharper)', min=0.02, max=1.0, subtype='FACTOR', get=_wall_prop('bfade', 'float', 0.2)[0], set=_wall_prop('bfade', 'float')[1])
     wall_jfade: FloatProperty(name='Bulge Fade (Junction)', description='Share of the lock length over which the bulge fades in from the junction (shorter — sharper)', min=0.02, max=1.0, subtype='FACTOR', get=_wall_prop('jfade', 'float', 0.3)[0], set=_wall_prop('jfade', 'float')[1])
     wall_tfade: FloatProperty(name='Bulge Fade (Tip)', description="Share of the lock length over which the bulge fades out towards the free tip, the end opposite the root or, otherwise, at the lock's last anchors (0 = no fade)", min=0.0, max=1.0, subtype='FACTOR', get=_wall_prop('tfade', 'float', 0.0)[0], set=_wall_prop('tfade', 'float')[1])
+    wall_toff: FloatProperty(name='Tip Fade Offset', description='Share of the lock length, from the tip, kept without bulge before the tip fade begins (0 = the fade starts at the tip)', min=0.0, max=1.0, subtype='FACTOR', get=_wall_prop('toff', 'float', 0.0)[0], set=_wall_prop('toff', 'float')[1])
 
 
 SLIDE_ATTRS = frozenset(HairMeshSlideProps.__annotations__)

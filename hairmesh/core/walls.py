@@ -132,15 +132,29 @@ def findLoop(P, cs):
     best = None; count = 0; steps = 0
 
     # every simple cycle (bounded search): anchors path + the curve of each step
-    def dfs(start, path, via, L):
-        nonlocal best, count, steps
+    def enter(v, L):
+        nonlocal steps
         if count > 20000:
-            return
+            return False
         steps += 1
         if steps > 300000 or (best is not None and L >= best['L']):
-            return
-        v = path[len(path) - 1]
-        for e in adj.get(v, []):
+            return False
+        stack.append((iter(adj.get(v, ())), L))
+        return True
+
+    # fork.24: resume each edge iterator exactly where the recursive DFS would return.
+    for start in dict.fromkeys(a for c in cs for a in c.anchors):
+        stack = []; path = [start]; via = []; seen = {start}
+        enter(start, 0)
+        while stack:
+            edges, L = stack[-1]
+            e = next(edges, None)
+            if e is None:
+                stack.pop(); seen.remove(path.pop())
+                if via:
+                    via.pop()
+                continue
+            v = path[-1]
             to = e['to']; c = e['c']
             if len(path) > 1 and to is path[len(path) - 2] and c is via[len(via) - 1]:
                 continue
@@ -151,11 +165,8 @@ def findLoop(P, cs):
                 if all(x in cv for x in cs) and (best is None or L2 < best['L']):
                     best = {'path': list(path), 'via': [*via, c], 'L': L2}
                 continue
-            if to in path:
-                continue
-            path.append(to); via.append(c); dfs(start, path, via, L2); path.pop(); via.pop()
-    for s in dict.fromkeys(a for c in cs for a in c.anchors):
-        dfs(s, [s], [], 0)
+            if to not in seen and enter(to, L2):
+                path.append(to); via.append(c); seen.add(to)
     if best is None:
         return None
     return best['path'], best['via']
@@ -312,6 +323,8 @@ def segmentsToCurves(P, lst):
                 p['bfade'] = w.p['bfade']
             if w.p.get('tfade') is not None:
                 p['tfade'] = w.p['tfade']
+            if w.p.get('toff') is not None:
+                p['toff'] = w.p['toff']
             madeS.append(addItem(P, 'surface', w.parent, {'a': chain[i].id, 'b': chain[i + 1].id, 'dirty': True, 'p': p}))
         if hasTwin(w):
             t = twinWall(w)
@@ -351,7 +364,7 @@ def averageCurve(P, c1, c2):
 
 # ---- the surface panel (8732-8822): what its controls do to the model ----
 SEG_KEYS = ('segOff', 'segSpread')
-WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'flip', 'bfade', 'jfade', 'tfade', 'b2segs', 'b2bulge', 'b2flip')
+WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'flip', 'bfade', 'jfade', 'tfade', 'toff', 'b2segs', 'b2bulge', 'b2flip')
 
 
 def setWallProp(P, sf, key, value):
