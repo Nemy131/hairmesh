@@ -198,7 +198,7 @@ class HandleDrag:
 
 @dataclass(eq=False)
 class Batch:
-    """(fork.21: one snapshot and one dirty set for the whole handle brush stroke)"""
+    """(fork.25: one snapshot and one dirty set for the whole handle brush stroke)"""
     anchors: list
     pairs: dict
     snap: dict
@@ -283,7 +283,7 @@ def drag(P, st, target, corner=False):
 
 
 def line_writes(P, a, off0, base, corner=False):
-    """(fork.21) Keep every direct write. Propagate each in priority order along the opposite sides of welded curves."""
+    """(fork.25) Keep every direct write. Propagate each in priority order along the opposite sides of welded curves."""
     writes = dict(base)
     if corner or not base:
         return writes

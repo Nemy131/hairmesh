@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) fork.21: Handles and Anchors in the same Brush session. Blender 5.3.0:
+# Fork (Nemy131/hairmesh) fork.25: Handles and Anchors in the same Brush session. Blender 5.3.0:
 #   powershell -ExecutionPolicy Bypass -File tests/run_live.ps1 -Test tests/bl_live_handle_brush_test.py -Log <log>
 # HM_SRC: the add-on, HM_EXAMPLE: Wolfcut (optional), HM_SHOTS: screenshot folder (optional).
 # Without an example, import a small project made with the same file writer.

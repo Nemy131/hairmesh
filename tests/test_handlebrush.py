@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh) fork.21: brush Bezier tips. Pure Python, no bpy:
+# Fork (Nemy131/hairmesh) fork.25: brush Bezier tips. Pure Python, no bpy:
 #   "<Blender 5.3>/5.3/python/bin/python.exe" -X utf8 tests/test_handlebrush.py
 import json
 import os

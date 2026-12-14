@@ -1431,7 +1431,7 @@ def _draw():
             pass
     try:                                                            # Fork (Nemy131/hairmesh): the Bezier handles of the selected anchors (handles.py)
         from . import handles as handlesmod
-        if ctx.scene.hairmesh.subtool == 'BRUSH':                   # (fork.21: handle tips under and around the brush)
+        if ctx.scene.hairmesh.subtool == 'BRUSH':                   # (fork.25: handle tips under and around the brush)
             items = handlesmod.brush_items(ctx, root, P, sel_now)
             handlesmod.draw_brush(ctx, root, P, items, region, lw, _draw_dots)
         else:
