@@ -40,6 +40,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   Convert joins matching open edges after shaping and welding the walls.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
+- **Brush: Handles** (fork.25): in the Brush sub-tool, choose **Handles** to brush the Bezier handle tips under the
+  circle while the anchors stay put; the opposite handle stays in line, Mirror and Affect work as for Anchors.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
   brush moves to the 3D View under the pointer.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset, Spread from Center,

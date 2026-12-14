@@ -3,12 +3,16 @@
 # Fork (Nemy131/hairmesh): this module is an addition of the fork, not part of HairMesh 1.2.0.
 """Fork: the Bezier handles of the selected anchors in the viewport (core/handleedit.py): which are shown, drawn (a
 line from the anchor to a dot), and which one a click picks. The Select tool (and the Crown tool, whose anchor clicks
-are the Select's) shows them; ops_select drags them."""
-from ..core import edit, handleedit as HE
+are the Select's) shows them; ops_select drags them. The Brush previews nearby handles and highlights the anchors
+being brushed, including their Mirror partners."""
+from math import hypot
+
+from ..core import anchorbrush as AB, edit, handlebrush as HB, handleedit as HE
 from . import select
-from .coords import to_blender
+from .coords import f32, to_blender
 
 MAX_ANCHORS = 100                                                   # the handles of at most this many selected anchors (a box over a whole lock shows none)
+MAX_BRUSH_TIPS = 200                                                # (fork.25: display limit only, never a limit on the stroke)
 PICK_PX = 9                                                         # a handle dot is picked this near (the anchors' 10 px: an anchor exactly as near wins)
 OFF_ANCHOR_PX = 4                                                   # a handle closer than this to its anchor on screen is the anchor's click
 DOT_PX = 9.0
@@ -71,8 +75,96 @@ def draw(ctx, root, P, sel, region, lw, dots_fn):
     (no depth test: they are the selection's). dots_fn: draw._draw_dots"""
     if sel is None or not active(ctx):
         return
-    hs = shown(P, sel)
-    if not hs:
+    items = [(h, 'hot' if dragging == (h.a.id, h.nb.id) else 'near') for h in shown(P, sel)]
+    _draw_handles(root, items, region, lw, dots_fn)
+
+
+def _brush_tips(P, st):
+    """(fork.25) Drivers and Mirror followers first, then their other tips, even outside Affect or the circle."""
+    segments = {}
+    if st is not None:
+        for h, *_ in st.drivers:
+            segments[h.a, h.nb] = None
+            other = st.followers.get(h)
+            if other is not None:
+                segments[other.a, other.nb] = None
+            if len(segments) >= MAX_BRUSH_TIPS:
+                break
+    active = dict.fromkeys(a for a, nb in segments)
+    current = {(a, h.nb): h for a in active for h in HE.handles_of(P, a)}
+    tips = [current[k] for k in segments if k in current]
+    tips.extend(h for k, h in current.items() if k not in segments)
+    return tips[:MAX_BRUSH_TIPS], active
+
+
+def brush_items(ctx, root, P, sel):
+    """(fork.25) Preview whole anchors by nearest tip in the brush's own viewport."""
+    from . import brush, pick as picking, pointer
+    from ..core import curves as CM
+    op = brush.running('ANCHOR')
+    if (ctx.mode != 'OBJECT' or P.settings.view.get('showAnchors') is False
+            or op is None or op.root_name != root.name or op.area != ctx.area or op.region_ptr != ctx.region.as_pointer()
+            or not pointer.shows('brush')):
+        return []
+    bp = brush.props(ctx)
+    if not op.handles_active(bp):
+        return []
+    m = op.adjust.get('centre', op.mouse) if op.adjust else op.mouse
+    if m is None:
+        return []
+    CM.rebuild_dirty(P)
+    sel = sel.prune(P)
+    anchors, _visible, shown_ids = brush.anchor_targets(op, P, sel, bp)
+    project = picking.region_projector(ctx.region, ctx.region_data, root.matrix_world)
+    R = op.radius_px(ctx)
+    cache = op.stroke['cache'] if op.stroke is not None else {}
+    st = cache.get('hst') if cache.get('project') is P else None
+    tips, active = _brush_tips(P, st)
+    if len(tips) == MAX_BRUSH_TIPS:
+        return [(h, 'hot') for h in tips]
+    reach = 1.5 * R + 300 * op.ui                                  # (fork.25: generous screen length for the preview only)
+
+    def nearby(a):
+        if a in active:
+            return False
+        s = project(a.pos)
+        return s is not None and hypot(s[0] - m[0], s[1] - m[1]) <= reach
+
+    handles = brush.handle_targets(op, P, sel, bp, anchors, shown_ids, nearby, st.batch if st else None)
+    groups = {}; nearest = {}
+    for h in handles:
+        groups.setdefault(h.a, []).append(h)
+        s = project(h.pos)
+        if s is None or s[2] >= 1:
+            continue
+        d = hypot(s[0] - m[0], s[1] - m[1])
+        if d <= 1.5 * R:
+            nearest[h.a] = min(d, nearest.get(h.a, d))
+    for a in sorted(nearest, key=nearest.get):
+        if len(tips) + len(groups[a]) > MAX_BRUSH_TIPS:
+            break
+        tips.extend(groups[a])
+    if st is not None:
+        return [(h, 'hot' if h.a in active else 'near') for h in tips]
+    if not tips:
+        return []
+    mode = AB.SURFACE if bp.brush_anchor_mode == 'SURFACE' else AB.SCREEN
+    if mode == AB.SURFACE:
+        picking.wall_soup(root, P)
+    view = brush._brush_view(ctx, root, P, project, sel)
+    view.shown = shown_ids
+    cap = HB.captureHandles(P, view, m, R, f32(bp.brush_hardness), mode, tips, anchors, shown_ids, P.S.scale, AB.NEAR_PX * op.ui)
+    hot = {h for h, _ in cap}
+    return [(h, 'hot' if h in hot else 'near') for h in tips]
+
+
+def draw_brush(ctx, root, P, items, region, lw, dots_fn):
+    """The Brush's hot (captured) and near (manual or automatic) handle tips."""
+    _draw_handles(root, items, region, lw, dots_fn)
+
+
+def _draw_handles(root, items, region, lw, dots_fn):
+    if not items:
         return
     import gpu
     from gpu_extras.batch import batch_for_shader
@@ -82,8 +174,8 @@ def draw(ctx, root, P, sel, region, lw, dots_fn):
     def w(p):
         return tuple(M @ Vector(to_blender(p)))
     lines = {}; dots = []
-    for h in hs:
-        col = DRAGGED if dragging == (h.a.id, h.nb.id) else MANUAL if h.man else AUTO
+    for h, state in items:
+        col = DRAGGED if state == 'hot' else MANUAL if h.man else AUTO
         lines.setdefault(col, []).extend((w(h.a.pos), w(h.pos)))
         dots.append((w(h.pos), (col, DOT_PX, 0.0)))
     sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
