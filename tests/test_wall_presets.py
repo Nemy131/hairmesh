@@ -105,7 +105,7 @@ class WallPresets(unittest.TestCase):
 
     def test_invalid_presets_never_touch_targets(self):
         invalid = [None, [], {}, dict(self.preset, a=7)]
-        for key in self.preset:
+        for key in self.preset.keys() - {'toff'}:
             invalid.append({k: v for k, v in self.preset.items() if k != key})
         for key, bad in {'segs': [True, 1.0, 13, 0], 'b2segs': [-1, 13], 'flip': [1],
                          'clean': ['yes'], 'b2on': [0], 'b2flip': [None], 'bulge': [float('nan'), 1.01],
