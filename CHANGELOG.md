@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0+fork.22 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.20 and were checked only in Blender 5.3.0.
+
+- **Tip Fade Offset.** On the wall's Shape sheet, just below **Bulge Fade (Tip)**, set how much of the lock
+  stays flat from the free tip before the bulge fades in. At 0 the fade starts at the tip. The slider dims
+  when Bulge Fade (Tip) is 0. The offset applies to the Second Surface too. Segments to Curves, Thicken and
+  Unite Locks keep it, and wall presets save it. An offset plus tip fade above 1 also keeps the root end from
+  reaching the full bulge. Presets saved before fork.22 still apply and leave the wall's offset as it is; presets
+  saved from fork.22 on carry the offset, so an older build (fork.21 or earlier) does not read them.
+
 ## 1.2.0+fork.20 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.19 and were checked only in Blender 5.3.0.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fork (Nemy131/hairmesh): live test of the wall sheet's Bulge Fade (Tip) slider (1.2.0+fork.15), in a
+# Fork (Nemy131/hairmesh): live test of the wall sheet's Bulge Fade (Tip) slider (1.2.0+fork.15) and Tip Fade Offset (fork.22), in a
 # real Blender window with simulated events. Blender 5.3.0 only:
 #   tests/run_live.ps1 -Test tests/bl_live_bulge_tip_test.py     (keeps the window off the primary monitor)
 # Environment: HM_SRC = the hairmesh add-on folder (default: ../hairmesh), HM_EXAMPLE = the Wolfcut .hairmesh.
@@ -215,6 +215,8 @@ def gen_main():
     flat = sheet_flat(P, P.items[ids[-1]])
     check('벽 시트에 Bulge Fade (Tip) 슬라이더', 'wall_tfade' in flat and 'Bulge Fade (Tip)' in flat, '')
     check('슬라이더 표시값 0', abs(hm.wall_tfade) < 1e-9, str(hm.wall_tfade))
+    j0 = flat.find("'wall_toff'")
+    check('Bulge Fade (Tip) 0이면 Tip Fade Offset 흐림', j0 >= 0 and "'active': False" in flat[j0:j0 + 60], flat[j0:j0 + 60])
     sig0 = mesh_sig(root, live)
     other0 = dict(P.items[other].p)
 
@@ -231,6 +233,21 @@ def gen_main():
     _t = bpy.data.texts.get(root.get('hairmesh_text') or '')
     check('저장 텍스트에 tfade', _t is not None and '"tfade"' in _t.as_string(), '')
 
+    # fork.22: Tip Fade Offset (p.toff), under Bulge Fade (Tip)
+    flat = sheet_flat(P, P.items[ids[-1]])
+    i0 = flat.find("'wall_toff'")
+    check('벽 시트에 Tip Fade Offset 슬라이더(활성)', i0 >= 0 and 'Tip Fade Offset' in flat and "'active': False" not in flat[i0:i0 + 60], flat[i0:i0 + 60])
+    check('Tip Fade Offset 표시값 0', abs(hm.wall_toff) < 1e-9, str(hm.wall_toff))
+    with ov():
+        hm.wall_toff = 0.3
+    yield from settle()
+    root, P = project_state()
+    vo = [P.items[i].p.get('toff') for i in ids]
+    check('선택한 벽 2개 모두 toff 0.3', all(x is not None and abs(float(x) - 0.3) < 1e-6 for x in vo), str(vo))
+    check('toff: 선택 안 한 벽은 그대로', P.items[other].p == other0)
+    check('toff: 라이브 메시가 바뀜', mesh_sig(root, live) != sig1, '')
+    yield from popup_shot('sheet_toff_03')
+
     # .hairmesh round trip
     path = os.path.join(TMP, 'rt.hairmesh')
     with ov():
@@ -240,7 +257,14 @@ def gen_main():
     P2 = IO.read_project(path)
     v2 = [P2.items[i].p.get('tfade') for i in ids]
     check('불러온 파일에 tfade 유지', all(x is not None and abs(float(x) - 0.5) < 1e-6 for x in v2), str(v2))
+    v3 = [P2.items[i].p.get('toff') for i in ids]
+    check('불러온 파일에 toff 유지', all(x is not None and abs(float(x) - 0.3) < 1e-6 for x in v3), str(v3))
 
+    undo_back()
+    yield from settle()
+    root, P = project_state()
+    check('Undo로 toff 되돌림, tfade는 남음', all(not P.items[i].p.get('toff') and P.items[i].p.get('tfade') for i in ids), str([P.items[i].p for i in ids]))
+    check('toff Undo 후 메시가 tfade 0.5 상태', mesh_sig(root, live) == sig1, '')
     undo_back()
     yield from settle()
     root, P = project_state()
