@@ -273,7 +273,22 @@ pend = ED.addItem(P, 'mesh', g.id, {'data': None, 'pending': True, 'srcSurfs': [
 check('Final 1: the copy is not converted here', m1.parent != g.id and m1.srcPatches == [gpt.id] and not CNV.convertedHere(P, m1))
 check('Final 1: reconverting the original replaces only its own mesh',
       CNV.replacedBy(P, m0, [pend.id]) and not CNV.replacedBy(P, m1, [pend.id]))
-check('Final 1: a mesh whose patch moved away is still replaced', CNV.convertedHere(P, m0))
+check('Final 1: the original mesh is converted here', CNV.convertedHere(P, m0))
+# its patch (with its curves) moved to another group, a broken patch left behind: that group's conversion replaces it
+P = edit.new_project()
+g = GR.createGroup(P, None, 'G'); h = GR.createGroup(P, None, 'H')
+q1cs = square_into(P); q2cs = square_into(P)
+for c in [*q1cs, *q2cs]:
+    c.parent = g.id
+P.childrenOf(None)[:] = [i for i in P.childrenOf(None) if P.items[i].type == 'group']
+P.childrenOf(g.id).extend(c.id for c in [*q1cs, *q2cs])
+q1, _ = PT.makePatch(P, q1cs, rows=2, cols=2); q2, _ = PT.makePatch(P, q2cs, rows=2, cols=2)
+q2.rows = 0                                                         # (broken: never converted)
+mg = ED.addItem(P, 'mesh', g.id, {'data': None, 'pending': False, 'srcSurfs': [], 'srcPatches': [q1.id]})
+for it in (q1, *q1cs):
+    P.childrenOf(g.id).remove(it.id); it.parent = h.id; P.childrenOf(h.id).append(it.id)
+ph = ED.addItem(P, 'mesh', h.id, {'data': None, 'pending': True, 'srcSurfs': [], 'srcPatches': [q1.id]})
+check('Final 1: moved patch with a broken one left behind: replaced', not PT.validPatch(P, q2) and CNV.replacedBy(P, mg, [ph.id]))
 
 
 # Final review 2: Apply Symmetry mirrors the bulge side even when the outward test cannot tell (centre in the plane).
