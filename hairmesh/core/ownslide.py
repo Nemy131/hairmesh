@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Nemy131 (HairMesh fork)
 # Fork (Nemy131/hairmesh): this module is an addition of the fork, not part of HairMesh 1.2.0.
-"""Fork: slide an anchor along its OWN curve (Ctrl while dragging one anchor, or while moving it with the Move gizmo),
+"""Fork: slide anchors along their OWN curves (Ctrl while dragging, or while moving with the Move gizmo),
 the curve keeping its shape. Shift slides it onto ANOTHER curve (pick.snap_drag_to_curve, edit.gizmoSlide); nothing
 of HairMesh 1.2.0 slid an anchor along the curve it belongs to.
 
@@ -15,8 +15,13 @@ automatic tangents of the neighbours, a branch leaving from a neighbour, the cur
 where it was (c.ovr), so nothing outside the window moves. An end anchor slides inward only, along its last segment
 (the curve gets shorter; back out as far as where it was while Ctrl stays down).
 
+(several anchors) each follows the same displacement from Ctrl, choosing its own window at a fork
+(selected neighbours, anchors without a window and those beside an end attached to another candidate's curve
+stay where Ctrl found them). Only the active windows write handles, then freeze the rest together.
+
 Pure Python, no bpy: the operators (ops_select, ops_gizmo) only pick the place on the window from the cursor."""
 import math
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from . import model as M
@@ -312,6 +317,143 @@ def open_windows(P, a):
     return [W for W in (open_window(P, c, a) for c in windows(P, a)) if not W.bad]
 
 
+def written_keys(W):
+    """(fork: group slide) every (curve, anchor, side) place may write before freezing, including aligned branches"""
+    keys = {(g.id, W.a.id, sd) for _, ent in W.align for g, sd, _, _ in ent}
+    for h in W.trunk:
+        for b in (W.prev, W.nxt):
+            if b is not None:
+                for x, y in ((W.a, b), (b, W.a)):
+                    sd = side_of(h, x, y)
+                    if sd is not None:
+                        keys.add((h.id, x.id, sd))
+    return keys
+
+
+def adjacent(P, a, b):
+    """neighbours on any curve, including a welded branch"""
+    return any(side_of(h, a, b) is not None for h in P.anchor_curves().get(a.id, ()))
+
+
+@dataclass(eq=False)
+class Group:
+    """what Ctrl kept for the selection (all windows opened before any anchor moved) and the picks so far"""
+    moving: list                                                    # the anchors free to slide
+    fixed: list                                                     # the rest of the selection (kept at pos0)
+    ws: dict                                                        # the candidate windows by anchor id
+    pos0: dict                                                      # each selected anchor's position at Ctrl, by id
+    snaps: list                                                     # the windows' handle snapshots (each move and Esc)
+    sync: list                                                      # attached ends and lock roots (position, attachment, attPos, attSig)
+    cur: dict = field(default_factory=dict)                         # the current window by anchor id (at a fork)
+    last: dict = field(default_factory=dict)                        # the last (window, length) by anchor id (off screen)
+
+
+def _sync_snapshot(P):
+    """what the frame after a move can change (attach.updateAttachments, rib.followFrames)"""
+    from .rib import ribEnds
+    keep = dict.fromkeys(a for a in P.anchors.values() if a.att is not None)
+    for c in P.curves():
+        if c.anchors and ribEnds(P, c) is not None:
+            keep[c.anchors[0]] = None
+    return [(a, a.pos.clone(), a.att.copy() if a.att is not None else None,
+             a.attPos.clone() if a.attPos is not None else None, deepcopy(a.attSig)) for a in keep]
+
+
+def open_group(P, anchors):
+    """keep all windows before moving anything (None leaves the ordinary drag running)"""
+    selected = {a.id: a for a in anchors}
+    # (walk each curve once for selected neighbours, even for a whole selected curve)
+    fixed = set()
+    for c in P.curves():
+        A = c.anchors
+        for i in range(0 if c.closed and len(A) > 2 else 1, len(A)):
+            a, b = A[i - 1], A[i]
+            if a is not b and a.id in selected and b.id in selected:
+                fixed.update((a.id, b.id))
+    ws = {}; snaps = []; owners = {}
+    for i, a in selected.items():
+        if i in fixed:
+            continue
+        ws[i] = open_windows(P, a)
+        if not ws[i]:
+            fixed.add(i)                                            # (no usable window)
+            continue
+        for h in P.anchor_curves().get(i, ()):
+            if not (h.junc or h.ring or h.path):
+                owners.setdefault(h, set()).add(i)
+        for W in ws[i]:
+            snaps.append(W.snap)
+            for _, ent in W.align:
+                for g, _, _, _ in ent:
+                    owners.setdefault(g, set()).add(i)
+    for i, choices in ws.items():                                   # (an attached neighbour: count all candidates before exclusions)
+        if any(owners.get(P.items.get(b.att.c), set()) - {i}
+               for W in choices for b in (W.prev, W.nxt) if b is not None and b.att is not None):
+            fixed.add(i)
+    moving = [a for i, a in selected.items() if i not in fixed]
+    if not moving:
+        for snap in reversed(snaps):
+            restore(P, snap)
+        return None
+    return Group(moving, [a for i, a in selected.items() if i in fixed], ws,
+                 {i: a.pos.clone() for i, a in selected.items()}, snaps, _sync_snapshot(P))
+
+
+def _restore_sync(G):
+    """put back only what changed since Ctrl (leave unrelated attached ends and their curves alone)"""
+    dirty = []
+    for a, pos, att, attPos, sig in G.sync:
+        changed = False
+        if not a.pos.equals(pos):
+            a.pos.copy(pos)
+            changed = True
+        if (a.att.key() if a.att is not None else None) != (att.key() if att is not None else None):
+            a.att = att.copy() if att is not None else None
+            changed = True
+        if (a.attPos is None) != (attPos is None) or (attPos is not None and not a.attPos.equals(attPos)):
+            a.attPos = attPos.clone() if attPos is not None else None
+            changed = True
+        if a.attSig != sig:
+            a.attSig = deepcopy(sig)
+            changed = True
+        if changed and a.id not in G.pos0:
+            dirty.append(a)
+    return dirty
+
+
+def place_group(P, G, choices):
+    """replay one Ctrl step from scratch (a missing pick keeps that anchor's last pick or its starting place)"""
+    curves = restore(P, {i: entry for snap in G.snaps for i, entry in snap.items()})
+    dirty = _restore_sync(G)
+    selected = G.fixed + G.moving
+    for a in selected:
+        a.pos.copy(G.pos0[a.id])
+    used = {}; active = []
+    for a in G.moving:
+        i = a.id
+        pick = choices.get(i, G.last.get(i))
+        if pick is None:
+            used[i] = None
+            continue
+        W, s = pick
+        s = clamp_s(W, s)
+        if abs(s - W.s0) <= 1e-12 * js_max(W.total(), 1e-12):
+            s = W.s0
+        else:
+            active.append(W)
+        G.cur[i] = W; G.last[i] = (W, s); used[i] = s
+    keys = set()
+    for W in active:
+        place(P, W, used[W.a.id], alone=False)
+        keys.update(written_keys(W))
+    if active:
+        freeze_changed(P, active, skip=(keys, {W.a.id for W in active}))
+    for h in curves:
+        h.fair_cache = None
+    markAnchorsDirty(P, selected + dirty); P.rev += 1
+    return used
+
+
 def locate(W, s):
     """length s along the window -> (kept segment, u): 'in' (prev -> anchor) or 'out' (anchor -> next)"""
     L = W.L; j = 0
@@ -376,13 +518,16 @@ def _poly(W, s, before):
     return [p] + [q for q, l in zip(W.pts, W.L) if l > s]
 
 
-def place(P, W, s):
+def place(P, W, s, alone=True):
     """the anchor at length s of the window (clamped to [lo, hi]) on the kept curve: the segment that lies inside one
     kept segment cut from it exactly, the one across the old place fitted, every other handle the move changed frozen
-    where it was. Returns the s used."""
+    where it was. Returns the s used (in a group only place and write, restore and freeze once for the group)"""
     s = clamp_s(W, s)
     a = W.a
     if abs(s - W.s0) <= 1e-12 * js_max(W.total(), 1e-12):
+        if not alone:
+            a.pos.copy(W.pos0)
+            return W.s0
         restore(P, W.snap)                                          # back where Ctrl found it: the very handles
         a.pos.copy(W.pos0)
         markAnchorsDirty(P, [a]); P.rev += 1
@@ -420,6 +565,8 @@ def place(P, W, s):
                 else:
                     off = v.clone().divideScalar(a.smooth)          # (where it was)
                 _set(g, a, sd, off)
+    if not alone:
+        return s
     for h in W.trunk:
         h.fair_cache = None
     markAnchorsDirty(P, [a])
@@ -428,14 +575,39 @@ def place(P, W, s):
     return s
 
 
-def freeze_changed(P, W, rounds=3):
+def _group_frozen(windows, skip):
+    """one record per handle, the tightest tolerance of its windows, natural ends last"""
+    keys, moving = skip
+    records = {}; tolerances = {}
+    for W in windows:
+        tol = SAME * js_max(W.total() * W.total(), 1e-12)
+        for rec in W.frozen:
+            h, _, x, sd, _ = rec
+            key = (h.id, x.id, sd)
+            if key in keys or x.id in moving:
+                continue
+            records[key] = rec
+            tolerances[key] = min(tol, tolerances.get(key, tol))
+    rest = []; ends = []
+    for h, k, x, sd, q in records.values():
+        (ends if not h.closed and k in (0, len(h.anchors) - 1) else rest).append((h, k, x, sd, q))
+    return rest + ends, tolerances
+
+
+def freeze_changed(P, W, rounds=3, skip=None):
     """every handle recorded at Ctrl (W.frozen) that the move changed goes back where it was, as a frozen handle of its
     curve (ovr); the natural ends last (they aim at a neighbour's handle, kept by then); repeated, since a handle kept
-    can change one that reads it"""
-    tol = SAME * js_max(W.total() * W.total(), 1e-12)
+    can change one that reads it (with skip=(written keys, moving ids), W may be all active windows)"""
+    if skip is None:
+        tol = SAME * js_max(W.total() * W.total(), 1e-12)
+        records = W.frozen
+    else:
+        records, tolerances = _group_frozen([W] if isinstance(W, Window) else W, skip)
     for _ in range(rounds):
         changed = False
-        for h, k, x, sd, q in W.frozen:
+        for h, k, x, sd, q in records:
+            if skip is not None:
+                tol = tolerances[h.id, x.id, sd]
             if handle_point(P, h, k, sd).distanceToSquared(q) <= tol:
                 continue
             sm = x.smooth

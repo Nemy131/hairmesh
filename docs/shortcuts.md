@@ -121,9 +121,14 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Key | Action |
 |---|---|
 | Shift | Slide Along Curve |
-| Ctrl | Slide Along Its Own Curve (fork) |
+| Ctrl | Slide Along Its Own Curve (fork, one or more anchors) |
 | Alt | Follow Head Surface |
 | Esc | Cancel |
+
+*(fork: Ctrl)* Start the drag first. One anchor still follows the cursor. With several, each follows the
+mouse displacement from Ctrl and picks its own curve at a fork, switching when another is clearly closer.
+Selected neighbours on any curve and anchors that cannot slide stay put. An anchor also stays put beside
+an end attached to a curve through another slide candidate. If none can slide, the normal drag continues.
 
 ### Select: sliding along a connector
 
@@ -167,9 +172,14 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Key | Action |
 |---|---|
 | LMB Drag | Move the Handle |
-| Ctrl | Uniform Scale / Slide Along Its Own Curve (one anchor, fork) |
+| Ctrl | Uniform Scale / Slide Along Its Own Curve (fork, one or more anchors) |
 | Shift | 0.1 Steps / Slide Along Curve |
 | RMB / Esc | Cancel |
+
+*(fork: Move)* The same Ctrl rules apply in 3D. For several anchors, **F9** remembers each sliding anchor's
+final curve. F9 uses the free move up to the last Ctrl press and skips earlier slides. Release Ctrl before
+confirming and F9 repeats only the free move, losing the handle changes even for one anchor. An end that
+came off and returned near its host may stay attached on replay.
 
 ### Scissors: Curve
 

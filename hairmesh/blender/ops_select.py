@@ -52,10 +52,11 @@ CIRCLE_STEP_PX = 5                                                  # the wheel 
 DRAG_HEADER = 'HairMesh: Moving Anchor(s)'
 FOLLOW_HEADER = 'HairMesh: Following the Head'
 NO_HEAD_HEADER = 'HairMesh: Moving Anchor(s), No Head Shown'
-DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Ctrl',), 'Slide Along Its Own Curve'), (('Alt',), 'Follow Head Surface'), (('Esc',), 'Cancel'))   # (fork: Ctrl)
+DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Ctrl',), 'Slide Along Its Own Curve'), (('Alt',), 'Follow Head Surface'), (('Esc',), 'Cancel'))   # (fork: Ctrl on one or more anchors)
 NO_HEAD_KEYS = (DRAG_KEYS[0], DRAG_KEYS[1], DRAG_KEYS[3])           # (Alt has no head to follow)
-OWN_HEADER = 'HairMesh: Sliding Along Its Own Curve'                # fork: Ctrl while dragging one anchor (core/ownslide.py)
+OWN_HEADER = 'HairMesh: Sliding Along Its Own Curve'                # (fork: Ctrl while dragging anchors, core/ownslide.py)
 OWN_NONE = 'HairMesh: This Anchor Cannot Slide Along Its Own Curve'
+OWN_NONE_MANY = 'HairMesh: None of These Anchors Can Slide Along Their Own Curves'
 OWN_SWITCH_PX = 6                                                   # fork: another curve through the anchor takes over when nearer by this (as snap_drag_to_curve)
 SLIDE_KEYS = ((('LMB Drag',), 'Slide Along the Connector'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))
 SLIDE_KEYS_CURVE = ((('LMB Drag',), 'Slide Along the Curve'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))   # (lot 1.4c: an end attached to any curve)
@@ -242,9 +243,11 @@ class _AnchorDragMixin:
         if d.snap is not None:                                      # Shift released: free again from here, no jump
             edit.dragSnapRelease(d, ray); drawmod.snap_curve = None
             live.header(context.area, DRAG_HEADER)
-        # fork: Ctrl, read during the drag (a Ctrl + click is the selection's), slides the one anchor along its own curve,
-        # the curve keeping its shape (core/ownslide.py); let go: free again from there, the shape kept
+        # fork: Ctrl, read during the drag (a Ctrl + click is the selection's), slides the anchor along its own curve
+        # (several anchors: each along its own, core/ownslide.py), the curve keeping its shape; let go: free again from there, the shape kept
         if ctrl and len(d.list) == 1 and getattr(self, 'own_armed', True) and not getattr(self, 'own_no', False) and self._own_move(context, event):
+            return
+        if ctrl and len(d.list) >= 2 and getattr(self, 'own_armed', True) and not getattr(self, 'own_no', False) and self._own_move_many(context, event):
             return
         if getattr(self, 'own', None) is not None:
             self._own_off(context, ray)
@@ -350,6 +353,49 @@ class _AnchorDragMixin:
         if own['s'] != w.s0 or own['moved']:
             d.moved = True; own['moved'] = True                     # (a Ctrl pressed and let go where the anchor is: no move)
         drawmod.weld_cand = None                                    # (as the Shift slide: no weld candidate)
+        self._after_move(context, weld=False, attach=False)
+        return True
+
+    def _own_move_many(self, context, event):
+        """(fork: several anchors) each follows the mouse displacement from Ctrl, picking its own window"""
+        v = self.view; P = v.P; d = self.drag
+        x, y = event.mouse_region_x, event.mouse_region_y
+        if self.own is None:
+            CM.rebuild_dirty(P)
+            G = OS.open_group(P, d.list)
+            if G is None:
+                self.own_no = True
+                live.header(context.area, OWN_NONE_MANY)
+                return False
+            self.own_snaps.extend(G.snaps)
+            d.follow = None
+            self.own = {'group': G, 'm0': (x, y), 'moved': False}
+            live.header(context.area, f'{OWN_HEADER}: {len(G.moving)} of {len(d.list)} Anchors')
+        own = self.own; G = own['group']; x0, y0 = own['m0']
+        choices = {}
+        for a in G.moving:
+            i = a.id; p = v.project(G.pos0[i])
+            if p is None:
+                continue                                            # (behind the camera: keep the last pick)
+            tx, ty = p[0] + (x - x0), p[1] + (y - y0)
+            best = cur = None
+            for w in G.ws[i]:
+                here = G.last[i][1] if w is G.cur.get(i) else w.s0
+                r = OS.s_from_screen(w, v.project, tx, ty, prefer=here)
+                if r is None:
+                    continue
+                if best is None or r[1] < best[1][1]:
+                    best = (w, r)
+                if w is G.cur.get(i):
+                    cur = (w, r)
+            if best is not None:
+                if cur is not None and cur[1][1] <= best[1][1] + v.px(OWN_SWITCH_PX):
+                    best = cur
+                choices[i] = (best[0], best[1][0])
+        used = OS.place_group(P, G, choices)
+        if own['moved'] or any(s is not None and s != G.cur[i].s0 for i, s in used.items()):
+            d.moved = True; own['moved'] = True
+        drawmod.snap_curve = None; drawmod.weld_cand = None
         self._after_move(context, weld=False, attach=False)
         return True
 
