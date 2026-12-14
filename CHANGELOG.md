@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0+fork.21 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.20 and were checked only in Blender 5.3.0.
+
+- **Esc keeps attached ends consistent.** Cancelling a drag or a gizmo move now also restores what an
+  attached end remembers about its host curve. Before, an end that came off during the drag and was put
+  back by Esc could jump along its host at the next edit of that curve, such as deleting the host's last
+  anchor.
+
 ## 1.2.0+fork.20 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.19 and were checked only in Blender 5.3.0.
