@@ -295,6 +295,14 @@ the other once more, for curves you added on one side.
 
 For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
 
+**Brush** (fork.25), the first row: **Anchors** (as below) or **Handles**. With **Handles**, LMB drag moves the
+Bezier handle tips inside the circle in the drag direction, softer toward its rim, and the anchors stay put. The
+handle on the other side stays on one line and keeps its length (a corner anchor stays a corner). Brushed anchors
+keep their handles, as after dragging a handle dot (see [Select](#select)), until **Recalculate Handles**. Mode,
+Affect, Mirror, Radius and Hardness work as for Anchors; Shift+Alt, Shift+Ctrl and Ctrl+Alt do nothing. The handles
+near the circle are drawn, yellow for the ones a press would move. A handle of length 0 cannot be brushed. The rest
+of this section is about **Anchors**.
+
 - **LMB drag:** the anchors under the circle follow, softer toward its rim.
 - **Shift+Alt:** smooth. **Shift+Ctrl:** inflate the lock. **Ctrl+Alt:** shrink it. (Fork.6: these were Shift and Ctrl.)
 - **Mode**: **Screen** moves everything inside the circle; **Surface** moves only the hair nearest the touched point.
