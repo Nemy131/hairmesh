@@ -31,7 +31,7 @@ the Blender axis they show as."""
 import math
 
 import bpy
-from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty
+from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
 from mathutils import Matrix, Vector
 
 from ..core import curves as CM, duplicate as DUP, edit, effects, groups as G, ownslide as OS, weld as W
@@ -56,8 +56,9 @@ UNIT = {'x': V3(1, 0, 0), 'y': V3(0, 1, 0), 'z': V3(0, 0, 1)}
 NEED_ANCHORS = 'The gizmo moves the selection: select anchors (click one, Shift+click adds, or drag a box), curves, walls or a group (the HairMesh Outliner, O)'
 NEED_SELECT = 'The gizmo works in the Select sub-tool (key 1)'
 HEADER = 'HairMesh Gizmo'
-KEYS = ((('LMB Drag',), 'Move the Handle'), (('Ctrl',), 'Uniform Scale / Slide Along Its Own Curve'), (('Shift',), '0.1 Steps / Slide Along Curve'), (('RMB', 'Esc'), 'Cancel'))   # (fork: Ctrl on one anchor)
+KEYS = ((('LMB Drag',), 'Move the Handle'), (('Ctrl',), 'Uniform Scale / Slide Along Its Own Curve'), (('Shift',), '0.1 Steps / Slide Along Curve'), (('RMB', 'Esc'), 'Cancel'))   # (fork: Ctrl on one or more anchors)
 OWN_HEADER = 'HairMesh Gizmo: Sliding Along Its Own Curve'         # fork (core/ownslide.py)
+OWN_NONE_MANY = 'HairMesh Gizmo: None of These Anchors Can Slide Along Their Own Curves'
 
 
 def own_windows(P, a):
@@ -690,8 +691,10 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
     lock_model: BoolVectorProperty(name='Lock (Model Axes)', description='Non-modal: the locked axes x, y, z of the model', size=3, default=(False, False, False), options={'SKIP_SAVE'})
     ctrl: BoolProperty(name='Ctrl', description='Scale: uniform (the axis that changed most)', default=False, options={'SKIP_SAVE'})
     shift: BoolProperty(name='Shift', description='Scale: 0.1 steps · Move one anchor: slide along the nearest curve', default=False, options={'SKIP_SAVE'})
-    own_slide: BoolProperty(name='Own Curve', description='Fork (Ctrl while moving one anchor): it slides along its own curve, the curve keeping its shape', default=False, options={'SKIP_SAVE'})
+    own_slide: BoolProperty(name='Own Curve', description='Fork: Ctrl slides each eligible anchor along its own curve, the curve keeping its shape', default=False, options={'SKIP_SAVE'})
+    own_group: BoolProperty(name='Own Curve Group', description='Replay the group slide used during the drag', default=False, options={'HIDDEN', 'SKIP_SAVE'})
     own_from: FloatVectorProperty(name='Own Curve From', description='Fork: the move (model space) at which Ctrl went down: the curve is kept as it was there', size=3, default=(0.0, 0.0, 0.0), options={'HIDDEN', 'SKIP_SAVE'})
+    own_hosts: StringProperty(name='Own Curves', description='Fork: the last curve chosen at each fork (anchor:curve pairs)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     use_pivot: BoolProperty(name='Pivot', description='Non-modal: turn / scale about `pivot` instead of the median point of the selected anchors', default=False, options={'SKIP_SAVE'})
     pivot: FloatVectorProperty(name='Pivot', description='Model space', size=3, default=(0.0, 0.0, 0.0), options={'SKIP_SAVE'})
     attach_to: IntProperty(name='Attach To', description=ATTACH_TO, default=-1, options={'HIDDEN', 'SKIP_SAVE'})
@@ -733,7 +736,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.turn = 0.0; self.a_last = self._screen_angle(event) if self.mode == 'ROTATE' else None
         self.level_h = defaultStep(v.P)
         self.follow = MeshFollow(v.root, self.st); self.M = None   # (4.0: the converted meshes inside follow the drag)
-        self.own = None; self.own_snaps = []; self.own_no = False  # fork: the slide along its own curve (Ctrl on one anchor)
+        self.own = None; self.own_snaps = []; self.own_no = False  # (fork: the slide along each anchor's own curve)
         self.own_armed = not event.ctrl; self.step_delta = V3()     # (a Ctrl held at the press: let go first; the move of the last step, for own_from)
         set_drag(self.st.pos, self.st.quat, v.root)
         context.window_manager.modal_handler_add(self)
@@ -810,13 +813,26 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.mods = (event.ctrl, event.shift)
         set_drag(self.pos, st.quat)
         one = self.mode == 'TRANSLATE' and len(st.list) == 1 and len(self.sel.anchors) == 1
-        own_on = one and event.ctrl and not event.shift            # fork: Ctrl slides the one anchor along its own curve (Shift wins)
+        many = self.mode == 'TRANSLATE' and not one and len(st.list) >= 1
+        own_on = (one or many) and event.ctrl and not event.shift   # (fork: Shift wins)
         if not own_on:
+            if many and self.own_no:
+                live.header(context.area, HEADER)
             self.own_no = False; self.own_armed = self.own_armed or not event.ctrl
             if self.own is not None:                                # (let go: the gizmo moves it freely again, the handles as slid)
                 self.own = None; drawmod.snap_curve = None
                 live.header(context.area, HEADER)
-        elif self.own is None and not self.own_no and self.own_armed:
+        elif many and self.own is None and not self.own_no and self.own_armed:
+            CM.rebuild_dirty(P)
+            group = OS.open_group(P, st.list)
+            if group is None:
+                self.own_no = True
+                live.header(context.area, OWN_NONE_MANY)
+            else:
+                self.own = {'group': group, 'from': self.step_delta.clone(), 'M': st.lastM.clone()}
+                self.own_snaps.extend(group.snaps)
+                live.header(context.area, f'{OWN_HEADER}: {len(group.moving)} of {len(st.list)} Anchors')
+        elif one and self.own is None and not self.own_no and self.own_armed:
             ws = own_windows(P, st.list[0])                         # (before this step moves it: the shape Ctrl found)
             if ws:
                 self.own = {'ws': ws, 'cur': None, 'from': self.step_delta.clone()}; self.own_snaps.extend(w.snap for w in ws)
@@ -824,7 +840,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
                 self.own_no = True
         M = edit.gizmoMatrix(st, self.pos, self.quat, self.sc, self.lk, event.ctrl, event.shift)
         edit.gizmoStep(P, st, M)
-        self.M = M; self.follow.show(M)                             # (m.obj.matrix = M, 4674)
+        self.M = M
+        self.follow.show(self.own['M'] if many and self.own is not None else M)   # (fork: meshes stay where Ctrl found them)
         if self.mode == 'TRANSLATE':
             self.step_delta = self.pos.clone().sub(st.pos)          # (fork: own_from)
         slid = None
@@ -833,7 +850,13 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             drawmod.snap_curve = slid.id if slid is not None else None
         elif st.snap is not None:
             st.snap = None; drawmod.snap_curve = None
-        if own_on and self.own is not None:
+        if many and own_on and self.own is not None:
+            group = self.own['group']
+            choices = {a.id: own_pick(group.ws[a.id], a, group.cur.get(a.id), self.level_h) for a in group.moving}
+            OS.place_group(P, group, choices)
+            slid = group
+            drawmod.snap_curve = None
+        elif own_on and self.own is not None:
             got = own_pick(self.own['ws'], st.list[0], self.own['cur'], self.level_h)
             if got is not None:
                 w, sv = got
@@ -898,14 +921,17 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             live.cancel(v.root.name)
             return {'CANCELLED'}
         self._remember(context)
-        self.follow.bake(self.P, st, self.M)                        # (4646): the matrix baked into the converted meshes
+        own = getattr(self, 'own', None) is not None                # (fork: released while sliding)
+        self.follow.bake(self.P, st, self.own.get('M', self.M) if own else self.M)
         if st.mode == 'rotate':
             edit.rotateOwnAxes(self.P, st, self.quat)               # (4653): the items' own axes turn with them
         attached = None
-        own = getattr(self, 'own', None) is not None                # fork: released while sliding along its own curve
         self.own_slide = own
+        self.own_group = own and 'group' in self.own
         if own:
             self.own_from = self.own['from'].toArray()               # (Adjust Last Operation: the free move up to Ctrl, then the slide)
+            if self.own_group:
+                self.own_hosts = ';'.join(f'{i}:{w.host.id}' for i, w in self.own['group'].cur.items())
         if st.mode == 'translate' and len(st.list) == 1 and len(self.sel.anchors) == 1 and not own:
             a = st.list[0]; p0 = a.pos.clone()
             attached = release_one(v, self.P, self.sel, st.list, self.report)   # (released over a curve: attached before the commit, one undo step)
@@ -992,10 +1018,22 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             sc = V3(*(f32(x) for x in self.scale))
         M = edit.gizmoMatrix(st, pos, quat, sc, lk, self.ctrl, self.shift)
         one = mode == 'translate' and len(st.list) == 1 and not st.items
-        ws = None
-        if one and self.own_slide and not self.shift:              # fork: the free move up to where Ctrl went down, the curve kept there
+        ws = None; group = None
+        if one and self.own_slide and not self.own_group and not self.shift:   # (fork: the curve as Ctrl found it)
             edit.gizmoStep(P, st, edit.gizmoMatrix(st, st.pos.clone().add(V3(*(f32(x) for x in self.own_from))), quat, sc, lk, self.ctrl, self.shift))
             ws = own_windows(P, st.list[0])
+        elif mode == 'translate' and self.own_slide and self.own_group and not self.shift:
+            from ..core import crowntool, rib
+            at = st.pos.clone().add(V3(*(f32(x) for x in self.own_from)))
+            M_from = edit.gizmoMatrix(st, at, quat, sc, lk, self.ctrl, self.shift)
+            edit.gizmoStep(P, st, M_from)
+            CM.markAnchorsDirty(P, st.list)
+            edges = []                                              # (as live._drag_sync on the last free move before Ctrl)
+            crowntool.frameSync(P, edges)
+            if rib.hasRibs(P):
+                rib.followFrames(P, edges)
+            CM.rebuild_dirty(P)
+            group = OS.open_group(P, st.list)
         edit.gizmoStep(P, st, M)
         if one and self.shift:
             edit.gizmoSlide(P, st, defaultStep(P))
@@ -1003,9 +1041,22 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             got = own_pick(ws, st.list[0])
             if got is not None:
                 OS.place(P, *got)
+        elif group is not None:
+            # (replay the last pick at each fork, even when another curve came a little closer)
+            hosts = {}
+            for pair in self.own_hosts.split(';'):
+                i, _, h = pair.partition(':')
+                if i and h:
+                    hosts[i] = h
+            choices = {}
+            for a in group.moving:
+                windows = group.ws[a.id]
+                w = next((w for w in windows if str(w.host.id) == hosts.get(str(a.id))), None)
+                choices[a.id] = (w, OS.clamp_s(w, OS.s_from_point(w, a.pos))) if w is not None else own_pick(windows, a)
+            OS.place_group(P, group, choices)
         edit.gizmoMoved(P, st)
         if st.meshes:
-            baked = edit.bakeMeshes(P, st, M)                       # the release (4646)
+            baked = edit.bakeMeshes(P, st, M_from if group is not None else M)   # (the release, 4646)
         else:
             baked = []
         if mode == 'rotate':

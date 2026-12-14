@@ -723,6 +723,7 @@ def gen_more():
     got = find(P, 'fork')
     if check('갈라지는 앵커 찾음(창 2개 이상)', got is not None, str(got)):
         _l, cid, aid = got
+        STATE['fork'] = aid                                         # (fork: replay a group pick below)
         ws = [w.host for w in OS.open_windows(P, P.anchors[aid])]
         yield from frame_on(root, aid, 500, OS.open_window(P, ws[0], P.anchors[aid]).total())
         sel_mod.store(bpy.context.scene.hairmesh, Selection([ws[0].id], [])); yield from wait(5)
@@ -828,10 +829,483 @@ def gen_more():
         check('Ctrl+클릭 케이스 Esc: 원래 자리', P3.anchors[aid].pos.distanceTo(pos0) < 1e-9)
 
 
+def multi_pair(P, pr, aid):
+    """(fork: group slide) a second visible interior anchor on another curve and a screen move along both"""
+    OS = m('core.ownslide')
+    a = P.anchors[aid]; A = OS.open_windows(P, a)[0]
+    sx, sy = pr(a.pos)[:2]
+    _, region = view3d()
+    best = None
+    for c in P.curves():
+        if c is A.host or c.closed:
+            continue
+        for b in c.anchors[1:-1]:
+            q = pr(b.pos)
+            if q is None or not (60 < q[0] < region.width - 60 and 60 < q[1] < region.height - 60):
+                continue
+            if math.hypot(q[0] - sx, q[1] - sy) < 30 or len(P.anchor_curves().get(b.id, ())) != 1:
+                continue
+            if OS.windows(P, b) != [c]:
+                continue
+            B = OS.open_window(P, c, b)
+            if B.bad or min(B.s0, B.total() - B.s0) < 0.08 * A.total():
+                continue
+            # A direction between the two projected tangents, reversing one when they point opposite ways.
+            dirs = []
+            for W in (A, B):
+                t = OS.point_at(W, W.s0)[1]
+                x, y = pr(W.pos0)[:2]; u, v = pr(W.pos0.clone().addScaledVector(t, W.total()))[:2]
+                length = math.hypot(u - x, v - y)
+                if length < 90:
+                    break
+                dirs.append(complex(u - x, v - y) / length)
+            if len(dirs) != 2:
+                continue
+            d = max((dirs[0] + dirs[1], dirs[0] - dirs[1]), key=abs)
+            score = abs(d) * min(A.total(), B.total())
+            if best is None or score > best[0]:
+                d *= 44 / abs(d)
+                best = (score, b.id, round(d.real), round(d.imag))
+    return best
+
+
+def multi_select(ids, gizmo=False):
+    hm = bpy.context.scene.hairmesh
+    m('blender.select').store(hm, m('core.selection').Selection([], list(ids)))
+    hm.gizmo_mode = 'TRANSLATE' if gizmo else 'NONE'
+    yield from wait(5)
+
+
+def multi_undo():
+    with ov():
+        bpy.ops.ed.undo()
+    yield from wait(8)
+
+
+def start_gizmo(sx, sy):
+    ev('MOUSEMOVE', 'NOTHING', sx, sy); yield from wait(3)
+    with ov():
+        r = bpy.ops.hairmesh.gizmo_drag('INVOKE_DEFAULT', mode='TRANSLATE', axis='VIEW')
+    yield from wait(2)
+    check('다중 기즈모 시작', 'RUNNING_MODAL' in r, str(r))
+
+
+def replay_state(P, kept):
+    """copy positions, overrides and samples before Undo (operator properties go through float32)"""
+    m('core.curves').rebuild_dirty(P)
+    lengths = {}
+    for w in kept.values():
+        for cid in w.snap:
+            lengths[cid] = min(lengths.get(cid, math.inf), w.total())
+    positions = {i: P.anchors[i].pos.clone() for i in kept}
+    samples = {cid: [s.p.toArray() for s in P.items[cid].samples] for cid in lengths}
+    return positions, ovr_sig(P, lengths), samples, lengths
+
+
+def check_replay(label, result, P, kept, modal):
+    positions, sig, samples, lengths = modal
+    now, handles, points, _ = replay_state(P, kept)
+    errors = [now[i].distanceTo(p) / kept[i].total() for i, p in positions.items()]
+    check(label + ': 앵커 위치 일치', result == {'FINISHED'} and max(errors) <= 1e-6, str(errors))
+
+    def close(p, q, tol):
+        return p is q if p is None or q is None else math.dist(p, q) <= tol
+
+    for cid, length in lengths.items():
+        tol = 1e-6 * length
+        a, b = sig[cid], handles[cid]
+        if len(a) != len(b) or any(i != j or not close(u, x, tol) or not close(v, y, tol)
+                                   for (i, u, v), (j, x, y) in zip(a, b)):
+            check(label + ': 핸들 서명 일치', False, str(cid))
+            break
+    else:
+        check(label + ': 핸들 서명 일치', True)
+    bad = [cid for cid, old in samples.items() if len(old) != len(points[cid]) or
+           any(math.dist(p, q) > 1e-6 * lengths[cid] for p, q in zip(old, points[cid]))]
+    check(label + ': 관련 커브의 샘플 수와 좌표 일치', not bad and any(samples.values()), str(bad))
+
+
+def fork_pick(P, a):
+    """a target just across the boundary at a fork: the previous host still wins, the nearest alone would differ"""
+    from types import SimpleNamespace
+    OS = m('core.ownslide'); pick = m('blender.ops_gizmo').own_pick
+    ws = OS.open_windows(P, a); level = m('core.hairmesh_io').defaultStep(P)
+    for prev in ws:
+        for other in ws:
+            if other is prev:
+                continue
+            # Bisect between the two separate arms, not along the stretch they share.
+            lo = max(prev.pts, key=lambda p: dist_poly(p, other.pts)).clone()
+            hi = max(other.pts, key=lambda p: dist_poly(p, prev.pts)).clone()
+            for _ in range(24):
+                q = lo.clone().lerp(hi, 0.5)
+                target = SimpleNamespace(pos=q)
+                nearest, s = pick(ws, target)
+                if nearest is prev:
+                    lo = q
+                    continue
+                kept, t = pick(ws, target, prev, level)
+                if kept is prev and OS.point_at(kept, t)[0].distanceTo(OS.point_at(nearest, s)[0]) > 0.001 * kept.total():
+                    return q.clone().sub(a.pos), kept, t
+                hi = q
+    return None
+
+
+def gen_multi():
+    """(fork: Ctrl after the press) two anchors, each on its own kept curve"""
+    OS = m('core.ownslide'); gizmo = m('blender.ops_gizmo'); live = m('blender.live')
+    root, P, pr = project_state()
+    cid, aid = STATE['case1']
+    A = OS.open_window(P, P.items[cid], P.anchors[aid])
+    yield from frame_on(root, aid, 360, A.total())
+    root, P, pr = project_state()
+    pair = multi_pair(P, pr, aid)
+    if not check('다중 선택: 화면에 보이는 다른 커브의 앵커 찾음', pair is not None, str(pair)):
+        return
+    _, bid, dx, dy = pair
+    ids = [aid, bid]
+    yield from multi_select(ids)
+    G = OS.open_group(P, [P.anchors[i] for i in ids])
+    if not check('다중 선택: 두 앵커 모두 이동 가능', G is not None and len(G.moving) == 2):
+        return
+    windows = {i: G.ws[i][0] for i in ids}
+    curves = {k for snap in G.snaps for k in snap}
+    sig0 = ovr_sig(P, curves)
+    sx, sy = map(round, pr(G.pos0[aid])[:2])
+    x, y = sx + dx, sy + dy
+
+    def restored():
+        _, now, _ = project_state()
+        return all(now.anchors[i].pos.distanceTo(G.pos0[i]) < 1e-6 for i in ids) and ovr_sig(now, curves) == sig0
+
+    def on_curves(ws, mx, my):
+        _, now, project = project_state()
+        for i, W in ws.items():
+            p = now.anchors[i].pos
+            u, v = project(p)[:2]; u0, v0 = project(W.pos0)[:2]
+            if dist_poly(p, fine(W)) >= 1e-5 * W.total() or (u - u0) * mx + (v - v0) * my <= 0:
+                return False
+        return True
+
+    # ---- 10. drag, let go of Ctrl and press again; Esc unwinds both slides ----
+    yield from press_drag(sx, sy)
+    ev('LEFT_CTRL', 'PRESS', sx, sy, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', x, y, ctrl=True); yield from wait(3)
+    check('다중 Ctrl 드래그: 두 앵커 모두 자기 커브 위에서 목표 방향으로 이동', on_curves(windows, dx, dy))
+    ev('LEFT_CTRL', 'RELEASE', x, y); yield from wait(3)
+    _, P, _ = project_state()
+    again = {i: OS.open_windows(P, P.anchors[i])[0] for i in ids}
+    ev('LEFT_CTRL', 'PRESS', x, y, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', sx, sy, ctrl=True); yield from wait(3)
+    check('다중 Ctrl 재진입: 새 보관 곡선에서 반대 방향으로 이동', on_curves(again, -dx, -dy))
+    yield from end_drag(sx, sy, cancel=True)
+    check('다중 드래그 Esc: 두 앵커와 관련 핸들 복원', restored())
+
+    # ---- 11. commit and undo ----
+    yield from multi_select(ids)
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before group drag')
+    root, P, _ = project_state()
+    text0 = bpy.data.texts[root['hairmesh_text']].as_string()
+    yield from press_drag(sx, sy)
+    ev('LEFT_CTRL', 'PRESS', sx, sy, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', x, y, ctrl=True); yield from wait(3)
+    yield from end_drag(x, y)
+    root, P, _ = project_state()
+    check('다중 드래그 놓기: 두 앵커 이동 저장', on_curves(windows, dx, dy) and bpy.data.texts[root['hairmesh_text']].as_string() != text0)
+    yield from multi_undo()
+    check('다중 드래그 Undo: 위치와 핸들 복원', restored())
+
+    # ---- 12. Move gizmo, Ctrl before the first move (the matrix sent to converted meshes), Esc ----
+    yield from multi_select(ids, True)
+    yield from start_gizmo(sx, sy)
+    shown = []; show = gizmo.MeshFollow.show
+
+    def record_show(follow, matrix):
+        shown.append(matrix.e[:])
+        return show(follow, matrix)
+
+    gizmo.MeshFollow.show = record_show
+    try:
+        ev('LEFT_CTRL', 'PRESS', sx, sy, ctrl=True); yield from wait(2)
+        ev('MOUSEMOVE', 'NOTHING', x, y, ctrl=True); yield from wait(3)
+    finally:
+        gizmo.MeshFollow.show = show
+    check('다중 기즈모 첫 이동 전 Ctrl: 메시 표시 행렬은 단위행렬', bool(shown) and all(e == m('core.mat4').Mat4().e for e in shown))
+    check('다중 기즈모 Ctrl: 두 앵커가 각자 보관 곡선 위에서 이동', on_curves(windows, dx, dy))
+    ev('LEFT_CTRL', 'RELEASE', x, y); yield from wait(2)
+    # (a free move across the old curves before taking the next snapshot)
+    u, v = x - dy, y + dx
+    ev('MOUSEMOVE', 'NOTHING', u, v); yield from wait(3)
+    _, P, _ = project_state()
+    m('core.curves').rebuild_dirty(P)
+    again = {i: OS.open_windows(P, P.anchors[i])[0] for i in ids}
+    ev('LEFT_CTRL', 'PRESS', u, v, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', u - dx, v - dy, ctrl=True); yield from wait(3)
+    check('다중 기즈모 Ctrl 재진입: 새 보관 곡선 위에서 이동', on_curves(again, -dx, -dy) and
+          any(dist_poly(P.anchors[i].pos, fine(windows[i])) > 1e-4 * windows[i].total() for i in ids))
+    yield from end_drag(u - dx, v - dy, cancel=True)
+    check('다중 기즈모 Esc: 위치와 핸들 복원', restored())
+
+    # ---- 13. Move a little before Ctrl, then replay the operator's actual properties after Undo ----
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before group gizmo')
+    yield from start_gizmo(sx, sy)
+    ev('MOUSEMOVE', 'NOTHING', sx + 9, sy + 5); yield from wait(3)
+    _, P, _ = project_state()
+    kept = {i: OS.open_windows(P, P.anchors[i])[0] for i in ids}
+    ev('LEFT_CTRL', 'PRESS', sx + 9, sy + 5, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', x + 9, y + 5, ctrl=True); yield from wait(3)
+    yield from end_drag(x + 9, y + 5)
+    _, P, _ = project_state()
+    modal = replay_state(P, kept)
+    check('다중 기즈모 놓기: Ctrl 진입 때의 커브 위에 저장', on_curves(kept, dx, dy))
+    props = next(o.properties for o in reversed(list(wm.operators)) if o.bl_idname == 'HAIRMESH_OT_gizmo_drag')
+    delta, start, hosts = tuple(props.delta), tuple(props.own_from), props.own_hosts
+    check('다중 기즈모: 진입 이동량과 최종 커브 기록', props.own_slide and props.own_group and any(start) and
+          set(hosts.split(';')) == {f'{i}:{W.host.id}' for i, W in kept.items()}, hosts)
+    yield from multi_undo()
+    check('다중 기즈모 Undo: 위치와 핸들 복원', restored())
+    yield from multi_select(ids, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before group replay')
+        r = bpy.ops.hairmesh.gizmo_drag(mode='TRANSLATE', delta=delta, own_slide=True, own_group=True, own_from=start, own_hosts=hosts)
+    yield from wait(5)
+    _, P, _ = project_state()
+    check_replay('다중 기즈모 F9: 모달과 일치', r, P, kept, modal)
+    yield from multi_undo()
+    check('다중 기즈모 F9 Undo: 위치와 핸들 복원', restored())
+
+    # ---- 14. F9 at a fork where own_pick kept the previous curve over a nearer one ----
+    _, P, _ = project_state()
+    fid = STATE['fork']; a = P.anchors[fid]
+    picked = fork_pick(P, a)
+    if check('갈림길: 직전 창을 유지하는 목표 찾음', picked is not None):
+        delta, W, s = picked
+        want = OS.point_at(W, s)[0]
+        other = next(i for i in ids if i != fid and not OS.adjacent(P, a, P.anchors[i]))
+        group = OS.open_group(P, [a, P.anchors[other]])
+        picks = {fid: (W, s)}
+        for b in group.moving:
+            if b.id != fid:
+                from types import SimpleNamespace
+                picks[b.id] = gizmo.own_pick(group.ws[b.id], SimpleNamespace(pos=b.pos.clone().add(delta)))
+        kept = {i: w for i, (w, _) in picks.items()}
+        OS.place_group(P, group, picks)
+        expected = replay_state(P, kept)
+        OS.place_group(P, group, {i: (w, w.s0) for i, w in kept.items()})
+        m('core.curves').rebuild_dirty(P)
+        yield from multi_select([fid, other], True)
+        with ov():
+            bpy.ops.ed.undo_push(message='ownslide: before fork replay')
+            r = bpy.ops.hairmesh.gizmo_drag(mode='TRANSLATE', delta=delta.toArray(), own_slide=True, own_group=True,
+                                           own_from=(0, 0, 0), own_hosts=f'{fid}:{W.host.id}')
+        yield from wait(5)
+        _, P, _ = project_state()
+        check('다중 기즈모 갈림길 F9: 최근접 창보다 기록한 창 우선', r == {'FINISHED'} and P.anchors[fid].pos.distanceTo(want) < 1e-4 * W.total())
+        check_replay('다중 기즈모 갈림길 F9', r, P, kept, expected)
+        yield from multi_undo()
+
+    # ---- 15. both fixed: refusal and ordinary plane drag ----
+    neighbour = A.nxt.id
+    yield from multi_select([aid, neighbour])
+    _, P, _ = project_state()
+    pos = P.anchors[neighbour].pos.clone()
+    yield from press_drag(sx, sy)
+    headers = []; header = live.header
+
+    def record_header(area, text, keys=None):
+        headers.append(text)
+        return header(area, text, keys)
+
+    live.header = record_header
+    try:
+        ev('LEFT_CTRL', 'PRESS', sx, sy, ctrl=True); yield from wait(2)
+        ev('MOUSEMOVE', 'NOTHING', x, y, ctrl=True); yield from wait(3)
+    finally:
+        live.header = header
+    check('다중 선택 전부 고정: 거절 머리글 한 번', headers.count(m('blender.ops_select').OWN_NONE_MANY) == 1, str(headers))
+    _, P, _ = project_state()
+    shift = P.anchors[aid].pos.clone().sub(G.pos0[aid])
+    check('거절 후 평면 드래그: 두 앵커 같은 거리 이동', shift.length() > 1e-5 and
+          P.anchors[neighbour].pos.clone().sub(pos).distanceTo(shift) < 1e-6 and ovr_sig(P, curves) == sig0)
+    yield from end_drag(x, y, cancel=True)
+    _, P, _ = project_state()
+    check('거절 후 Esc: 원래대로', restored() and P.anchors[neighbour].pos.distanceTo(pos) < 1e-6)
+
+    yield from multi_select([aid, neighbour], True)
+    yield from start_gizmo(sx, sy)
+    headers.clear()
+    live.header = record_header
+    try:
+        ev('LEFT_CTRL', 'PRESS', sx, sy, ctrl=True); yield from wait(2)
+        ev('MOUSEMOVE', 'NOTHING', x, y, ctrl=True); yield from wait(3)
+        ev('MOUSEMOVE', 'NOTHING', x + 5, y, ctrl=True); yield from wait(2)
+        refused = list(headers)
+        ev('LEFT_CTRL', 'RELEASE', x + 5, y); yield from wait(2)
+    finally:
+        live.header = header
+    check('다중 기즈모 전부 고정: 거절 머리글 한 번', refused.count(gizmo.OWN_NONE_MANY) == 1, str(headers))
+    check('다중 기즈모 거절 후 Ctrl 떼기: 기본 머리글 복원', headers[len(refused):] == [gizmo.HEADER], str(headers))
+    ev('ESC', 'PRESS', x, y); ev('ESC', 'RELEASE', x, y); yield from wait(5)
+
+
+def gen_switch():
+    """two perpendicular arms in front view (the difference between the two distances is dy - dx)"""
+    root, P, _ = project_state()
+    edit = m('core.edit'); V3 = m('core.vec3').V3
+    unit = 0.1 * P.S.scale
+
+    def anchor(x, y):
+        return edit.newAnchor(P, V3((20 + x) * unit, y * unit, 0))
+
+    a = anchor(0, 0); b = anchor(0, -0.6)
+    for start, end in ((a, anchor(1, 0)), (a, anchor(0, 1)), (b, anchor(1, -0.6))):
+        c = edit.makeCurve(P, None)
+        c.anchors = [start, end]
+    P.gen += 1
+    m('core.curves').rebuild_dirty(P)
+    m('blender.session').save_project(root, P)
+    yield from frame_on(root, a.id, 160, unit)
+    yield from multi_select([a.id, b.id])
+    _, P, pr = project_state()
+    x0, y0 = pr(a.pos)[:2]
+    bx = pr(b.pos)[0]
+    sx, sy = round(x0), round(y0)
+    margin = m('blender.ops_select').OWN_SWITCH_PX * m('blender.pick').ui_scale(bpy.context)
+    near = max(1, round(margin) - 1)
+    far = round(margin) + 1
+    yield from press_drag(sx, sy)
+    ev('LEFT_CTRL', 'PRESS', sx, sy, ctrl=True); yield from wait(2)
+    for dy, horizontal, label in ((0, True, '가로 창 선택'), (42 + near, True, '6px 이내로 가까운 세로 창 대신 가로 창 유지'),
+                                  (42 + far, False, '6px 밖으로 더 가까운 세로 창으로 전환')):
+        ev('MOUSEMOVE', 'NOTHING', sx + 42, sy + dy, ctrl=True); yield from wait(3)
+        _, now, project = project_state()
+        x, y = project(now.anchors[a.id].pos)[:2]
+        want = (42, 0) if horizontal else (0, dy)
+        check('다중 드래그 갈림길: ' + label, math.dist((x - x0, y - y0), want) < 0.5, str((x - x0, y - y0)))
+    check('다중 드래그 갈림길: 다른 앵커도 같은 가로 이동량 적용', abs(project(now.anchors[b.id].pos)[0] - bx - 42) < 0.5)
+    yield from end_drag(sx + 42, sy + dy, cancel=True)
+
+
+def gen_detach():
+    """(front view) a vertical host and two ends pointing right, far enough apart to move independently"""
+    root, P, _ = project_state()
+    edit = m('core.edit'); V3 = m('core.vec3').V3
+    unit = 0.1 * P.S.scale
+
+    def curve(points):
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(x * unit, y * unit, 0)) for x, y in points]
+        P.gen += 1
+        return c
+
+    host = curve([(0, -1), (0, 1)])
+    a = curve([(0, 0), (1, 0.2), (2, 0)]).anchors[0]
+    b = curve([(0, -0.6), (1, -0.8), (2, -0.6)]).anchors[0]
+    m('core.attach').attachTip(P, a, host, 0.5)
+    m('blender.session').save_project(root, P)
+    ids = [a.id, b.id]
+    yield from frame_on(root, a.id, 160, unit)
+    yield from multi_select(ids, True)
+    _, P, pr = project_state()
+    sx, sy = map(round, pr(a.pos)[:2])
+    check('다중 기즈모 분리 전: 첫 끝만 호스트에 부착', a.att is not None and a.att.c == host.id and b.att is None)
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before detaching the end')
+    yield from start_gizmo(sx, sy)
+    # (one quarter of 128 px before Ctrl, three quarters at release)
+    ev('MOUSEMOVE', 'NOTHING', sx + 32, sy); yield from wait(3)
+    if not check('다중 기즈모 자유 이동: Ctrl 전에 붙은 끝 분리', a.att is None):
+        ev('ESC', 'PRESS', sx, sy); ev('ESC', 'RELEASE', sx, sy); yield from wait(5)
+        return
+    kept = {i: m('core.ownslide').open_windows(P, P.anchors[i])[0] for i in ids}
+    ev('LEFT_CTRL', 'PRESS', sx + 32, sy, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', sx + 96, sy, ctrl=True); yield from wait(3)
+    yield from end_drag(sx + 96, sy)
+    _, P, _ = project_state()
+    modal = replay_state(P, kept)
+    props = next(o.properties for o in reversed(list(wm.operators)) if o.bl_idname == 'HAIRMESH_OT_gizmo_drag')
+    delta, start, hosts, group = tuple(props.delta), tuple(props.own_from), props.own_hosts, props.own_group
+    check('다중 기즈모 분리 후 두 끝 모두 슬라이드', props.own_slide and group and
+          set(hosts.split(';')) == {f'{i}:{w.host.id}' for i, w in kept.items()} and
+          all(P.anchors[i].pos.distanceTo(kept[i].pos0) > 0.1 * unit for i in ids))
+    yield from multi_undo()
+    _, P, _ = project_state()
+    check('다중 기즈모 분리 Undo: 부착 복원', P.anchors[a.id].att is not None)
+    yield from multi_select(ids, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before replaying detachment')
+        r = bpy.ops.hairmesh.gizmo_drag(mode='TRANSLATE', delta=delta, own_slide=True, own_group=group,
+                                       own_from=start, own_hosts=hosts)
+    yield from wait(5)
+    _, P, _ = project_state()
+    check('다중 기즈모 분리 F9: 부착 해제', P.anchors[a.id].att is None)
+    check_replay('다중 기즈모 분리 F9: 두 끝 모두 모달과 일치', r, P, kept, modal)
+    yield from multi_undo()
+    yield from gen_mesh(b.id, unit)
+
+
+def gen_mesh(aid, unit):
+    """one sliding anchor and a converted mesh in the same item selection"""
+    root, P, pr = project_state()
+    edit = m('core.edit'); V3 = m('core.vec3').V3
+    # (explicit anchor selection takes priority over items, so select a one-point curve sharing the end)
+    ref = edit.makeCurve(P, None)
+    ref.anchors = [P.anchors[aid]]
+    data = m('core.model').MeshData(pos=[V3(), V3(unit, 0, 0), V3(0, unit, 0)], faces=[[0, 1, 2]])
+    mesh = edit.addItem(P, 'mesh', None, {'data': data, 'token': m('core.conversion').new_token()})
+    m('core.curves').rebuild_dirty(P)
+    m('blender.session').save_project(root, P)
+    with ov():
+        m('blender.meshes').sync(bpy.context, root, P)
+    selection = m('core.selection').Selection([ref.id, mesh.id], [])
+    hm = bpy.context.scene.hairmesh
+    m('blender.select').store(hm, selection)
+    hm.gizmo_mode = 'TRANSLATE'
+    yield from wait(5)
+    sx, sy = map(round, pr(P.anchors[aid].pos)[:2])
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before the mesh drag')
+    yield from start_gizmo(sx, sy)
+    ev('MOUSEMOVE', 'NOTHING', sx + 16, sy); yield from wait(3)
+    kept = {aid: m('core.ownslide').open_windows(P, P.anchors[aid])[0]}
+    ev('LEFT_CTRL', 'PRESS', sx + 16, sy, ctrl=True); yield from wait(2)
+    ev('MOUSEMOVE', 'NOTHING', sx + 60, sy, ctrl=True); yield from wait(3)
+    yield from end_drag(sx + 60, sy)
+    _, P, _ = project_state()
+    modal = replay_state(P, kept)
+    props = next(o.properties for o in reversed(list(wm.operators)) if o.bl_idname == 'HAIRMESH_OT_gizmo_drag')
+    delta, start, hosts, group = tuple(props.delta), tuple(props.own_from), props.own_hosts, props.own_group
+    check('기즈모 앵커 하나와 변환 메시: 그룹 슬라이드 기록', props.own_slide and group and
+          P.anchors[aid].pos.distanceTo(kept[aid].pos0) > 0.1 * unit)
+
+    def baked(now):
+        pts = now.items[mesh.id].data.pos
+        return (math.dist(start, delta) > 0.1 * unit and any(start) and len(pts) == len(data.pos) and
+                all(p.distanceTo(q.clone().add(V3(*start))) < 1e-6 * unit for p, q in zip(pts, data.pos)))
+
+    check('기즈모 놓기: 변환 메시에 Ctrl 진입까지의 이동만 적용', baked(P))
+    yield from multi_undo()
+    m('blender.select').store(bpy.context.scene.hairmesh, selection)
+    with ov():
+        bpy.ops.ed.undo_push(message='ownslide: before mesh replay')
+        r = bpy.ops.hairmesh.gizmo_drag(mode='TRANSLATE', delta=delta, own_slide=True, own_group=group,
+                                       own_from=start, own_hosts=hosts)
+    yield from wait(5)
+    _, P, _ = project_state()
+    check('기즈모 F9: 변환 메시에 Ctrl 진입까지의 이동만 적용', baked(P))
+    check_replay('기즈모 앵커 하나와 변환 메시 F9', r, P, kept, modal)
+    yield from multi_undo()
+
+
 def gen_all():
     try:
         yield from gen_main()
         yield from gen_more()
+        yield from gen_multi()
+        yield from gen_switch()
+        yield from gen_detach()
     except Exception:
         check('예외 없음', False, traceback.format_exc().replace('\n', ' / '))
     check('처리되지 않은 예외 0건', not ERRORS, ' || '.join(e[-400:] for e in ERRORS))
