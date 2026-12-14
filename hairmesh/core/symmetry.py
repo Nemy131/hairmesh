@@ -359,7 +359,7 @@ def _applyOne(P, g, later, pending, made=None):
             if not validPatch(P, cand):
                 continue
             orient = None
-            if pt.orient is not None:                               # fork.23: the stored centre mirrored with the curves
+            if pt.orient is not None:                               # fork.24: the stored centre mirrored with the curves
                 orient = list(pt.orient)
                 k = 'xyz'.index(ax)
                 orient[k] = 2 * getattr(P.S.center, ax) - orient[k]
@@ -403,7 +403,7 @@ def _applyOne(P, g, later, pending, made=None):
 
 
 def _mirrorWinding(P, pt, mp, ax):
-    """fork.23 (review X12 / final review): the mirror of a patch faces the mirror of the way the patch faces. The
+    """fork.24 (review X12 / final review): the mirror of a patch faces the mirror of the way the patch faces. The
     outward test of patchData can fail to tell (a patch whose plane passes through its centre): then the mirror's Flip
     is toggled so its normal — and so its bulge — is the original's reflected, as the Live mirror shows it."""
     from .geom import faceNormal

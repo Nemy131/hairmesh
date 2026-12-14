@@ -142,7 +142,7 @@ def findLoop(P, cs):
         stack.append((iter(adj.get(v, ())), L))
         return True
 
-    # fork.23: resume each edge iterator exactly where the recursive DFS would return.
+    # fork.24: resume each edge iterator exactly where the recursive DFS would return.
     for start in dict.fromkeys(a for c in cs for a in c.anchors):
         stack = []; path = [start]; via = []; seen = {start}
         enter(start, 0)

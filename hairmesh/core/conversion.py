@@ -162,7 +162,7 @@ def convertedHere(P, m):
     duplicated), none of which it converted; the group the walls were moved out of has none left."""
     if m.parent is None:
         return True
-    # fork.23: walls, crowns and patches alike (a copy now keeps srcCrowns / srcPatches too: a copied group of patches
+    # fork.24: walls, crowns and patches alike (a copy now keeps srcCrowns / srcPatches too: a copied group of patches
     # only must not be taken for its original's mesh); the kinds the mesh was made from are the ones looked for
     srcs = [P.items[s] for s in _src_ids(m) if s in P.items]
     if not srcs or any(_in_tree(P, w, m.parent) for w in srcs):
@@ -337,7 +337,7 @@ def patchSignature(P, pt):
     sig = [pt.id, _j(pt.sides), pt.rows, pt.cols, repr(pt.bulge), bool(pt.flip), digests, P.S.center.toArray()]
     if not pt.match:                                                # fork.18: keep the existing signature at the default
         sig.append(['match', False])
-    if pt.orient is not None and list(pt.orient) != P.S.center.toArray():   # fork.23: only when it is not the centre already read
+    if pt.orient is not None and list(pt.orient) != P.S.center.toArray():   # fork.24: only when it is not the centre already read
         sig.append(['orient', list(pt.orient)])
     return sig
 

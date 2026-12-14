@@ -1081,7 +1081,7 @@ def _patch_key(P, pt):
          id(c.samples) if (c := P.items.get(sd.get('c'))) is not None and c.type == 'curve' and not c.dirty else None)
         for sd in pt.sides
     )
-    orient = getattr(pt, 'orient', None)                            # fork.23: the stored centre, when there is one
+    orient = getattr(pt, 'orient', None)                            # fork.24: the stored centre, when there is one
     return (pt.parent, sides, defaultStep(P), pt.rows, pt.cols, pt.bulge, pt.flip, bool(getattr(pt, 'match', True)), P.S.center.x, P.S.center.y, P.S.center.z,
             tuple(orient) if orient is not None else None)
 
@@ -1179,7 +1179,7 @@ def _patch_side_points(root, st, P, pt, walls_by_parent):
             st.pop('patch_loading_grids', None)
     T = getattr(st.get('rows'), 'T', None)
     walls, mirror, weld, _, changed, token = _shown_walls(st, P, pt.parent, surfs)
-    # fork.23 (review R4): not id(T) — every row-table rebuild made a new T and recomputed every patch. The walls'
+    # fork.24 (review R4): not id(T) — every row-table rebuild made a new T and recomputed every patch. The walls'
     # grids are made from T, so their revisions (in _shown_walls' key, hence its token) change whenever what the
     # match reads from T does; T is None only before the first build (sideMatches then finds nothing).
     key = (_patch_key(P, pt), token, T is None)

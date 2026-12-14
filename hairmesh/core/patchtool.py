@@ -8,7 +8,7 @@ markers live in blender/patch_tool.py."""
 from . import patches
 
 BULGE_STEP = 0.05
-BULGE_MIN, BULGE_MAX = patches.BULGE_MIN, patches.BULGE_MAX   # fork.23: one range with the sheet and the file
+BULGE_MIN, BULGE_MAX = patches.BULGE_MIN, patches.BULGE_MAX   # fork.24: one range with the sheet and the file
 
 KEYS = (
     (('Wheel',), 'Columns'),

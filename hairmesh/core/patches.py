@@ -26,7 +26,7 @@ BAD_SIDES = 'A patch needs 3 or 4 sides: the loop through these curves has {n}'
 MAX_COUNT = 128
 BAD_COUNT = f'Rows and columns must be whole numbers from 1 to {MAX_COUNT}'
 BAD_TRI = 'A 3-sided patch needs an even number of columns, at least 2 and fewer than twice the rows'
-BULGE_MIN, BULGE_MAX = -1.0, 1.0                                    # fork.23: sheet and Ctrl+Wheel
+BULGE_MIN, BULGE_MAX = -1.0, 1.0                                    # fork.24: sheet and Ctrl+Wheel
 BAD_BULGE = f'Bulge must be a number from {BULGE_MIN:g} to {BULGE_MAX:g}'
 BAD_FLIP = 'Flip must be on or off (True / False, 1 / 0)'
 BAD_KEY = 'Unknown patch property: {key}'
@@ -640,7 +640,7 @@ def makePatch(P, curves, rows=None, cols=None, corners=None):
     if msg:
         return None, msg
     pt = addItem(P, 'patch', cs[0].parent, {'sides': sides, 'rows': rows, 'cols': cols, 'bulge': 0.0, 'flip': False, 'dirty': True})
-    if P.head is None:                                              # fork.23: without a head the frame is refitted on load
+    if P.head is None:                                              # fork.24: without a head the frame is refitted on load
         pt.orient = [P.S.center.x, P.S.center.y, P.S.center.z]
     _recordRuns(P, pt)
     P.rev += 1
@@ -946,7 +946,7 @@ def _tri(rows, cols, sp):
 def patchData(P, pt, side_points=None):
     """The patch's mesh: MeshData(pos, faces), all quads, with `bmap` set on it — (side index, k) -> the vertex at side
     point k (sidePoints(P, side, n)); a corner is both (i, n_i) and (i + 1, 0). Faces wound outward from orientRef
-    (P.S.center, or the patch's stored orient: fork.23) as surfaceData decides "outward" (the patch's centre against
+    (P.S.center, or the patch's stored orient: fork.24) as surfaceData decides "outward" (the patch's centre against
     that point), `flip` the other way. Bulge: every vertex
     along its normal (the mean of its faces' normals) by bulge * size * w, size = the mean side length, w = 16 u(1-u)
     v(1-v) on the 4-sided grid (u = s / cols, v = r / rows); 3 sides: g = the distance to the boundary over the largest,
@@ -959,7 +959,7 @@ def patchData(P, pt, side_points=None):
     rows, cols, used, fixed, notes = resolveCounts(pt, side_points)
     if ns not in (3, 4) or countsError(ns, rows, cols) or not _finite(pt.bulge) or not BULGE_MIN <= pt.bulge <= BULGE_MAX:
         return None
-    if _patchLoopData(P, pt) is None:                               # fork.23: a pinched boundary (an older file) — no grid,
+    if _patchLoopData(P, pt) is None:                               # fork.24: a pinched boundary (an older file) — no grid,
         return None                                                 # as Convert (validPatch) and Edit Patch (patchLoop) refuse it
     cnt = [cols, rows, cols, rows] if ns == 4 else [rows, rows, cols]
     sp = []; size = 0.0
@@ -1021,7 +1021,7 @@ def patchData(P, pt, side_points=None):
                 nr[v].add(fn)
         k = pt.bulge * size
         pos = [p.clone().addScaledVector(nr[v].normalize(), k * w[v]) if w[v] else p for v, p in enumerate(pos)]
-        if not all(_point(p) for p in pos):                        # fork.23: keep overflow out of _unfold too
+        if not all(_point(p) for p in pos):                        # fork.24: keep overflow out of _unfold too
             return None
         # Bulge can change projected orientation on a curved patch. Face
         # winding may have been reversed for outward orientation or Flip.
@@ -1038,7 +1038,7 @@ def patchData(P, pt, side_points=None):
 
 
 def orientRef(P, pt):
-    """fork.23: the point a patch faces away from — its stored orient (a patch made or opened without a head, whose
+    """fork.24: the point a patch faces away from — its stored orient (a patch made or opened without a head, whose
     frame fit_to_hair refits on every load) or else the scene centre, as surfaceData's walls"""
     o = getattr(pt, 'orient', None)
     if o is not None and len(o) == 3 and all(type(x) in (float, int) and math.isfinite(x) for x in o):   # (as the file allows)
@@ -1060,7 +1060,7 @@ def patchCurveIds(P, pts=None):
 
 def validPatch(P, pt):
     """fork.14: True when patch pt has 3 or 4 sides on live curves, distinct corners shared consecutively, valid counts
-    and (fork.23) a simple loop round the sides, as patchLoop needs"""
+    and (fork.24) a simple loop round the sides, as patchLoop needs"""
     n = len(pt.sides)
     if n not in (3, 4) or countsError(n, pt.rows, pt.cols) is not None:
         return False
@@ -1069,7 +1069,7 @@ def validPatch(P, pt):
             return False
         if sd['a1'] != pt.sides[(i + 1) % n]['a0']:
             return False
-    # fork.23: the sides must run round a simple loop, as patchLoop needs (welding two of its middle anchors pinches it)
+    # fork.24: the sides must run round a simple loop, as patchLoop needs (welding two of its middle anchors pinches it)
     return len({sd['a0'] for sd in pt.sides}) == n and _patchLoopData(P, pt) is not None
 
 
