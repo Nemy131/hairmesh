@@ -54,7 +54,7 @@ def test():
 
     src, ordinary, junction, untouched = [wall(x) for x in (0.25, 1.0, 1.75, 2.5)]
     src.p.update(segs=4, segOff=0.12, segSpread=-0.27, bulge=0.32, flip=True,
-                 bfade=0.42, jfade=0.36, tfade=0.24, clean=True,
+                 bfade=0.42, jfade=0.36, tfade=0.24, toff=0.25, clean=True,
                  b2on=True, b2segs=3, b2bulge=0.16, b2flip=False)
     ordinary.p.update(segs=2, bulge=0.07, clean=False)
     junction.p.update(segs=1, bulge=0.09, jfade=0.72)
