@@ -194,12 +194,50 @@ class Forward:
         return getattr(self.obj, key)
 
 
-def stroke(x, y, dx, dy):
-    ev('MOUSEMOVE', 'NOTHING', x, y); yield from wait(4)
-    ev('LEFTMOUSE', 'PRESS', x, y); yield from wait(3)
+def stroke(x, y, dx, dy, esc=False, screenshot=None, **mods):
+    ev('MOUSEMOVE', 'NOTHING', x, y, **mods); yield from wait(4)
+    ev('LEFTMOUSE', 'PRESS', x, y, **mods); yield from wait(3)
     for i in range(1, 5):
-        ev('MOUSEMOVE', 'NOTHING', x + dx * i / 4, y + dy * i / 4); yield from wait(3)
-    ev('LEFTMOUSE', 'RELEASE', x + dx, y + dy); yield from wait(10)
+        ev('MOUSEMOVE', 'NOTHING', x + dx * i / 4, y + dy * i / 4, **mods); yield from wait(3)
+    if screenshot:
+        shot(screenshot)
+    if esc:
+        ev('ESC', 'PRESS', x + dx, y + dy); ev('ESC', 'RELEASE', x + dx, y + dy); yield from wait(5)
+        op = m('blender.brush').running('ANCHOR')
+        check('Esc ends the stroke before LMB release', op is not None and op.stroke is None)
+    ev('LEFTMOUSE', 'RELEASE', x + dx, y + dy, **mods); yield from wait(10)
+
+
+def geometry(P):
+    HE = m('core.handleedit')
+    return {a.id: (a.pos.clone(), a.man, {h.nb.id: h.pos for h in HE.handles_of(P, a)}) for a in P.anchors.values()}
+
+
+def unchanged(P, before):
+    now = geometry(P)
+    if now.keys() != before.keys():
+        return False
+    for aid, (p, man, tips) in before.items():
+        q, manual, current = now[aid]
+        if not p.equals(q) or man != manual or tips.keys() != current.keys() or any(not t.equals(current[k]) for k, t in tips.items()):
+            return False
+    return True
+
+
+def mirror_pair(root, P):
+    """A known X pair in front of either project, with room for both sides in the same viewport."""
+    edit = m('core.edit'); V3 = m('core.vec3').V3
+    curves = []
+    for sign in (1, -1):
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, P.S.center.clone().add(V3(sign * x, y, 0.7).multiplyScalar(P.S.scale)))
+                     for x, y in ((0.20, -0.20), (0.14, 0), (0.20, 0.20))]
+        curves.append(c)
+    P.gen += 1
+    m('core.curves').rebuild_dirty(P)
+    m('blender.session').save_project(root, P)
+    m('blender.select').store(bpy.context.scene.hairmesh, m('core.selection').Selection([], [curves[0].anchors[1].id]))
+    return curves
 
 
 def gen_main():
@@ -271,7 +309,8 @@ def gen_main():
         return result
 
     ed = Forward(bpy.ops.ed, undo_push=push)
-    with patch.object(brush, 'bpy', Forward(bpy, ops=Forward(bpy.ops, ed=ed))), patch.object(handles, 'draw_brush', draw):
+    observed = Forward(bpy, ops=Forward(bpy.ops, ed=ed))
+    with patch.object(brush, 'bpy', observed), patch.object(handles, 'draw_brush', draw):
         ev('MOUSEMOVE', 'NOTHING', sx, sy); yield from wait(8)
         check('Hot tip in the viewport before press', (aid, h.nb.id, 'hot') in seen, seen)
         shot('handles_before')
@@ -284,6 +323,9 @@ def gen_main():
     after = offsets(P, cid, aid)
     tip = proj(P.anchors[aid].pos.clone().add(after[1]))
     check('Handle follows drag', after[1].distanceTo(before[1]) > 1e-9 and math.hypot(tip[0] - tx, tip[1] - ty) < 2, tip)
+    u, v = (t.clone().normalize() for t in after)
+    check('Opposite stays aligned at its original length', u.add(v).length() < 1e-4
+          and abs(after[0].length() - before[0].length()) < 1e-9)
     check('Brushed anchor stays in place and becomes manual', P.anchors[aid].pos.equals(pos) and P.anchors[aid].man)
     check('One Handle Brush undo step', pushes == ['HairMesh Handle Brush'], pushes)
     ev('LEFT_CTRL', 'PRESS', tx, ty, ctrl=True)
@@ -293,12 +335,63 @@ def gen_main():
     restored = offsets(P, cid, aid)
     check('One Ctrl+Z restores both handles and the flag', not P.anchors[aid].man and P.anchors[aid].pos.equals(pos)
           and all(x.distanceTo(y) < 1e-9 for x, y in zip(before, restored)))
-    wm.hairmesh_brush.brush_anchor_target = 'ANCHORS'
-    yield from wait(5)
-    ax, ay = proj(P.anchors[aid].pos)[:2]
-    yield from stroke(ax, ay, 30, 15)
-    _r, P, _proj = project_state()
-    check('Anchors still moves the anchor', P.anchors[aid].pos.distanceTo(pos) > 1e-9)
+    bp = wm.hairmesh_brush
+    bp.brush_anchor_target = 'HANDLES'
+    with patch.object(brush, 'bpy', observed), patch.object(handles, 'draw_brush', draw):
+        for mods in (dict(shift=True, alt=True), dict(shift=True, ctrl=True), dict(ctrl=True, alt=True)):
+            pushes.clear()
+            state = geometry(P)
+            yield from stroke(sx, sy, 30, 20, **mods)
+            root, P, proj = project_state()
+            check('No edits with ' + '+'.join(mods), unchanged(P, state) and not pushes, pushes)
+
+        pushes.clear()
+        sx, sy = proj(pos.clone().add(restored[1]))[:2]
+        yield from stroke(sx, sy, 36, 48, esc=True)
+        root, P, proj = project_state()
+        check('Esc commits the handle stroke once', pushes == ['HairMesh Handle Brush'] and P.anchors[aid].man
+              and offsets(P, cid, aid)[1].distanceTo(restored[1]) > 1e-9, pushes)
+
+        pushes.clear()
+        bp.brush_anchor_target = 'ANCHORS'
+        yield from wait(5)
+        ax, ay = proj(P.anchors[aid].pos)[:2]
+        yield from stroke(ax, ay, 30, 15)
+        root, P, proj = project_state()
+        check('Anchors still moves the anchor', P.anchors[aid].pos.distanceTo(pos) > 1e-9)
+        check('One Anchors undo step', pushes == ['HairMesh Brush'], pushes)
+
+        c, other = mirror_pair(root, P)
+        a = c.anchors[1]; b = other.anchors[1]
+        bp.brush_anchor_target = 'HANDLES'; bp.brush_radius = 32
+        bp.brush_mirror_axis = 'X'; bp.brush_mirror = True
+        yield from frame_on(root, a.id, 340, a.pos.distanceTo(b.pos))
+        yield from wait(5)
+        root, P, proj = project_state()
+        p = offsets(P, c.id, a.id)[1]; q = offsets(P, other.id, b.id)[1]
+        sx, sy = proj(a.pos.clone().add(p))[:2]
+        during.clear()
+        yield from stroke(sx, sy, 30, 20, screenshot='handles_mirror')
+        root, P, proj = project_state()
+        d = offsets(P, c.id, a.id)[1].sub(p)
+        d.x = -d.x
+        check('Mirror X reflects the handle delta', d.length() > 1e-9
+              and offsets(P, other.id, b.id)[1].sub(q).distanceTo(d) < 1e-9)
+        check('Both sides hot during Mirror', all((x.anchors[1].id, x.anchors[2].id, 'hot') in during for x in (c, other)), during)
+
+        bp.brush_mirror = False
+        HE = m('core.handleedit')
+        h = next(h for h in HE.handles_of(P, a) if h.side == 'out')
+        target = h.pos.clone().add(m('core.vec3').V3(0.06 * P.S.scale, 0, 0))
+        HE.drag(P, HE.begin(P, h), target, corner=True)
+        m('blender.session').save_project(root, P)
+        yield from wait(5)
+        old = offsets(P, c.id, a.id)
+        yield from stroke(*proj(target)[:2], 24, 12)
+        root, P, proj = project_state()
+        u, v = offsets(P, c.id, a.id)
+        check('Corner keeps its opposite independent', u.distanceTo(old[0]) < 1e-9 and v.distanceTo(old[1]) > 1e-9
+              and u.normalize().dot(v.normalize()) > -math.cos(math.radians(1)))
     bpy.context.scene.hairmesh.subtool = 'SELECT'
     yield from wait(5)
 
