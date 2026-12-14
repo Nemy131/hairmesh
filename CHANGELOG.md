@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0+fork.20 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.19 and were checked only in Blender 5.3.0.
+
+- **Slide along each anchor's own curve.** Hold Ctrl during a drag or a Move gizmo operation. With several
+  anchors, each follows the displacement from where Ctrl went down and picks its own curve at a fork.
+  Selected neighbours and anchors that cannot slide stay put. An anchor also stays put if its neighbour
+  is attached to a curve through another slide candidate. If none can slide, the ordinary move continues.
+  One anchor works as before. For several anchors, F9 remembers the final curve for each sliding anchor.
+  With the Move gizmo, F9 uses the free move up to the last Ctrl press and omits earlier slides. Releasing
+  Ctrl before confirming leaves only the free move on replay, without the handle changes, even for one anchor.
+  An end that came off and returned near its host may stay attached on replay.
+
 ## 1.2.0+fork.19 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.18 and were checked only in Blender 5.3.0. See the [tool guide](docs/tools.md)

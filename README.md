@@ -8,7 +8,14 @@ maintained at <https://github.com/Nemy131/hairmesh>.
 
 Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md).
 
-- **Slide along the anchor's own curve** (fork.1): hold Ctrl while dragging an anchor.
+- **Slide along each anchor's own curve** (one anchor since fork.1, several anchors since fork.20). Hold Ctrl during
+  a drag or a Move gizmo operation. One anchor works as before. With several, each follows the displacement
+  since Ctrl went down and picks its own curve at a fork, switching when another is clearly closer.
+  Selected neighbours and anchors that cannot slide stay put. An anchor also stays put if its neighbour
+  is attached to a curve through another slide candidate. If none can slide, the ordinary move continues.
+  For several anchors, F9 remembers each anchor's final curve. It replays only the last Ctrl slide with
+  the Move gizmo. Release Ctrl before confirming and F9 replays only the free move, losing the handle
+  changes even for one anchor. An end that came off and returned near its host may stay attached on replay.
 - **Symmetric crown deletes** (fork.1): deleting on a symmetric crown removes the mirrored pair as well.
 - **3ds Max brush keys** (fork.2): Ctrl+Shift + drag sets a brush's radius and Shift+Alt + drag its hardness. Because of
   this, the Shell brush's lasso erase is now Shift+Ctrl+Alt + drag (it was Shift+Ctrl + drag).
