@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.0+fork.24 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.23 and fix the remaining review findings of the Patch tool. They were checked only in
+Blender 5.3.0.
+
+- **Patch bulge keeps its side after reopening.** In a project without a head, the frame is refitted to the hair
+  on every open, which could flip a patch's winding and bulge. A patch made without a head now stores the
+  centre it faces away from. Older patches, and patches brought in by Migrate, store the centre they get when
+  opened. Projects with a head save as before.
+- **Bulge range.** Bulge stays between -1 and 1, as in the sheet and with Ctrl+Wheel, including values set
+  through the API. A saved value outside that range opens clamped. NaN or infinity is a format error. A patch
+  whose bulge would push a vertex beyond single precision gets no mesh.
+- **Welding pinches a patch.** A weld that makes a patch boundary pass the same anchor twice, such as welding
+  middle anchors of two opposite sides, now deletes the patch as other broken boundaries do (Ctrl+Z restores
+  it). Before, the patch stayed and converted, but **Edit Patch** refused it. Such a patch saved by an earlier
+  build opens without a grid in Live or Convert.
+- **Apply Symmetry.** A mirrored patch bulges to the mirrored side even when its plane passes through the
+  centre it is oriented from. The mirror's **Flip** is set to match at that moment; after moving both halves,
+  check it again.
+- **Long boundaries.** The loop search no longer fails with a recursion error on boundaries of many hundreds of
+  anchors. The patch it finds is unchanged.
+- **Duplicate.** A duplicated converted mesh keeps its source patches and crowns, as it keeps its source walls.
+  Converting the original group again still keeps the copy's mesh.
+- **Files.** **Match Walls** and **Flip** must be true or false (or 1 / 0) in a project file.
+- **Live preview.** Rebuilding the row tables no longer recomputes the wall match of every patch. A patch still
+  follows a wall whose grid changes.
+
 ## 1.2.0+fork.23 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.22 and were checked only in Blender 5.3.0.

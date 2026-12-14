@@ -366,6 +366,8 @@ def _parse(root, txt, text, h):
     kept = prev[2].S if prev is not None and prev[0] == txt.name else _frame.get(_uid_key(root))   # (the same project's text: a root of another project with this name inherits nothing)
     if proj.head is None and kept is not None:
         proj.S = copy.deepcopy(kept)
+    from ..core.hairmesh_io import pinOrient                        # fork.24: a patch without orient keeps the session's centre
+    pinOrient(proj)
     _rejoin_meshes(root, proj)
     proj.iso = _iso.get(_uid_key(root))                             # (lot 1.3b: the isolation is the view's, not the step's: it stays through an undo)
     try:
