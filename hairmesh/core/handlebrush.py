@@ -3,12 +3,14 @@
 # Fork (Nemy131/hairmesh): this module is an addition of the fork, not part of HairMesh 1.2.0.
 """(fork.25) The Brush's Handles target. Capture tips once, freeze on the first drag, then work from the press."""
 from dataclasses import dataclass, field
-from math import hypot
+from math import cos, hypot, radians
 
 from . import anchorbrush as AB, handleedit as HE
 from .brush import brushWeight
 from .edit import planeHit
 from .vec3 import V3
+
+ALIGNED_COS = cos(radians(1))
 
 
 def handleTargets(P, anchors, shown_ids):
@@ -27,13 +29,39 @@ def handleTargets(P, anchors, shown_ids):
 
 
 class HandleCache:
+    project = None
     key = None
+    batch = None
 
-    def get(self, P, anchors, shown, selection=None):
-        key = (id(P), P.gen, P.rev, selection, tuple(a.id for a in anchors), frozenset(shown))
-        if key != self.key:
-            self.handles = handleTargets(P, anchors, shown)
+    def get(self, P, anchors, shown, selection=None, nearby=None, batch=None):
+        """(fork.25) Fill nearby anchors lazily. The press asks for all tips, including long handles.
+        Reuse those tips through the drag except at the batch, then refresh automatic neighbours on release."""
+        key = (P.gen, selection, tuple(a.id for a in anchors), frozenset(shown))
+        if (P is not self.project or key != self.key
+                or (batch is None and (self.batch is not None or P.rev != self.rev))
+                or any(P.anchors.get(a.id) is not a for a in self.by_anchor)):
+            self.project = P                                        # (fork.25: undo may load a new project at the same revision)
+            self.by_anchor = {}
+            self.handles = None
             self.key = key
+        elif batch is not None and (batch is not self.batch or P.rev != self.rev):
+            for a in batch.anchors:
+                self.by_anchor.pop(a, None)
+            self.handles = None
+        self.batch = batch
+        self.rev = P.rev
+        if nearby is None and self.handles is not None:
+            return self.handles
+        out = []
+        for a in anchors:
+            if nearby is not None and not nearby(a):
+                continue
+            if a not in self.by_anchor:
+                self.by_anchor[a] = handleTargets(P, [a], shown)
+            out.extend(self.by_anchor[a])
+        if nearby is not None:
+            return out
+        self.handles = out
         return self.handles
 
 
@@ -72,6 +100,7 @@ class HStroke:
     moved: bool = False
     followers: dict = field(default_factory=dict)                   # driver Handle -> mirror Handle at the press
     planar: set = field(default_factory=set)                        # segments lying in the mirror plane
+    corners: set = field(default_factory=set)                       # (fork.25: preserve a Shift corner throughout the stroke)
 
 
 def startHandleStroke(P, view, m, R, hard, mode, handles, anchors, shown, scale, px=1, mirror=None):
@@ -101,6 +130,18 @@ def _flip(delta, axis):
     return d
 
 
+def _corner(P, a, off0):
+    """Compare the two offsets of each line at the press, never unrelated arms of a junction."""
+    for h in HE.holders(P, a):
+        if not HE.editable(h):
+            continue
+        u = off0.get((h.id, a.id, 'in'))
+        v = off0.get((h.id, a.id, 'out'))
+        if u is not None and v is not None and -u.dot(v) < ALIGNED_COS * u.length() * v.length():
+            return True
+    return False
+
+
 def _writes(P, st, ray):
     base = {}; writes = {}
 
@@ -111,7 +152,7 @@ def _writes(P, st, ray):
             return
         sides[key] = start.clone().add(delta).sub(a.pos)
         # A second tip of this line follows the stronger one at its own length. Independent Y branches still drive.
-        writes[a] = HE.line_writes(P, a, st.batch.off0, sides)
+        writes[a] = HE.line_writes(P, a, st.batch.off0, sides, corner=a in st.corners)
 
     for hd, w, start, hit0 in st.drivers:
         h = planeHit(ray, start, st.n)
@@ -140,6 +181,7 @@ def moveHandleStroke(P, view, m, st, threshold_px):
             return False
         xs = [hd.a for hd, *_ in st.drivers] + [hd.a for hd in st.followers.values()]
         st.batch = HE.begin_batch(P, xs)
+        st.corners = {a for a in st.batch.anchors if _corner(P, a, st.batch.off0)}
     b = st.batch
     # Returning to the press restores even a corner or a slightly asymmetric pair exactly.
     writes = {} if m == st.press else _writes(P, st, view.ray(m))

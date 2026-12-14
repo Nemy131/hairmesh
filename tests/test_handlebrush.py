@@ -5,6 +5,9 @@ import json
 import os
 import sys
 import traceback
+from copy import copy
+from math import radians, tan
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -95,6 +98,65 @@ def test_capture():
     HB.cancelHandleStroke(P, st)
     a.smooth = 0; CM.markAnchorsDirty(P, [a]); CM.rebuild_dirty(P)
     check('No direction at zero length', not HB.handleTargets(P, [a], {c.id}))
+
+
+def test_corner():
+    P, c = scene()
+    l, a, r = c.anchors
+    h = next(h for h in HE.handles_of(P, a) if h.nb is r)
+    HE.drag(P, HE.begin(P, h), h.pos.clone().add(V3(0, 1, 0)), corner=True)
+    p = tip(P, a, r); q = tip(P, a, l)
+    st = start(P, [a], p)
+    move(P, st, 0, -10)                                            # passes through aligned
+    move(P, st)
+    check('Shift corner stays independent across moves', tip(P, a, l).distanceTo(q) < EPS and not aligned(P, a, l, r)
+          and tip(P, a, r).distanceTo(p.clone().add(V3(1, 1.5))) < EPS)
+    HB.cancelHandleStroke(P, st)
+    h = next(h for h in HE.handles_of(P, a) if h.nb is r)
+    HE.drag(P, HE.begin(P, h), p.clone().add(V3(0, 0.2, 0)))
+    p = tip(P, a, r)
+    st = start(P, [a], p)
+    move(P, st)
+    check('Aligned manual anchor still turns its opposite', aligned(P, a, l, r)
+          and abs(tip(P, a, l).distanceTo(a.pos) - q.distanceTo(a.pos)) < EPS)
+    for angle in (0.99, 1.01):
+        P, c = scene(((-6, 0, 0), (0, 0, 0), (6, 0, 0)))
+        l, a, r = c.anchors
+        h = next(h for h in HE.handles_of(P, a) if h.nb is r)
+        HE.drag(P, HE.begin(P, h), h.pos.clone().add(V3(0, h.pos.x * tan(radians(angle)), 0)), corner=True)
+        p = tip(P, a, r); q = tip(P, a, l)
+        st = start(P, [a], p, R=60)
+        move(P, st)
+        check(f'Both tips at {angle} degrees from aligned', len(st.drivers) == 2 and
+              (aligned(P, a, l, r) if angle < 1 else tip(P, a, l).distanceTo(q.add(V3(1, 1.5))) < EPS))
+
+
+def test_cache():
+    P, c = scene()
+    Q, g = scene()
+    a = c.anchors[1]; b = g.anchors[1]
+    cache = HB.HandleCache()
+    with patch.object(HB, 'id', return_value=1, create=True):        # force the address collision of an undo
+        old = cache.get(P, [a], {c.id})
+        new = cache.get(Q, [b], {g.id})
+    check('Same ids and revisions, new project', (P.gen, P.rev, c.id, a.id) == (Q.gen, Q.rev, g.id, b.id)
+          and old is not new and len(new) == 2 and all(h.a is b and h.curve is g for h in new))
+    replacement = copy(b)
+    Q.anchors[b.id] = g.anchors[1] = replacement
+    fresh = cache.get(Q, [replacement], {g.id})
+    check('Replaced anchor at the same revision', len(fresh) == 2 and all(h.a is replacement for h in fresh))
+
+    cache = HB.HandleCache()
+    with patch.object(HE, 'handles_of', wraps=HE.handles_of) as calls:
+        cache.get(P, c.anchors, {c.id}, nearby=lambda x: x is a)
+        check('Preview computes nearby anchors only', calls.call_count == 1)
+        cache.get(P, c.anchors, {c.id})
+        st = start(P, [a], tip(P, a, c.anchors[-1]))
+        move(P, st)
+        calls.reset_mock()
+        cache.get(P, c.anchors, {c.id}, batch=st.batch)
+        calls.assert_called_once_with(P, a)
+        check('Stroke refreshes the batch only', cache.get(P, c.anchors, {c.id}, batch=st.batch) and calls.call_count == 1)
 
 
 def test_surface_and_weight():
@@ -247,7 +309,7 @@ def test_persistence():
 
 
 def main():
-    for test in (test_capture, test_surface_and_weight, test_batch, test_junctions, test_mirror, test_crown, test_persistence):
+    for test in (test_capture, test_corner, test_cache, test_surface_and_weight, test_batch, test_junctions, test_mirror, test_crown, test_persistence):
         try:
             test()
         except Exception:

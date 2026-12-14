@@ -39,7 +39,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 
-from ..core import anchorbrush as AB, brush as BR, curves as CM, edit, effects as E, groups as G, handlebrush as HB, lockdraw as LD, rib as RB, tube as TB
+from ..core import anchorbrush as AB, brush as BR, crowntool as CT, curves as CM, edit, effects as E, groups as G, handlebrush as HB, lockdraw as LD, rib as RB, tube as TB
 from . import errorlog, live, modal_keys, owner, pick, pointer, prefs, select, session, slow
 from .coords import f32
 
@@ -689,8 +689,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 self._warm(context)
                 if self.stroke and 'relax_before' in self.stroke:
                     self._restore_relax(context)  # release was lost outside the window
-                if self.stroke and 'hst' in self.stroke['cache']:
-                    self._restore_handles()
+                # (fork.25: a lost release keeps the handle edits in memory, saved with the next stroke as for Anchors)
                 self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
                 if self.stroke['op'] in ('lasso', 'lasso_erase'):
                     self.stroke['lasso'] = [self.mouse]              # (8532: the lasso, painted at the release)
@@ -1045,16 +1044,16 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             live.update(context, root, commit=False)
 
     def _restore_handles(self):
-        """(fork.25) A lost release or an error. Esc goes through _end_stroke as for Anchors."""
+        """(fork.25) A cut-short stroke only. Esc goes through _end_stroke as for Anchors."""
         cache = self.stroke['cache']
         root = bpy.data.objects.get(self.root_name)
         if root is not None and session.get_project(root) is cache['project'] and cache['hst'].batch is not None:
             HB.cancelHandleStroke(cache['project'], cache['hst'])
-            live._drag_sync(root.name)
+            CT.syncRestore(cache['project'], cache['sync0'])
 
     def _end_stroke(self, context, closing=False):
         s = self.stroke
-        if not s or 'relax_before' not in s:
+        if not s or ('relax_before' not in s and 'hst' not in s['cache']):
             self.stroke = None
         live.hold(self.root_name, False)                            # (the anchor brush held the root through the stroke: _paint_anchor)
         root = bpy.data.objects.get(self.root_name)
@@ -1071,6 +1070,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             if 'relax_before' in s:
                 s['saving_relax'] = True
             session.save_project(root, P)
+            if 'hst' in s['cache']:
+                self.stroke = None
             live.update(context, root)                              # (the Density's loops too, 6002-6004, here and not later: this undo step has to carry them)
             label = 'HANDLES' if s['cache'].get('target') == 'HANDLES' else self.kind
             bpy.ops.ed.undo_push(message=UNDO.get(label, 'HairMesh Paint'))
@@ -1513,30 +1514,42 @@ def _anchor_targets(P, sel, bp):
     return AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, visible), visible
 
 
+def _visibility_key(P):
+    iso = P.iso or {}
+    visibility = tuple((it.id, it.visible, it.guides, G.looseOn(it)) if it.type == 'group'
+                       else (it.id, it.visible) for it in P.items.values())
+    return (P.settings.view.get('showAnchors'), visibility, iso.get('group'), frozenset(iso.get('keep', ())), P.iso is not None)
+
+
+def anchor_targets(op, P, sel, bp):
+    """(fork.25) A brush move changes P.rev but not the selection or which curves are shown."""
+    key = (P, P.gen, tuple(sel.items), tuple(sel.anchors), bp.brush_anchor_limit, _visibility_key(P))
+    cached = getattr(op, '_anchor_cache', None)
+    if cached is None or cached[0] != key:
+        op._anchor_cache = (key, (*_anchor_targets(P, sel, bp), AB.brushVisible(P, sel.items, sel.anchors)))
+    return op._anchor_cache[1]
+
+
 def mirror_warnings(context, root, P, op):
     """Check all potential sources, independent of brush radius and camera occlusion."""
     bp = props(context)
     if not bp.brush_mirror or op.kind != 'ANCHOR' or op.stroke is not None:
         return []
     hm = context.scene.hairmesh
-    iso = P.iso or {}
-    visibility = tuple((it.id, it.visible, it.guides, G.looseOn(it)) if it.type == 'group'
-                       else (it.id, it.visible) for it in P.items.values())
     key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, bp.brush_anchor_limit,
-           bp.brush_anchor_mode, bp.brush_mirror_axis, P.settings.view.get('showAnchors'),
-           visibility, iso.get('group'), frozenset(iso.get('keep', ())), P.iso is not None)
+           bp.brush_anchor_mode, bp.brush_mirror_axis, _visibility_key(P))
     cached = getattr(op, '_mirror_check', None)
     if cached is None or cached[0] != key:
-        targets, visible = _anchor_targets(P, select.load(hm).prune(P), bp)
+        targets, visible, _shown = anchor_targets(op, P, select.load(hm).prune(P), bp)
         warnings = AB.mirrorWarnings(AB.mirrorMap(P, bp.brush_mirror_axis.lower()), targets, visible)
         op._mirror_check = (key, warnings)
         op._mirror_marks = None
     return op._mirror_check[1]
 
 
-def handle_targets(op, P, sel, bp, anchors, shown):
+def handle_targets(op, P, sel, bp, anchors, shown, nearby=None, batch=None):
     selection = (tuple(sel.items), tuple(sel.anchors), bp.brush_anchor_limit)
-    return op.handle_cache.get(P, anchors, shown, selection)
+    return op.handle_cache.get(P, anchors, shown, selection, nearby, batch)
 
 
 def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
@@ -1550,8 +1563,7 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         if mode == AB.SURFACE:
             pick.wall_soup(root, P)
         live.hold(root.name)                                        # (nothing rebuilds the locks until the release: a redraw that reads the walls keeps them as they are)
-        shown = AB.brushVisible(P, sel.items, sel.anchors)
-        anchors, _visible = _anchor_targets(P, sel, bp)
+        anchors, _visible, shown = anchor_targets(op, P, sel, bp)
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
         if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
@@ -1570,7 +1582,12 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         changed = st.moved
     elif cache['target'] == 'HANDLES':
         from .ops_select import drag_threshold
-        changed = P is cache['project'] and HB.moveHandleStroke(P, cache['view'], m, cache['hst'], drag_threshold(context))
+        if P is not cache['project']:
+            return False
+        st = cache['hst']; threshold = drag_threshold(context)
+        if st.batch is None and st.drivers and m != st.press and math.dist(m, st.press) >= threshold:
+            cache['sync0'] = CT.syncSnapshot(P)                     # before the first freeze and the first _drag_sync
+        changed = HB.moveHandleStroke(P, cache['view'], m, st, threshold)
     else:
         changed = AB.moveStroke(P, cache['view'], m, cache['st'])
     if changed:
