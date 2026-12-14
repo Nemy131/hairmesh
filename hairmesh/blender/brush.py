@@ -39,7 +39,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 
-from ..core import anchorbrush as AB, brush as BR, curves as CM, edit, effects as E, groups as G, lockdraw as LD, rib as RB, tube as TB
+from ..core import anchorbrush as AB, brush as BR, curves as CM, edit, effects as E, groups as G, handlebrush as HB, lockdraw as LD, rib as RB, tube as TB
 from . import errorlog, live, modal_keys, owner, pick, pointer, prefs, select, session, slow
 from .coords import f32
 
@@ -52,6 +52,7 @@ WEIGHT_OF = dict(WEIGHT_KINDS)
 KIND_OF = {v: k for k, v in WEIGHT_KINDS}
 NAMES = {'MASK': 'Mask', 'THICK': 'Thickness', 'TWIST': 'Twist'}
 HINTS = {
+    'HANDLES': 'LMB drag moves the Bezier handle tips under the circle. Anchors stay in place and the opposite handle stays in line. Edited anchors keep their handles until Recalculate Handles',
     'MASK': 'LMB paints the mask (black), Ctrl erases, Shift smooths',
     'THICK': 'LMB paints the intensity (orange fatter, blue thinner), Ctrl inverted, Ctrl+Alt erases, Shift smooths',
     'TWIST': 'LMB paints the twist (green clockwise, pink counterclockwise), Ctrl the other way, Ctrl+Alt erases, Shift smooths',
@@ -59,7 +60,7 @@ HINTS = {
     'EVEN': 'LMB paints where the loops are evened out, Ctrl erases, Shift smooths',
     'SHELL': 'LMB paints the walls of the stretch the shell covers, Ctrl erases, Shift + drag paints inside a lasso, Shift + Ctrl + Alt + drag erases inside it',
     'ANCHOR': 'LMB drags the anchors under the circle, Shift+Alt smooths, Shift+Ctrl inflates the lock, Ctrl+Alt shrinks it; with curves, walls, anchors or a NURBS disc selected, only those anchors (Affect: only the selected groups or anchors); Mirror: the other side too'}
-UNDO = {'ANCHOR': 'HairMesh Brush'}
+UNDO = {'ANCHOR': 'HairMesh Brush', 'HANDLES': 'HairMesh Handle Brush'}
 MASK_KINDS = ('TIP', 'EVEN', 'SHELL')                               # the brushes of a lock mask (paintLockMask 9905, paintShellMask 9852 of 1.0.3): Density, Even loops, Proxy shell
 MASK_TAB = {'TIP': 'DENSITY', 'EVEN': 'EVEN', 'SHELL': 'SHELL'}     # (their page of Modifiers > Topology)
 ANCHOR_KEYS_HINT = '[ ] or F radius · Shift+F hardness · Ctrl + left drag up / down radius · Shift + left drag up / down hardness · Ctrl + right drag both · Esc ends'   # (fork.6)
@@ -117,6 +118,10 @@ class HairMeshBrushProps(PropertyGroup):
     # like their Strengths — the two brushes paint different modifiers, and one switch would change the other unseen)
     brush_tip_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     brush_even_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
+    # (fork.21: the same brush settings for anchors and Bezier handle tips)
+    brush_anchor_target: EnumProperty(name='Brush', items=(('ANCHORS', 'Anchors', 'Move the anchors under the circle', 0),
+                                                         ('HANDLES', 'Handles', 'Move only the Bezier handle tips under the circle; the anchors stay', 1)),
+                                     default='ANCHORS', update=lambda self, context: _mode_changed(context))
     brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
     # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
@@ -423,7 +428,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if properties.kind == 'LOCK':
             return 'Show the width of the next point of a flat lock at the cursor: [ ] or F set it, Ctrl+Shift + left drag up / down or Ctrl + right drag too'
         if properties.kind == 'ANCHOR':
-            return 'Shape the curves with the Brush: ' + HINTS['ANCHOR'] + '. ' + ANCHOR_KEYS_HINT
+            return 'Anchors: ' + HINTS['ANCHOR'] + '.\nHandles: ' + HINTS['HANDLES'] + '.\n' + ANCHOR_KEYS_HINT
         if properties.kind == 'TIP':
             return 'Paint with the Density Brush: ' + HINTS['TIP'] + '. With Density modifiers selected only their locks are painted. ' + through_hint(context, 'TIP') + KEYS_HINT
         if properties.kind == 'EVEN':
@@ -484,6 +489,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             stop(context)
         self.root_name = session.find_root(context).name
         if self.kind == 'ANCHOR':
+            self.handle_cache = HB.HandleCache()
             P = session.get_project(session.find_root(context))
             if STATE.get('mode_of') is not P:                       # (the file keeps S.brushMode, 10061; a choice not yet stroked stays when the session comes back)
                 STATE['mode_of'] = P
@@ -519,6 +525,13 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         select.redraw(context)
         return {'RUNNING_MODAL'}
 
+    def handles_active(self, bp):
+        if self.kind != 'ANCHOR':
+            return False
+        if self.stroke is not None and 'target' in self.stroke['cache']:
+            return self.stroke['cache']['target'] == 'HANDLES'
+        return bp.brush_anchor_target == 'HANDLES'
+
     def header(self, context):
         if self.kind == 'LOCK':
             from . import ops_draw
@@ -534,6 +547,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return
         k = self.kind if self.kind in ('TIP', 'EVEN', 'SHELL', 'ANCHOR') else props(context).brush_weight_kind
         name = {'TIP': 'Density ', 'EVEN': 'Even Loops ', 'SHELL': 'Shell ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
+        if self.handles_active(props(context)):
+            live.header(context.area or self.area, f'HairMesh Handle Brush ({self.values(context)})',
+                        ((('LMB',), 'Drag the Handle Tips'),) + ANCHOR_BRUSH_KEYS)
+            return
         if k == 'EVEN':
             from .ops_topology import _mask_targets, even_brush_name
             label = even_brush_name(_mask_targets(context, 'even'))
@@ -548,6 +565,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if self.kind == 'LOCK':
             return LD.header(bp.lock_width)
         mode = f'{"Surface" if bp.brush_anchor_mode == "SURFACE" else "Screen"}, ' if self.kind == 'ANCHOR' else ''
+        if self.handles_active(bp):
+            mode = 'Handles, ' + mode
         if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.8)
             mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, ', 'ALL': 'All, '}[bp.brush_anchor_limit]
         if self.kind == 'ANCHOR' and bp.brush_mirror:                   # (fork.14)
@@ -556,7 +575,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
 
     def adjust_header(self, context):
         assert self.adjust is not None                              # (called right after an adjustment starts, or inside one)
-        live.header(context.area, f'HairMesh {"Draw Lock" if self.kind == "LOCK" else "Brush"} ({self.values(context)})', ADJUST_KEYS[self.adjust['what']])
+        name = 'Draw Lock' if self.kind == 'LOCK' else 'Handle Brush' if self.handles_active(props(context)) else 'Brush'
+        live.header(context.area, f'HairMesh {name} ({self.values(context)})', ADJUST_KEYS[self.adjust['what']])
 
     def radius_px(self, context):
         if self.kind == 'LOCK':
@@ -669,6 +689,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 self._warm(context)
                 if self.stroke and 'relax_before' in self.stroke:
                     self._restore_relax(context)  # release was lost outside the window
+                if self.stroke and 'hst' in self.stroke['cache']:
+                    self._restore_handles()
                 self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
                 if self.stroke['op'] in ('lasso', 'lasso_erase'):
                     self.stroke['lasso'] = [self.mouse]              # (8532: the lasso, painted at the release)
@@ -847,7 +869,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if self.kind == 'RIB':
             return BR.weightPress('thick' if props().brush_rib_kind == 'OFF' else 'mask', event.ctrl, event.alt)   # (7551: Alt is navigation, Ctrl+Alt erases an Offset)
         if self.kind == 'ANCHOR':
-            return AB.anchorOp(event.shift, event.ctrl, event.alt) is not None   # (Ctrl+Alt shrinks; Alt alone is Blender's; fork.6: Ctrl or Shift alone are the drags)
+            return self.press_op(event) is not None
         if self.kind == 'SHELL':
             return BR.shellPress(event.shift, event.ctrl, event.alt)   # (fork: Shift+Ctrl+Alt, the lasso erasing)
         if self.kind in MASK_KINDS:
@@ -858,7 +880,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if self.kind == 'RIB':
             return rib_op(props().brush_rib_kind, event.shift, event.ctrl, event.alt)
         if self.kind == 'ANCHOR':
-            return AB.anchorOp(event.shift, event.ctrl, event.alt)
+            how = AB.anchorOp(event.shift, event.ctrl, event.alt)
+            return None if how != 'move' and props().brush_anchor_target == 'HANDLES' else how
         if self.kind == 'SHELL':
             return BR.shellOp(event.shift, event.ctrl)             # (8531: Shift — the lasso)
         if self.kind in MASK_KINDS:
@@ -1021,6 +1044,14 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 P.rev += 1
             live.update(context, root, commit=False)
 
+    def _restore_handles(self):
+        """(fork.21) A lost release or an error. Esc goes through _end_stroke as for Anchors."""
+        cache = self.stroke['cache']
+        root = bpy.data.objects.get(self.root_name)
+        if root is not None and session.get_project(root) is cache['project'] and cache['hst'].batch is not None:
+            HB.cancelHandleStroke(cache['project'], cache['hst'])
+            live._drag_sync(root.name)
+
     def _end_stroke(self, context, closing=False):
         s = self.stroke
         if not s or 'relax_before' not in s:
@@ -1041,7 +1072,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 s['saving_relax'] = True
             session.save_project(root, P)
             live.update(context, root)                              # (the Density's loops too, 6002-6004, here and not later: this undo step has to carry them)
-            bpy.ops.ed.undo_push(message=UNDO.get(self.kind, 'HairMesh Paint'))
+            label = 'HANDLES' if s['cache'].get('target') == 'HANDLES' else self.kind
+            bpy.ops.ed.undo_push(message=UNDO.get(label, 'HairMesh Paint'))
             self.stroke = None
             TIMES['stroke'].append(time.perf_counter() - t0)
             del TIMES['stroke'][:-50]
@@ -1052,11 +1084,18 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         else:
             self.stroke = None
             live.cancel(root.name)
+            if not closing and s['cache'].get('target') and s['cache']['target'] != props(context).brush_anchor_target:
+                self.header(context)
         if pointer.holds('brush'):
             self._pointer(context, True)                            # (a rebuild's wait cursor took it)
         select.redraw(context)
 
     def _end(self, context):
+        if self.stroke and 'hst' in self.stroke['cache']:
+            try:
+                self._restore_handles()
+            except Exception:
+                errorlog.record('brush: restoring handles')
         try:
             self._restore_relax(context)
         except Exception:
@@ -1320,12 +1359,14 @@ def _end_tip(op, context, root, P, stroke):
 
 # ---- 4.9: the anchor brush (core/anchorbrush.py) ----
 
-ANCHOR_HELP = '\n'.join(('LMB drag: the anchors under the circle follow, softer towards its rim.',
+ANCHOR_HELP = '\n'.join(('Anchors: LMB drag moves the anchors under the circle, softer towards its rim.',
                          'Shift + Alt + LMB drag: smooth them.',
                          'Ctrl + Shift + LMB drag: inflate the lock. Ctrl + Alt + LMB drag: shrink it.',
+                         'Handles: ' + HINTS['HANDLES'] + '.',
                          'With curves, walls, anchors or a NURBS disc selected, only those anchors. Affect: Selected Groups, Selected Anchors or All (whatever is selected) instead.',
                          'Mirror (X / Y / Z): the mirrored anchors on the other side move too (a fainter circle shows where).',
                          'Before a stroke, an orange X marks a missing partner. A magenta diamond marks a source whose hidden partner is at the square.',
+                         'Handles: Mirror skips a partner without the matching segment silently.',
                          '[ ] or F: the radius. Shift + F: the hardness. Ctrl + RMB drag: both.',
                          'Ctrl + LMB drag up / down: the radius. Shift + LMB drag up / down: the hardness (as in 3ds Max).',
                          'Esc: back to Select.'))
@@ -1336,7 +1377,8 @@ def anchor_brush_rows(context):
     fork.14: Mirror and its axis"""
     from .tool import GAP, align_fields, enum, field, fitted, item_need
     axis = enum('brush_mirror_axis', '', props(context).brush_mirror)  # (dimmed while the Mirror is off; the checkbox before it, a unit wide)
-    return align_fields([[fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))],
+    return align_fields([[fitted(context, 'Brush', enum('brush_anchor_target', ''))],
+                         [fitted(context, 'Mode', enum('brush_anchor_mode', ''))], [fitted(context, 'Affect', enum('brush_anchor_limit', ''))],
                          [fitted(context, 'Mirror', ('prop', 'brush_mirror', ''), (item_need(context, axis), [axis]), width=1.0)], [GAP],
                          [field('Radius', ('prop', 'brush_radius', ''))], [field('Hardness', ('prop', 'brush_hardness', ''))]])
 
@@ -1492,12 +1534,17 @@ def mirror_warnings(context, root, P, op):
     return op._mirror_check[1]
 
 
+def handle_targets(op, P, sel, bp, anchors, shown):
+    selection = (tuple(sel.items), tuple(sel.anchors), bp.brush_anchor_limit)
+    return op.handle_cache.get(P, anchors, shown, selection)
+
+
 def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
     """the press and the moves of a stroke (6123-6143, 5938-5953): on the anchors and in memory alone; the draw handler
     resamples the dirty curves it draws, and the release (_end_stroke) saves, rebuilds the walls and pushes the undo step"""
     cache = op.stroke['cache']
-    st = cache.get('st')
-    if st is None:
+    if 'target' not in cache:
+        cache['target'] = bp.brush_anchor_target                     # (fork.21: fixed for the stroke)
         CM.rebuild_dirty(P)
         mode = AB.SURFACE if bp.brush_anchor_mode == 'SURFACE' else AB.SCREEN
         if mode == AB.SURFACE:
@@ -1510,13 +1557,22 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
             live.notify(context, AB.NOTHING_TO_LIMIT[bp.brush_anchor_limit])
         mirror = AB.mirrorMap(P, bp.brush_mirror_axis.lower()) if bp.brush_mirror else None   # (fork.14: Mirror)
-        cache['st'] = st = AB.startStroke(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown, P.S.scale, op.ui, mirror)
         cache['mode'] = mode
+        if cache['target'] == 'HANDLES':
+            handles = handle_targets(op, P, sel, bp, anchors, shown)
+            cache['project'] = P
+            cache['hst'] = HB.startHandleStroke(P, view, m, op.radius_px(context), f32(bp.brush_hardness), mode,
+                                                handles, anchors, shown, P.S.scale, op.ui, mirror)
+            return False
+        cache['st'] = st = AB.startStroke(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown, P.S.scale, op.ui, mirror)
         if st.type == 'inflate' and not st.cap:
             live.notify(context, AB.NO_LOCK)
         changed = st.moved
+    elif cache['target'] == 'HANDLES':
+        from .ops_select import drag_threshold
+        changed = P is cache['project'] and HB.moveHandleStroke(P, cache['view'], m, cache['hst'], drag_threshold(context))
     else:
-        changed = AB.moveStroke(P, cache['view'], m, st)
+        changed = AB.moveStroke(P, cache['view'], m, cache['st'])
     if changed:
         live._drag_sync(root.name)                                  # (the frame's sync: a symmetric crown, the anchors attached to a moved connector or to a curve)
     return changed
