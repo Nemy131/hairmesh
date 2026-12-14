@@ -162,10 +162,13 @@ def convertedHere(P, m):
     duplicated), none of which it converted; the group the walls were moved out of has none left."""
     if m.parent is None:
         return True
-    walls = [P.items[s] for s in m.srcSurfs or () if s in P.items]
-    if not walls or any(_in_tree(P, w, m.parent) for w in walls):
+    # fork.23: walls, crowns and patches alike (a copy now keeps srcCrowns / srcPatches too: a copied group of patches
+    # only must not be taken for its original's mesh); the kinds the mesh was made from are the ones looked for
+    srcs = [P.items[s] for s in _src_ids(m) if s in P.items]
+    if not srcs or any(_in_tree(P, w, m.parent) for w in srcs):
         return True
-    return not any(_in_tree(P, s, m.parent) for s in P.surfaces())
+    kinds = {s.type for s in srcs}
+    return not any(it.type in kinds and _in_tree(P, it, m.parent) for it in P.items.values())
 
 
 def regenConversion(P, T, crown_data=None, only=None):

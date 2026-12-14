@@ -11,9 +11,9 @@ from hairmesh.core import edit, edit as ED0, hairmesh_io as IO, migrate as MG, p
 from hairmesh.core.vec3 import V3                                   # noqa: E402
 
 
-def check(name, ok):
+def check(name, ok, detail=None):
     if not ok:
-        raise AssertionError(name)
+        raise AssertionError(f"{name} {detail!r}" if detail is not None else name)
     print('PASS', name, flush=True)
 
 
@@ -253,5 +253,90 @@ U = IO.project_from_dict(data, 'x', strip=(), load=False)
 check('X11: load=False leaves orient to the session', all(p.orient is None for p in U.patches()))
 IO.pinOrient(U)
 check('X11: pinOrient uses the frame it is given', all(p.orient == U.S.center.toArray() for p in U.patches()))
+
+# Final review 1: a copied group of patches only keeps its mesh when the original group is converted again.
+from hairmesh.core import conversion as CNV, groups as GR, symmetry as SYM   # noqa: E402
+
+P = edit.new_project()
+g = GR.createGroup(P, None, 'Patches')
+gcs = square_into(P)
+for c in gcs:
+    c.parent = g.id
+P.childrenOf(None)[:] = [i for i in P.childrenOf(None) if i not in {c.id for c in gcs}]
+P.childrenOf(g.id).extend(c.id for c in gcs)
+gpt, msg = PT.makePatch(P, gcs, rows=2, cols=2)
+m0 = ED.addItem(P, 'mesh', g.id, {'data': M.MeshData(pos=[V3(0, 0, 0), V3(1, 0, 0), V3(0, 1, 0)], faces=[[0, 1, 2]]),
+                                  'pending': False, 'srcSurfs': [], 'srcPatches': [gpt.id]})
+DP.duplicateSelection(P, [g.id], [])
+m1 = next(it for it in P.items.values() if it.type == 'mesh' and it is not m0)
+pend = ED.addItem(P, 'mesh', g.id, {'data': None, 'pending': True, 'srcSurfs': [], 'srcPatches': [gpt.id]})
+check('Final 1: the copy is not converted here', m1.parent != g.id and m1.srcPatches == [gpt.id] and not CNV.convertedHere(P, m1))
+check('Final 1: reconverting the original replaces only its own mesh',
+      CNV.replacedBy(P, m0, [pend.id]) and not CNV.replacedBy(P, m1, [pend.id]))
+check('Final 1: a mesh whose patch moved away is still replaced', CNV.convertedHere(P, m0))
+
+
+# Final review 2: Apply Symmetry mirrors the bulge side even when the outward test cannot tell (centre in the plane).
+def mirror_case(y, orient):
+    P = edit.new_project()
+    g = GR.createGroup(P, None, 'Left')
+    cor = [edit.newAnchor(P, V3(x, y, z)) for x, z in ((2, -1), (4, -1), (4, 1), (2, 1))]
+    cs = []
+    for a, b in zip(cor, cor[1:] + cor[:1]):
+        c = edit.makeCurve(P, g.id); c.anchors = [a, edit.newAnchor(P, a.pos.clone().lerp(b.pos, 0.5)), b]; c.dirty = True; cs.append(c)
+    pt, msg = PT.makePatch(P, cs, rows=2, cols=2)
+    pt.orient = orient
+    PT.setPatchProp(P, pt, 'bulge', 0.25)
+    GR.setSym(P, g, on=True, axis='x')
+    SYM.applySymmetry(P, g)
+    mp = next(p for p in P.patches() if p is not pt)
+    d0 = PT.patchData(P, pt); d1 = PT.patchData(P, mp)
+    c0 = max(d0.pos, key=lambda p: abs(p.y - y)); c1 = max(d1.pos, key=lambda p: abs(p.y - y))
+    return P, c0, c1
+
+
+for y, orient in ((0.5, None), (0.5, [0.0, 0.5, 0.0]), (1.5, [0.0, 1.5, 0.0]), (1.5, [0.0, 0.0, 0.0]), (1.5, None)):
+    P, c0, c1 = mirror_case(y, orient)
+    cx = P.S.center.x
+    check(f'Final 2: mirrored bulge on the same side (y={y}, orient={orient})',
+          abs(c1.y - c0.y) < 1e-9 and abs((2 * cx - c0.x) - c1.x) < 1e-9 and abs(c1.z - c0.z) < 1e-9, (c0.toArray(), c1.toArray()))
+
+
+# Final review 3: an older file with a pinched patch: no grid anywhere (Live as Convert and Edit Patch).
+P, cs = square(3)
+pt, msg = PT.makePatch(P, cs, rows=2, cols=2)
+data = json.loads(IO.project_file_text(P))
+rec = next(o for o in data['items'] if o['type'] == 'patch')
+a_from, a_to = cs[0].anchors[1].id, cs[2].anchors[1].id
+for o in data['items']:
+    if o['type'] == 'curve':
+        o['anchors'] = [a_to if x == a_from else x for x in o['anchors']]
+data['anchors'] = [r for r in data['anchors'] if r['id'] != a_from]
+L = IO.load_project_text(json.dumps(data))
+lp = L.items[pt.id]
+check('Final 3: pinched patch from a file: no grid, not valid, not editable',
+      PT.patchData(L, lp) is None and not PT.validPatch(L, lp) and PT.patchLoop(L, lp) is None)
+
+
+# Final review 4 / 5: a far but finite orient is used as stored; Migrate does not overflow on a huge one.
+P, cs = square(3)
+pt, msg = PT.makePatch(P, cs, rows=2, cols=2)
+PT.setPatchProp(P, pt, 'bulge', 0.25)
+for far, side in (([0.0, -1e39, 0.0], 1), ([0.0, 1e39, 0.0], -1)):
+    pt.orient = far
+    top = max(PT.patchData(P, pt).pos, key=lambda p: abs(p.y - 1.5))
+    check(f'Final 4: orient {far[1]:g} is used', (top.y - 1.5) * side > 0.1, top.toArray())
+data = json.loads(IO.project_file_text(P))
+rec = next(o for o in data['items'] if o['type'] == 'patch')
+text = json.dumps(data).replace(json.dumps(rec['orient']), '[0, 1' + '0' * 400 + ', 0]')
+T = edit.new_project()
+try:
+    r = MG.migrateData(T, json.loads(text), 'src', wrap=False)
+    ok = not r.ok
+except IO.ProjectFormatError:
+    ok = True
+except OverflowError:
+    ok = False
+check('Final 5: huge orient is refused, not an overflow', ok)
 
 print('ALL PASS', flush=True)
