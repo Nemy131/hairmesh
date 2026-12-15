@@ -511,7 +511,7 @@ def followRoots(P):
     return moved
 
 
-def followFrames(P, edges):
+def followFrames(P, edges, on_moved=None):
     """(ours) the frames after an operator's crown part (session.sync, live._drag_sync) while the roots of the locks
     started from anchors follow them (followRoots; the ribbons come last in the frame, 14823): each next frame starts
     with its crown part — crownSymSync, syncPathCurves, updateAttachments (crowntool.frameSync, 1.0.3 16622-16627) — so a
@@ -524,9 +524,11 @@ def followFrames(P, edges):
         m = followRoots(P)
         if not m:
             break
+        if on_moved is not None:                                    # fork.28: turn the root handles before the frame
+            on_moved(m)
         moved.extend(m)
         ch = []
-        m2, t2 = frameSync(P, ch)
+        m2, t2 = frameSync(P, ch, on_moved=on_moved)
         moved.extend(m2); toasts.extend(t2)
         edges.extend(c for c in ch if c not in edges)
     return moved, toasts

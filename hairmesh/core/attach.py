@@ -252,7 +252,7 @@ def _loopAnchors(P):
     return out
 
 
-def updateAttachments(P):
+def updateAttachments(P, on_moved=None):
     """the original's updateAttachments (hair-modeler.clean.html:10993) for any curve: attached ends sit on their
     curve — the curve changed: they follow it at the same arc fraction; moved together with it they stay; moved away
     from it (a plain drag) they come off it. Ours: a chain is followed (a few passes, the curves between rebuilt), a
@@ -268,6 +268,8 @@ def updateAttachments(P):
         moved.extend(m); toasts.extend(t)
         if not m:
             break
+        if on_moved is not None:                                    # fork.28: the next link reads this pass's handles
+            on_moved(m)
         CM.rebuild_dirty(P)
     return moved, toasts
 

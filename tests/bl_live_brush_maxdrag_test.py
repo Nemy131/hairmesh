@@ -278,12 +278,12 @@ def gen_main():
         yield from max_checks('앵커', x, y, BRU.PAINT_KEYS['ANCHOR'] + BRU.ANCHOR_BRUSH_KEYS, 'a_radius', 'a_hardness')   # (fork.6: Ctrl / Shift alone)
         yield from old_keys('앵커', x, y)
         for name, keys, want in (('LMB', (), 'move'), ('Shift+Alt', (('LEFT_SHIFT', 'shift'), ('LEFT_ALT', 'alt')), 'smooth'),
-                                 ('Shift+Ctrl', (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl')), 'inflate'),
+                                 ('Shift+Ctrl', (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl')), 'handles'),
                                  ('Ctrl+Alt', (('LEFT_CTRL', 'ctrl'), ('LEFT_ALT', 'alt')), 'shrink'),
-                                 ('Ctrl+Shift+Alt', (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl'), ('LEFT_ALT', 'alt')), 'shrink')):
+                                 ('Ctrl+Shift+Alt', (('LEFT_SHIFT', 'shift'), ('LEFT_CTRL', 'ctrl'), ('LEFT_ALT', 'alt')), 'inflate')):
             f = {}
             yield from press_op(x, y, f, keys)
-            check(f'앵커: {name}+LMB = {want}(fork.6)', f['op'] == (want, False) and f['adjust'] is None, f'{f}')
+            check(f'앵커: {name}+LMB = {want}(fork.28)', f['op'] == (want, False) and f['adjust'] is None, f'{f}')
         for name, keys, want in (('Ctrl', (('LEFT_CTRL', 'ctrl'),), 'max_radius'), ('Shift', (('LEFT_SHIFT', 'shift'),), 'max_hardness')):
             f = {}
             yield from press_op(x, y, f, keys)

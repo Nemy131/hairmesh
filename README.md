@@ -20,7 +20,7 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **3ds Max brush keys** (fork.2): Ctrl+Shift + drag sets a brush's radius and Shift+Alt + drag its hardness. Because of
   this, the Shell brush's lasso erase is now Shift+Ctrl+Alt + drag (it was Shift+Ctrl + drag).
 - **3ds Max keys in the Brush sub-tool** (fork.6): in the anchor Brush, Ctrl + drag sets the radius and Shift + drag
-  the hardness. Its inflate moves to Shift+Ctrl + drag and its smoothing to Shift+Alt + drag. The other brushes keep
+  the hardness. Shift+Alt smooths and Ctrl+Shift+Alt inflates a lock (updated in fork.28). The other brushes keep
   the fork.2 keys.
 - **Weld Seam** (fork.12): a group's Symmetry joins the two halves on the mirror plane without Apply Symmetry, live and
   in the converted mesh (Weld Distance; off: separate pieces as before).
@@ -39,9 +39,20 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **[Match Walls](docs/tools.md#patch-quad-grid)** (fork.18) makes patch grids follow wall borders by default.
   Convert joins matching open edges after shaping and welding the walls.
 - **Bezier handles** (fork.9): select an anchor and drag its handle dots. The opposite handle stays aligned; Shift
-  moves one side only (a corner). Edited handles stay put until Recalculate Handles.
+  moves one side only (a corner). Edited handles stay frozen until Recalculate Handles.
 - **Brush: Handles** (fork.25): in the Brush sub-tool, choose **Handles** to brush the Bezier handle tips under the
-  circle while the anchors stay put; the opposite handle stays in line, Mirror and Affect work as for Anchors.
+  circle while the anchors stay put. The opposite handle stays in line. Mirror and Affect work as for Anchors.
+  Hold **Ctrl+Shift** to preview the tips and drag with LMB to brush handles for one stroke without
+  changing the Brush row (fork.28).
+- **[Handles Follow](docs/tools.md#handles-follow)** (fork.28) keeps arcs smooth when you brush **Anchors**,
+  drag in **Select**, use the **Move gizmo** or press **G**. Frozen handles turn and stretch on moved
+  anchors and their neighbours. Moving a whole curve preserves its shape. An anchor usually keeps its
+  offsets when all its neighbours move with it, including across welded branches. Like an automatic end,
+  a curve end aims at its neighbour's facing handle and turns with it. With Roundness or Smoothing,
+  a single frozen side follows the opposite automatic handle. **Follow: Handles** under **Mirror** in
+  the Brush panel and **Handles Follow** under **Drag on Head** in the Viewport tab control the same
+  option, on by default. Turn it off to keep the original handle directions and lengths.
+  **F9** changes just that gizmo or G move. Rotate, Scale, Align, Position fields and Extrude are unchanged.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.
