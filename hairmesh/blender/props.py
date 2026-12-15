@@ -7,7 +7,7 @@ from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatPrope
 from bpy.types import PropertyGroup
 
 from ..core import groups as G
-from . import anchorcoords, slow
+from . import anchorcoords, live_shader, slow
 from .coords import LENGTH_PRECISION, LENGTH_UNITS, f32, field_same, length_text as coords_length_text, root_scale
 
 # every sub-tool of the WorkSpaceTool (the original's S.tool: 'cursor' = select, 'draw', 'scissors', 'guide', 'crown';
@@ -793,6 +793,11 @@ def _anchor_coordinate(axis):
                          precision=6, step=1, options={'SKIP_SAVE'}, get=get, set=set)
 
 
+class HairMeshShaderMaterial(PropertyGroup):
+    source: bpy.props.PointerProperty(type=bpy.types.Material)
+    copy: bpy.props.PointerProperty(type=bpy.types.Material)
+
+
 class HairMeshSceneProps(PropertyGroup):
     subtool: EnumProperty(name='Sub-tool', items=SUBTOOLS, default='SELECT', update=_leave_pencil, get_transform=_known_subtool)
     cut_mode: EnumProperty(name='Scissors', items=CUT_MODES, default='CURVE', update=_redraw)   # (switched by hairmesh.set_cut_mode: the NURBS mode may start on the selected wall)
@@ -826,6 +831,13 @@ class HairMeshSceneProps(PropertyGroup):
     xrows: CollectionProperty(type=HairMeshExtraRow, name='Extra Rows')
     item_name: StringProperty(name='Name', description='The name of the selected item (the last one selected: a group, a curve, a wall...): type here to rename it', get=_get_item_name, set=_set_item_name)
     live_preview: BoolProperty(name='Live Preview', description='Show the walls between the curves as meshes (one "<group> live" object per group), rebuilt after every edit', default=True, update=_toggle_live)
+    live_shader_source: bpy.props.PointerProperty(name='Shader From', description='Pick a mesh in this scene to copy its node material and Geometry Nodes modifiers', type=bpy.types.Object, poll=live_shader.source_poll)
+    live_shader: BoolProperty(name='Live Shader', default=False, options=set())   # changed only by the operators
+    live_shader_template: bpy.props.PointerProperty(type=bpy.types.Object, options={'HIDDEN'})
+    live_shader_color_source: bpy.props.PointerProperty(type=bpy.types.Object, options={'HIDDEN'})
+    live_shader_mats: CollectionProperty(type=HairMeshShaderMaterial, options={'HIDDEN'})
+    live_shader_color: FloatVectorProperty(name='Hair Color', description='Change the base color of the preview material for all live groups', subtype='COLOR', size=3, min=0.0, soft_max=1.0, default=(1.0, 1.0, 1.0), update=live_shader.update_color)
+    live_shader_wire: BoolProperty(name='Wireframe', description='Show the wireframe over the shaded live meshes', default=False, update=live_shader.update_wire)
     one_smoothing_group: BoolProperty(name='One Smoothing Group', description='Like smoothing group 1 in 3ds Max, smooth every face and clear all sharp edges on Live and Convert meshes. Walls that share no vertices keep a visible border', default=False, update=_toggle_smoothing)
     # an addition of this port (docs/features-adicionadas.md): the original always drags on the plane facing the camera
     drag_on_head: BoolProperty(name='Drag on Head', description='Dragged anchors follow the head surface under the cursor, lifted off it as the Draw tool places them (1.2 % of the model size); off the head they move on the plane facing the view. Shift still slides along a curve', default=False)
@@ -978,6 +990,7 @@ def data_of(context, attr, hm=None):
 def register():
     bpy.utils.register_class(HairMeshRow)
     bpy.utils.register_class(HairMeshExtraRow)
+    bpy.utils.register_class(HairMeshShaderMaterial)
     bpy.utils.register_class(HairMeshSceneProps)
     bpy.utils.register_class(HairMeshConvProps)
     bpy.utils.register_class(HairMeshSlideProps)
@@ -993,5 +1006,6 @@ def unregister():
     bpy.utils.unregister_class(HairMeshSlideProps)
     bpy.utils.unregister_class(HairMeshConvProps)
     bpy.utils.unregister_class(HairMeshSceneProps)
+    bpy.utils.unregister_class(HairMeshShaderMaterial)
     bpy.utils.unregister_class(HairMeshExtraRow)
     bpy.utils.unregister_class(HairMeshRow)
