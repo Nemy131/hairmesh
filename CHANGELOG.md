@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.0+fork.28 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.27 and were checked only in Blender 5.3.0.
+
+- **Ctrl+Shift + LMB drag** brushes Bezier handles for one stroke with either Brush setting. Hold
+  **Ctrl+Shift** to preview the tips. Releasing the keys mid-drag keeps the stroke on handles.
+  **Inflate** moves to **Ctrl+Shift+Alt + LMB drag** with Anchors. Other brushes keep their radius shortcut.
+- **Handles Follow** turns and stretches frozen Bezier handles when you brush **Anchors**, drag anchors
+  in **Select** (including after right-click insertion), use the **Move gizmo** or press **G**.
+  Neighbouring anchors can adjust their handles even when they stay in place.
+  - **Follow: Handles** under **Mirror** in the Brush panel is the same option as **Handles Follow**
+    under **Drag on Head** in the Viewport tab. It is on by default.
+    Turn it off to keep each frozen handle's direction and length. **F9** changes only the current
+    gizmo or G move. The Brush checkbox dims for **Handles**, and all handle strokes skip this setting.
+  - Every move starts from the handles at the press. Returning the anchors to their starting positions
+    restores the original offsets. Aligned handles stay aligned and corners keep their angle.
+  - At a Y junction the branch handle follows the passing curve without flipping sides. Hand-made kinks
+    from earlier versions remain until you use **Recalculate Handles**.
+  - An anchor usually keeps its offsets when every neighbour on every curve through it moves with it.
+    Like an automatic end, a curve end aims at its neighbour's facing handle and turns when it turns.
+    With Roundness or Smoothing, a single frozen side follows the opposite automatic handle.
+    Moving a whole curve preserves its shape, though handles can adjust at a stationary branch.
+  - Ctrl slides keep their own shape. Free movement resumes from the slid handles. Rotate, Scale,
+    Align, Position fields and both Extrude tools are unchanged.
+
 ## 1.2.0+fork.27 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.26 and were checked only in Blender 5.3.0.

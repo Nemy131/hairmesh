@@ -51,8 +51,9 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   anchors again (a kind with only some selected is completed first; a kind with nothing shown is skipped); the status
   bar says what the next **A** does. Never the scene's objects while the tool is active. **Alt+A** clears the selection.
 - **Double-click** a curve to select its anchors (again: the curve).
-- **Drag an anchor** to move it. Hold **Shift** to slide it onto another curve and along it, **Alt** to follow the head
-  surface.
+- **Drag an anchor** to move it or the selected anchors. Hold **Shift** to slide one anchor along another
+  curve or **Alt** to follow the head surface. [Handles Follow](#handles-follow) adjusts frozen handles
+  on the moved anchors and their neighbours in all three cases.
 - *(Unofficial fork)* Hold **Ctrl** while dragging one anchor to slide it along **its own** curve: it stays between the
   anchors before and after it, and the curve keeps its shape. An end anchor slides inward only, along its last segment
   (the curve gets shorter, back out as far as where it was). Let go of Ctrl to move it freely again from where it is;
@@ -77,14 +78,16 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   (up to 100) shows a line and a dot towards each neighbouring anchor: white while automatic, orange once edited.
   The handle on the other side stays on one line with the dragged one, keeping its length (3ds Max's Bezier); hold
   **Shift** to move only the dragged handle and make a corner (Max's Bezier Corner). **Esc** or the right button puts
-  it back. The first drag freezes the anchor's handles: moving the anchor carries them, **Smoothness** stays at 1 on
-  it, and **Roundness** and **Smoothing** leave its handles alone, until **Recalculate Handles** (a shape-keeping
+  it back. The first drag freezes the anchor's handles. By default, Move and the [Anchors Brush](#brush)
+  turn and stretch them as the curve changes. **Smoothness** stays at 1 on the anchor, and **Roundness** and
+  **Smoothing** leave its handles alone until **Recalculate Handles** (a shape-keeping
   edit next to it, such as Delete, Keep Shape on a neighbour or a Ctrl slide, still refits them). Curves welded along a
   stretch share its handle; at a Y junction the passing curve and the branch have their own (each is dragged on its
   own); where welded curves part,
   the other curve is kept smooth too. On a symmetric crown the mirrored anchor follows. A dot lying on its anchor on
   screen is the anchor's click (a handle of length 0, Smoothness 0, cannot be grabbed: raise the Smoothness first). Disc points, crown connectors and junction or edge curves show no handles.
-- **Right-click a curve** to insert an anchor there.
+- **Right-click a curve** to insert an anchor there. Keep dragging to move it. **Handles Follow** uses
+  the shape just after insertion as its starting point.
 - **Drag with the right button from empty space** to draw a line: an anchor goes in wherever it crosses a selected
   curve (every shown curve when none is selected), and the shape stays. The new anchors become the selection. A plain
   right click still opens Blender's context menu, when you let go. It works in every sub-tool except Draw and
@@ -119,6 +122,30 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
 - **Numpad .** (**Frame Selection**) frames the selection; with nothing of HairMesh selected it is Blender's View Selected.
 
 **Drag on Head** (Viewport tab) makes dragged anchors follow the head surface all the time.
+
+### Handles Follow
+
+In fork.28, **Handles Follow** is on by default under **Drag on Head** in the **Viewport** tab.
+The [Brush](#brush) panel shows the same option as **Follow: Handles** under **Mirror**. Turn it off
+to carry frozen handles with their anchors at their original angles and lengths.
+
+Drag in Select, use **G** or the **Move gizmo**, or brush **Anchors**. Frozen handles turn with the
+curve and change length with their segments, including at stationary neighbours. Each move uses the
+shape at the press, so moving back restores the original handles. This also works with **Drag on Head**,
+mirrored crown partners, attached ends and lock roots that follow other anchors.
+
+An anchor usually keeps its offsets when all its neighbours on every curve through it move by the
+same amount. Two cases depend on handle directions as well. Like an automatic end, a curve end
+aims at its neighbour's facing handle and turns when that handle turns. With **Roundness** or
+**Smoothing**, a single frozen side follows the automatic handle on the opposite side.
+
+Moving a whole curve preserves its shape. If it branches into a stationary curve, the shared anchor can still adjust, as automatic
+handles do. The same rule applies to welded curves and selections of walls or groups.
+
+**Ctrl** slides along the anchor's own curve and fits the handles itself. When you release Ctrl,
+free movement starts from the handles the slide left behind. **Handles Follow** leaves handle edits,
+connector slides, **Rotate**, **Scale**, **Align**, **Align to Curve**, **Position X / Y / Z** and
+both **Extrude** tools unchanged.
 
 ### Anchor position (unofficial fork)
 
@@ -169,6 +196,9 @@ gizmo never moves along it. While dragging a handle, **Ctrl** scales uniformly a
 gives finer steps. *(fork: Move)* **Ctrl** slides one anchor as before. With several anchors the same rules as
 in Select apply, using the gizmo displacement and the nearest point in 3D. Converted meshes stay where Ctrl
 found them during the slide. Shift takes priority. Let go of Ctrl to put the selection back under the gizmo.
+
+For the Move gizmo and **G**, change **Handles Follow** in **F9** to adjust just that move. If you used
+**G** with **Alt** to follow the head, F9 replays the move on the view plane.
 
 For several anchors, **F9** remembers the final curve for each sliding anchor. Keep Ctrl down when confirming
 to replay the free move up to the last Ctrl press and the slide that followed. F9 skips earlier slides. If you
@@ -299,12 +329,15 @@ For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
 Bezier handle tips inside the circle in the drag direction, softer toward its rim, and the anchors stay put. The
 handle on the other side stays on one line and keeps its length (a corner anchor stays a corner). Brushed anchors
 keep their handles, as after dragging a handle dot (see [Select](#select)), until **Recalculate Handles**. Mode,
-Affect, Mirror, Radius and Hardness work as for Anchors; Shift+Alt, Shift+Ctrl and Ctrl+Alt do nothing. The handles
+Affect, Mirror, Radius and Hardness work as for Anchors. Ctrl+Shift + LMB drag also moves handles.
+Shift+Alt, Ctrl+Alt and Ctrl+Shift+Alt do nothing with **Handles**. The handles
 near the circle are drawn, yellow for the ones a press would move. A handle of length 0 cannot be brushed. The rest
 of this section is about **Anchors**.
 
 - **LMB drag:** the anchors under the circle follow, softer toward its rim.
-- **Shift+Alt:** smooth. **Shift+Ctrl:** inflate the lock. **Ctrl+Alt:** shrink it. (Fork.6: these were Shift and Ctrl.)
+- Hold **Ctrl+Shift** to preview handles. **Ctrl+Shift + LMB drag** brushes them for one stroke (fork.28).
+  You can release the keys mid-drag. The Brush row stays on **Anchors** and **Handles Follow** has no effect on this stroke.
+- **Shift+Alt:** smooth. **Ctrl+Shift+Alt:** inflate the lock. **Ctrl+Alt:** shrink it.
 - **Mode**: **Screen** moves everything inside the circle; **Surface** moves only the hair nearest the touched point.
 - **[** and **]** or **F** change the radius, **Shift+F** the hardness, **Ctrl + right drag** both.
 - As in 3ds Max: **Ctrl + left drag** changes the radius and **Shift + left drag** the hardness. Drag up for
@@ -312,8 +345,9 @@ of this section is about **Anchors**.
   value (**Esc** or the right button puts it back). Nothing is painted. (Fork.6: this Brush only. The other brushes
   (the Extras', Density, Even Loops, Shell, Extrude / Offset / Glue) keep **Ctrl+Shift + left drag** for the radius and
   **Shift+Alt + left drag** for the hardness, and Ctrl+Shift + left drag sets the width in Draw > Lock.)
-  With **Emulate 3 Button Mouse** on (Preferences > Input), Blender may take Alt + left drag as the middle button, so
-  Shift+Alt + left drag (and the Shell's Shift+Ctrl+Alt lasso erase) may not reach the brush: use Shift+F then.
+  With **Emulate 3 Button Mouse** on (Preferences > Input), Blender may treat Alt + left drag as the middle button.
+  Alt combinations including **Ctrl+Shift+Alt** (inflate), **Shift+Alt** (smooth), **Ctrl+Alt** (shrink)
+  and the Shell's lasso erase may never reach the brush. For hardness in other brushes, use Shift+F.
 
 With curves, walls (their two curves), anchors or a NURBS disc selected, only those anchors move (walls and anchors: fork.11). **Esc** goes back to Select.
 
@@ -342,7 +376,7 @@ symmetric crown the paired anchors follow as well.)
   at its mirror image moves alone. A NURBS disc's ring anchors are never mirror partners.
 - With both sides under the circle, each pair gets the mean of the two steps, so a symmetric pair stays symmetric
   (a sideways drag across the middle cancels out).
-- Smooth (Shift+Alt), inflate (Shift+Ctrl) and shrink (Ctrl+Alt) are mirrored too.
+- Smooth (Shift+Alt), inflate (Ctrl+Shift+Alt) and shrink (Ctrl+Alt) are mirrored too.
 - A fainter blue circle shows where the other side is painted (at the depth of the head center). The header shows
   "Mirror X" (or Y, Z) while it is on.
 
@@ -352,6 +386,15 @@ whose hidden partner will move as well. A **magenta square** shows that partner'
 when it falls inside the view. The counts cover all eligible anchors under **Affect**, including
 those outside the circle. An unselected but visible partner is not hidden. The marks disappear
 during the stroke and return after release. The check leaves visibility and pairing unchanged.
+
+**Follow: Handles** under **Mirror** is the same [Handles Follow](#handles-follow) option as in Viewport (on by default since fork.28).
+With **Brush** set to **Anchors**, frozen
+Bezier handles turn with the curve and stretch or shorten with their segment. This keeps smooth arcs smooth
+and preserves hand-shaped corners. Handles at neighbouring anchors follow even if **Affect** keeps those
+anchors in place. At a Y junction the branch handle turns with the passing curve without flipping sides.
+To clear an old kink, select the anchor and use **Recalculate Handles**. Turn **Handles Follow** off
+to keep each frozen handle's angle and length. The Brush header then shows **Follow Off**.
+The Brush checkbox dims when you switch to **Handles**.
 
 ## Edges
 
@@ -511,7 +554,8 @@ Blender while a pop-up is open). The tabs on the left:
 - **Modifiers:** Profile, Extra and Topology.
 - **Conversion:** the ticked groups, the sliders, **Convert**, **Confirm**, **Cancel**, **Live**, **Baked**.
 - **Viewport:** **Live Preview** (with **Rebuild Live Preview** beside it: it rebuilds the walls' preview now),
-  **Live Shader**, **One Smoothing Group**, **Drag on Head**, **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
+  **Live Shader**, **One Smoothing Group**, **Drag on Head**, **[Handles Follow](#handles-follow)**,
+  **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
   clicked, the selected ones neither), **Isolate**, **Group**, **With Head** and **Solo**, and **Guide Opacity**.
 - **Project:** the project's file, **Set Head**, **Save** / **Save As...**, **Import...**, **New...**, **Migrate Hair
   from .hairmesh...**.

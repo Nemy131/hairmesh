@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Riel
 # Ported from Stylized HairMesh Creator 1.0.3 by catarackta (https://catarackta.netlify.app/), used with the author's permission.
 """Lot 4.9, item M: the anchor brush (S.tool 'brush'), pure Python: what the press captures (Screen or Surface), a move of
-the stroke (the plain drag, Shift+Alt's smoothing, Shift+Ctrl's inflate and Ctrl+Alt's shrink; fork.6 keys). The projection, the cursor's ray and
+the stroke (the plain drag, Shift+Alt's smoothing, Ctrl+Shift+Alt's inflate and Ctrl+Alt's shrink).
+Ctrl+Shift routes the stroke to handlebrush. The projection, the cursor's ray and
 what the cursor touches come in a BrushView, so the same code runs with the camera the harness recorded and with a 3D
 View (blender/brush.py: the session, the circle, the undo step per stroke). Line numbers refer to
 reference/hair-modeler.clean.html, 1.0.1.
@@ -12,6 +13,7 @@ and never a result: a squared distance rules out an anchor far from the circle b
 curvesWith for the whole stroke (no item changes in one) and `dirty` is the fixed capture's markAnchorsDirty."""
 from dataclasses import dataclass, field
 
+from . import handlefollow
 from .brush import brushWeight
 from .edit import isVisible, planeHit
 from math import hypot, tan
@@ -74,17 +76,20 @@ class Stroke:
     moved: bool = False
     dirty: list = field(default_factory=list)                       # the curves markAnchorsDirty(the capture) marks: every move of a fixed capture
     mirror: object = None                                           # fork.14: a MirrorMap when the Brush's Mirror is on (mirrorFollow)
+    follow: object = None                                           # fork.28: frozen handles at the press
 
 
 def anchorOp(shift, ctrl, alt):
     """what a left press of the Brush does (5761, 5768, 5822): 'shrink' (Ctrl+Alt, not orbit), 'move' (no key).
     Fork.6 (the owner's 3ds Max keys, brush.anchorDragKey, checked before this): Ctrl alone drags the radius and Shift
-    alone the hardness, so 'inflate' is Shift+Ctrl and 'smooth' Shift+Alt; None for Alt alone (the navigation) and for
-    Ctrl or Shift alone (the drags)"""
+    alone the hardness. Ctrl+Shift brushes handles, Ctrl+Shift+Alt inflates and Shift+Alt smooths.
+    Single modifiers return None for adjustments or navigation."""
+    if shift and ctrl and alt:
+        return 'inflate'
     if ctrl and alt:
         return 'shrink'
     if shift and ctrl:
-        return 'inflate'
+        return 'handles'
     if shift and alt:
         return 'smooth'
     if alt or ctrl or shift:
@@ -317,7 +322,7 @@ def _capture(P, view, m, st):
 
 
 def smoothStep(P, view, m, st):
-    """port of smoothStep (hair-modeler.clean.html:8947): Shift + brush — every anchor under the brush moves towards the
+    """port of smoothStep (hair-modeler.clean.html:8947): Shift+Alt + brush — every anchor under the brush moves towards the
     middle of its neighbours on each curve through it (curve ends stay, rings wrap around). Returns whether one moved."""
     moves = []
     for a, w in _capture(P, view, m, st):
@@ -335,20 +340,25 @@ def smoothStep(P, view, m, st):
         a.pos.lerp(t, w)
     if moves:
         followed = mirrorFollow(st.mirror, pre) if pre is not None else []
-        for c in _marked(st, [x[0] for x in moves] + followed):
+        moved = [x[0] for x in moves] + followed
+        if st.follow is not None:
+            handlefollow.follow(st.follow, moved)
+        for c in _marked(st, moved):
             c.dirty = True
         P.rev += 1
         st.moved = True
     return bool(moves)
 
 
-def startStroke(P, view, m, op, R, hard, mode, anchors, shown, scale, px=1, mirror=None):
-    """the press (5761, 5822): `op` as anchorOp gives it, `anchors`: brushAnchors, `shown`: brushVisible, `px`: the
-    viewport's pixels per pixel of the original (the UI scale). Returns the Stroke; a Shift press has moved its first
+def startStroke(P, view, m, op, R, hard, mode, anchors, shown, scale, px=1, mirror=None, follow=False):
+    """the press (5761, 5822): `op` from anchorOp except 'handles', `anchors`: brushAnchors, `shown`: brushVisible, `px`: the
+    viewport's pixels per pixel of the original (the UI scale). Returns the Stroke; a smooth press has moved its first
     step already (startBrush 9050). Fork.14: `mirror`, a MirrorMap (mirrorMap) when the Brush's Mirror is on: every
     step moves the mirror partners too (mirrorFollow)"""
     st = Stroke('brushSmooth' if op == 'smooth' else 'brush' if op == 'move' else 'inflate', anchors, anchorCurves(P), shown, R, hard, mode, scale, px)
     st.mirror = mirror
+    if follow:                                                      # fork.28: smoothStep already moves at the press
+        st.follow = handlefollow.begin(P, st.through)
     if op == 'smooth':
         smoothStep(P, view, m, st)
         return st
@@ -371,7 +381,7 @@ def _startBrush(P, view, m, st):
 
 
 def _startInflate(P, view, m, st, sign):
-    # port of startInflate (hair-modeler.clean.html:8965): Ctrl + brush, inflate (sign 1), Ctrl+Alt, shrink (sign -1). Every
+    # port of startInflate (hair-modeler.clean.html:8965): Ctrl+Shift+Alt + brush, inflate (sign 1), Ctrl+Alt, shrink (sign -1). Every
     # anchor under the brush is scaled away from / towards the middle of its lock's cross-section there: the average of
     # the nearest points of all curves of the lock. Curves outside locks and the shared tip stay.
     lockOf = {}
@@ -412,20 +422,31 @@ def moveStroke(P, view, m, st):
             if h is not None and hit0 is not None:
                 a.pos.copy(start).addScaledVector(h.sub(hit0), w)
     else:
-        # the longer the stroke, the stronger: Ctrl fatter, Ctrl+Alt thinner
+        # the longer the stroke, the stronger: Ctrl+Shift+Alt fatter, Ctrl+Alt thinner
         st.dist += hypot(m[0] - st.last[0], m[1] - st.last[1]) / st.px; st.last = m
         s = 1 + st.dist / STROKE_PX if st.sign > 0 else js_max(0, 1 - st.dist / STROKE_PX)
         for a, w, start, cen in st.cap:
             a.pos.copy(cen).addScaledVector(start.clone().sub(cen), 1 + (s - 1) * w)
     if not st.cap:
         return False
-    if pre is not None:
-        mirrorFollow(st.mirror, pre)                                # (the partners' curves are in st.dirty: startStroke)
+    followed = mirrorFollow(st.mirror, pre) if pre is not None else []
+    if st.follow is not None:
+        handlefollow.follow(st.follow, [x[0] for x in st.cap] + followed)
     for c in st.dirty:
         c.dirty = True
     P.rev += 1
     st.moved = True
     return True
+
+
+def onSync(st):
+    """Fork.28: follow anchors moved by a sync before its next rebuild."""
+    if st.follow is None:
+        return None
+
+    def update(moved):
+        handlefollow.follow(st.follow, moved)
+    return update
 
 
 # ---- fork.14 (the owner's request): the Brush's Mirror ----

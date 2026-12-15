@@ -250,8 +250,8 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 | [ / ] | Radius |
 | F | Radius |
 | Shift+F | Hardness |
-| Ctrl+Shift+LMB Drag | Radius (the Brush sub-tool: Ctrl+LMB Drag) |
-| Shift+Alt+LMB Drag | Hardness (the Brush sub-tool: Shift+LMB Drag) |
+| Ctrl+Shift+LMB Drag | Radius (Brush sub-tool since fork.6 uses Ctrl+LMB Drag instead) |
+| Shift+Alt+LMB Drag | Hardness (Brush sub-tool since fork.6 uses Shift+LMB Drag instead) |
 | Ctrl+RMB Drag | Both |
 | Esc | Exit |
 
@@ -312,7 +312,8 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 |---|---|
 | LMB | Drag the Anchors |
 | Shift+Alt | Smooth |
-| Shift+Ctrl | Inflate |
+| Ctrl+Shift+LMB Drag | Handles for one stroke (also works with Handles selected) |
+| Ctrl+Shift+Alt+LMB Drag | Inflate |
 | Ctrl+Alt | Shrink |
 | Ctrl+LMB Drag | Radius |
 | Shift+LMB Drag | Hardness |
