@@ -335,7 +335,7 @@ def gen_main():
     _r, P9, _p = project_state()
     i9, o9 = offsets(P9, cid, aid)
     with ov():
-        bpy.ops.hairmesh.move_anchors(delta=(0.5 * span / 3, 0.3 * span / 3, 0.0))
+        bpy.ops.hairmesh.move_anchors(delta=(0.5 * span / 3, 0.3 * span / 3, 0.0), handles_follow=False)
     yield from wait(5)
     _r, P10, _p = project_state()
     i10, o10 = offsets(P10, cid, aid)
@@ -346,6 +346,13 @@ def gen_main():
     i11, o11 = offsets(P11, cid, aid)
     check('Smoothness 슬라이더: 고친 앵커에 무영향', P11.anchors[aid].smooth == 1 and i11.distanceTo(i10) < 1e-9 and o11.distanceTo(o10) < 1e-9)
     shot('05_after_move')
+    with ov():
+        r = bpy.ops.hairmesh.move_anchors(delta=(-0.5 * span / 3, -0.3 * span / 3, 0.0), handles_follow=True)
+    yield from wait(5)
+    _r, moved, _p = project_state()
+    changed = moved.items[cid].ovr[aid]
+    check('Handles Follow 켜고 이동: 고정 핸들이 따라감', r == {'FINISHED'} and moved.anchors[aid].man
+          and max(changed.in_.distanceTo(i11), changed.out.distanceTo(o11)) > 1e-6 * span)
     with ov():
         r = bpy.ops.hairmesh.recalc_handles()
     yield from wait(5)

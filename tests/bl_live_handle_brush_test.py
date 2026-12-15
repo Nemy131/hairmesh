@@ -338,19 +338,28 @@ def gen_main():
     bp = wm.hairmesh_brush
     bp.brush_anchor_target = 'HANDLES'
     with patch.object(brush, 'bpy', observed), patch.object(handles, 'draw_brush', draw):
-        for mods in (dict(shift=True, alt=True), dict(shift=True, ctrl=True), dict(ctrl=True, alt=True)):
+        for mods in (dict(shift=True, alt=True), dict(shift=True, ctrl=True, alt=True), dict(ctrl=True, alt=True)):
             pushes.clear()
             state = geometry(P)
+            sx, sy = proj(pos.clone().add(restored[1]))[:2]         # (a press the brush leaves alone pans the view)
             yield from stroke(sx, sy, 30, 20, **mods)
             root, P, proj = project_state()
             check('No edits with ' + '+'.join(mods), unchanged(P, state) and not pushes, pushes)
 
         pushes.clear()
         sx, sy = proj(pos.clone().add(restored[1]))[:2]
+        yield from stroke(sx, sy, 30, 20, shift=True, ctrl=True)
+        root, P, proj = project_state()
+        moved = offsets(P, cid, aid)
+        check('Ctrl+Shift moves handles with Handles selected', pushes == ['HairMesh Handle Brush']
+              and P.anchors[aid].pos.equals(pos) and moved[1].distanceTo(restored[1]) > 1e-9, pushes)
+
+        pushes.clear()
+        sx, sy = proj(pos.clone().add(moved[1]))[:2]
         yield from stroke(sx, sy, 36, 48, esc=True)
         root, P, proj = project_state()
         check('Esc commits the handle stroke once', pushes == ['HairMesh Handle Brush'] and P.anchors[aid].man
-              and offsets(P, cid, aid)[1].distanceTo(restored[1]) > 1e-9, pushes)
+              and offsets(P, cid, aid)[1].distanceTo(moved[1]) > 1e-9, pushes)
 
         pushes.clear()
         bp.brush_anchor_target = 'ANCHORS'

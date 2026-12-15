@@ -49,7 +49,7 @@ check('Shell: Ctrl+Alt는 Blender 쪽', not BR.shellPress(False, True, True))
 check('Shell: Shift+Alt는 누름 대상 아님(경도 드래그가 먼저 가져감)', not BR.shellPress(True, False, True))
 check('Shell: 일반·Ctrl·Shift 누름 허용', BR.shellPress(False, False, False) and BR.shellPress(False, True, False) and BR.shellPress(True, False, False))
 check('Shell: Shift = 라소, Ctrl = 지우기, 없음 = 칠하기', (BR.shellOp(True, False), BR.shellOp(False, True), BR.shellOp(False, False)) == ('lasso', 'erase', 'paint'))
-check('Anchor: Ctrl+Shift+Alt = 줄이기(기존)', AB.anchorOp(True, True, True) == 'shrink')
+check('Anchor: Ctrl+Shift+Alt = 부풀리기', AB.anchorOp(True, True, True) == 'inflate')
 # fork.6: the anchor Brush's own keys (the owner's 3ds Max): Ctrl alone = radius drag, Shift alone = hardness drag
 want_a = {(False, True, False): 'radius', (True, False, False): 'hardness'}
 for shift, ctrl, alt, oskey in itertools.product((False, True), repeat=4):
@@ -57,8 +57,8 @@ for shift, ctrl, alt, oskey in itertools.product((False, True), repeat=4):
     exp = None if oskey else want_a.get((shift, ctrl, alt))
     check(f'anchorDragKey shift={shift} ctrl={ctrl} alt={alt} oskey={oskey}', got == exp, f'{got!r} (기대 {exp!r})')
 ops = {(s, c, a): AB.anchorOp(s, c, a) for s, c, a in itertools.product((False, True), repeat=3)}
-check('Anchor fork.6: 없음 이동, Shift+Ctrl 부풀리기, Shift+Alt 스무드, Ctrl+Alt 줄이기',
-      (ops[(False, False, False)], ops[(True, True, False)], ops[(True, False, True)], ops[(False, True, True)]) == ('move', 'inflate', 'smooth', 'shrink'), str(ops))
+check('Anchor fork.28: 없음 이동, Ctrl+Shift 핸들, Shift+Alt 스무드, Ctrl+Alt 줄이기',
+      (ops[(False, False, False)], ops[(True, True, False)], ops[(True, False, True)], ops[(False, True, True)]) == ('move', 'handles', 'smooth', 'shrink'), str(ops))
 check('Anchor fork.6: Ctrl 단독·Shift 단독·Alt 단독은 획 아님', (ops[(False, True, False)], ops[(True, False, False)], ops[(False, False, True)]) == (None, None, None), str(ops))
 check('Anchor fork.6: 드래그 키와 획 키가 겹치지 않음', all((BR.anchorDragKey(s, c, a) is None) or (ops[(s, c, a)] is None) for s, c, a in ops))
 check('Anchor fork.6: 모든 조합이 드래그·획·Blender 중 하나', all((BR.anchorDragKey(s, c, a) is not None) or (ops[(s, c, a)] is not None) or (a and not c and not s) for s, c, a in ops))

@@ -67,7 +67,8 @@ def maxDragKey(shift, ctrl, alt, oskey=False):
 
 def anchorDragKey(shift, ctrl, alt, oskey=False):
     """fork.6: the anchor Brush's own drags, as the owner's 3ds Max: Ctrl alone + LMB drag the radius, Shift alone the
-    hardness (up / down, as maxDragKey's); None: a stroke (core/anchorbrush.anchorOp) or not the brush's press"""
+    hardness (up / down, as maxDragKey's). Ctrl+Shift brushes handles and Ctrl+Shift+Alt inflates.
+    None: a stroke (core/anchorbrush.anchorOp) or not the brush's press"""
     if oskey or alt or shift == ctrl:
         return None
     return 'radius' if ctrl else 'hardness'

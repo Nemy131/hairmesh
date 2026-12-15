@@ -588,13 +588,21 @@ def gen_main():
     check('Ctrl 떼고 Esc: 원래대로', P6.anchors[aid].pos.distanceTo(pos0) < 1e-9 and ovr_sig(P6, curves0) == sig0)
 
     # ---- 4. plain drag (no Ctrl) unchanged: the anchor leaves the curve ----
-    ev('MOUSEMOVE', 'NOTHING', sx, sy); yield from wait(2)
-    ev('LEFTMOUSE', 'PRESS', sx, sy); yield from wait(3)
-    ev('MOUSEMOVE', 'NOTHING', sx + 25, sy + 40); yield from wait(3)
-    _r, P7, _p = project_state()
-    check('Ctrl 없이: 평소처럼 평면 드래그', dist_poly(P7.anchors[aid].pos, W0.pts) > 1e-4 * W0.total() and not ovr_sig(P7, curves0) != sig0)
-    ev('ESC', 'PRESS', sx + 25, sy + 40); ev('ESC', 'RELEASE', sx + 25, sy + 40); yield from wait(2)
-    ev('LEFTMOUSE', 'RELEASE', sx + 25, sy + 40); yield from wait(5)
+    bp = wm.hairmesh_brush
+    was_follow = bp.brush_follow
+    bp.brush_follow = False
+    try:
+        _, current, project = project_state()
+        sx, sy = project(current.anchors[aid].pos)[:2]
+        ev('MOUSEMOVE', 'NOTHING', sx, sy); yield from wait(2)
+        ev('LEFTMOUSE', 'PRESS', sx, sy); yield from wait(3)
+        ev('MOUSEMOVE', 'NOTHING', sx + 25, sy + 40); yield from wait(3)
+        _r, P7, _p = project_state()
+        check('Ctrl 없이: 평소처럼 평면 드래그', dist_poly(P7.anchors[aid].pos, W0.pts) > 1e-4 * W0.total() and not ovr_sig(P7, curves0) != sig0)
+        ev('ESC', 'PRESS', sx + 25, sy + 40); ev('ESC', 'RELEASE', sx + 25, sy + 40); yield from wait(2)
+        ev('LEFTMOUSE', 'RELEASE', sx + 25, sy + 40); yield from wait(5)
+    finally:
+        bp.brush_follow = was_follow
 
     # ---- 5. the Move gizmo: Ctrl on one anchor ----
     sel = m('core.selection').Selection([], [aid])

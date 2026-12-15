@@ -737,7 +737,7 @@ def recordSym(P):
         k.sym_last.update((a.id, a.pos.clone()) for a in _unpaired(P, k, sy))   # (lot 1.1.2: the anchors with no pair too)
 
 
-def frameSync(P, edges=None):
+def frameSync(P, edges=None, on_moved=None):
     """The crown part of the original's frame (14804-14809): crownSymSync, syncPathCurves (1.0.2), the dirty curves
     rebuilt, updateAttachments, the dirty curves rebuilt — D4.8: run at the end of every operator that changes the
     model and on every move of a drag. The edge curves follow always (`edges`, a list, gets the ones changed: the
@@ -750,11 +750,14 @@ def frameSync(P, edges=None):
         return [], []
     said = []
     moved = crownSymSync(P, said)
+    if moved and on_moved is not None:                              # fork.28: attachments need the turned handles
+        on_moved(moved)
     ch = CM.syncPathCurves(P)
     if edges is not None:
         edges.extend(ch)
     CM.rebuild_dirty(P)
-    m2, toasts = updateAttachments(P)
+    from .attach import updateAttachments as follow
+    m2, toasts = follow(P, on_moved=on_moved)
     CM.rebuild_dirty(P)
     return moved + m2, said[:1] + list(toasts)                       # (the last is the one said: an anchor come off its connector wins)
 
