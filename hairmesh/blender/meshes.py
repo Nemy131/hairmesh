@@ -29,6 +29,7 @@ from ..core.meshdata import clean_mesh
 from ..core.names import unique_names
 from . import errorlog, naming, session, slow
 from .coords import to_blender
+from .smoothing import apply_smoothing, option_on
 
 MAT_PREVIEW = 'HairMesh Preview'
 MAT_MESH = 'HairMesh Mesh'
@@ -92,12 +93,13 @@ def _material(name, color):
     return m
 
 
-def _fill(me, data):
+def _fill(me, data, scene=None):
     verts, faces, _kept = clean_mesh([to_blender(p) for p in data.pos], [list(f) for f in data.faces])
     me.clear_geometry()
     me.from_pydata(verts, [], faces)
     me.validate()
     me.update()
+    apply_smoothing(me, option_on(scene))
 
 
 def sync(context, root, P, commit=True):
@@ -169,8 +171,12 @@ def sync(context, root, P, commit=True):
                 collection_of_group(root_col, m.parent).objects.link(ob)
             if ob.get('hairmesh_token') != m.token:
                 with slow.part('mesh object refilled', m.name):
-                    _fill(ob.data, m.data)
+                    _fill(ob.data, m.data, context.scene)
                 ob['hairmesh_token'] = m.token
+            elif m.pending or ob.get('hairmesh_pending'):
+                # Reused previews and Confirm still follow the option. After Confirm, keep
+                # manual shading edits until the next refill or explicit option change.
+                apply_smoothing(ob.data, option_on(context.scene))
             # what the model says is applied when it CHANGES (the item made, confirmed, renamed, moved): a confirmed
             # mesh is the user's deliverable — the material, the name, the collection they give it stay
             g = P.items.get(m.parent)

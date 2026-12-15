@@ -509,10 +509,15 @@ Blender while a pop-up is open). The tabs on the left:
 - **Modifiers:** Profile, Extra and Topology.
 - **Conversion:** the ticked groups, the sliders, **Convert**, **Confirm**, **Cancel**, **Live**, **Baked**.
 - **Viewport:** **Live Preview** (with **Rebuild Live Preview** beside it: it rebuilds the walls' preview now),
-  **Drag on Head**, **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
+  **One Smoothing Group**, **Drag on Head**, **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
   clicked, the selected ones neither), **Isolate**, **Group**, **With Head** and **Solo**, and **Guide Opacity**.
 - **Project:** the project's file, **Set Head**, **Save** / **Save As...**, **Import...**, **New...**, **Migrate Hair
   from .hairmesh...**.
+
+**One Smoothing Group** (fork.26) is the same checkbox in **Viewport** and **Conversion**. It is off by default
+for flat shading. Turn it on to smooth every face and clear sharp edges, like assigning smoothing group 1 in
+3ds Max. The change applies immediately to Live meshes and to both pending and confirmed Convert meshes.
+Turning it off makes every face flat again. Walls that share no vertices keep a visible border. The switch does not join vertices or change the geometry.
 
 The **?** below the tabs shows the How To of the current sub-tool or page; click it for the full text.
 
