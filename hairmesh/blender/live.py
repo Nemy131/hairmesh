@@ -84,6 +84,7 @@ from ..core.hairmesh_io import defaultStep
 from ..core.names import group_name, unique_names
 from . import errorlog, modal_keys, naming, owner, session, slow
 from .coords import to_blender
+from .smoothing import apply_smoothing, option_on
 
 DEBOUNCE = 0.25
 FACE_ATTR = 'hairmesh_wall'                                         # per-face int attribute of a live mesh: the wall's item id
@@ -880,6 +881,7 @@ def _fill(me, verts, faces, owners):
     if len(me.materials) >= 2 and me.materials[1] is not None and me.materials[1].get(RIB_MAT_KEY):
         me.materials.pop(index=1)                                   # (a file saved before 1.2a: the ribbons' slot)
     me.update()
+    apply_smoothing(me, option_on())
 
 
 # ---------------- lot 1.1f: the flat locks' ribbons (rebuildRib 6977, ribObj) ----------------
@@ -1620,6 +1622,7 @@ def rebuild(context, root, P=None):
         if (trunk_key != '|trunks-failed' and ob is not None and ob.data is not None
                 and ob.data.get(SHOWN_KEY) == want + trunk_key
                 and (TUBES_KEY in ob.data) == any(k.type == 'tube' for k in ts)):   # (a mesh of a file older than TUBES_KEY, refilled once)
+            apply_smoothing(ob.data, option_on())
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
             naming.rename_data(ob, name)
