@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0+fork.26 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.25 and target Blender 5.3.0.
+
+- **One Smoothing Group.** The new checkbox in **Viewport** and **Conversion** smooths every face and clears
+  sharp edges on Live meshes and on pending and confirmed Convert meshes. It is off by default for flat shading.
+  - New and rebuilt meshes follow the setting. Walls that share no vertices keep a visible border. The option leaves the geometry unchanged.
+
 ## 1.2.0+fork.25 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.24 and were checked only in Blender 5.3.0.

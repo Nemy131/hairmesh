@@ -42,6 +42,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   moves one side only (a corner). Edited handles stay put until Recalculate Handles.
 - **Brush: Handles** (fork.25): in the Brush sub-tool, choose **Handles** to brush the Bezier handle tips under the
   circle while the anchors stay put; the opposite handle stays in line, Mirror and Affect work as for Anchors.
+- **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
+  Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
   brush moves to the 3D View under the pointer.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset, Spread from Center,

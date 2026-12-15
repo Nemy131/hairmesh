@@ -99,6 +99,12 @@ def _toggle_live(self, context):
     live.set_visible(context, self.live_preview)
 
 
+def _toggle_smoothing(self, context):
+    from . import smoothing
+    smoothing.apply_all(self.id_data)
+    _redraw(self, context)
+
+
 # ---- the sliders of the Anchor and Curve panels (phase 3.3): views on the model, nothing stored on the scene ----
 # get: the value of the last selected anchor / curve (what the original's panel shows, 8630, 8641); set: every
 # selected anchor / curve (8634, 8701), then the model is saved (one undo step) and the live walls follow.
@@ -820,6 +826,7 @@ class HairMeshSceneProps(PropertyGroup):
     xrows: CollectionProperty(type=HairMeshExtraRow, name='Extra Rows')
     item_name: StringProperty(name='Name', description='The name of the selected item (the last one selected: a group, a curve, a wall...): type here to rename it', get=_get_item_name, set=_set_item_name)
     live_preview: BoolProperty(name='Live Preview', description='Show the walls between the curves as meshes (one "<group> live" object per group), rebuilt after every edit', default=True, update=_toggle_live)
+    one_smoothing_group: BoolProperty(name='One Smoothing Group', description='Like smoothing group 1 in 3ds Max, smooth every face and clear all sharp edges on Live and Convert meshes. Walls that share no vertices keep a visible border', default=False, update=_toggle_smoothing)
     # an addition of this port (docs/features-adicionadas.md): the original always drags on the plane facing the camera
     drag_on_head: BoolProperty(name='Drag on Head', description='Dragged anchors follow the head surface under the cursor, lifted off it as the Draw tool places them (1.2 % of the model size); off the head they move on the plane facing the view. Shift still slides along a curve', default=False)
     # 3.8b: the anchor gizmo (the original's tools E / R / T, W, X / Y / Z: 4404-4708); the axes named as Blender shows them

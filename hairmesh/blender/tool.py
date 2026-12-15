@@ -1936,6 +1936,7 @@ def conversion_below(context, P, room=ROOM):
               [GAP],
               [buttons(context, ('prop', 'conv_proxy', 'Detail Proxy', *d),   # (1.0.3: the checkbox #detailProxy, between Relax and Merge Shared Trunks as there, 574)
                        ('prop', 'conv_merge_trunks', 'Merge Shared Trunks', *dim(merge_ok and not idle)))],   # (lot 1.2a, decision 16: a checkbox, as Detail Proxy)
+              [buttons(context, ('prop', 'one_smoothing_group', 'One Smoothing Group'))],
               [field('Merge Distance', ('prop', props.measure(P, 'conv_merge_dist'), '', *dim(mok)), (item_need(context, pick), [pick]), (item_need(context, auto), [auto]))]]
     below += align_fields(fields) + [[GAP]] + convert_rows(context, P, short=True)
     return below
@@ -2120,6 +2121,7 @@ def options_rows(context):
     # (rule 7 of lot 1.2b: Live Preview and Drag on Head as checkboxes; the pie keeps its buttons)
     return align_fields([[with_why(buttons(context, ('prop', 'live_preview', 'Live Preview', *dim(walls)), dim_op(act('rebuild', short=True), walls)),
                                    None if walls else 'No walls yet: the live preview shows them as they are made.')],
+                         [with_why(buttons(context, ('prop', 'one_smoothing_group', 'One Smoothing Group')), None)],
                          [with_why(buttons(context, ('prop', 'drag_on_head', 'Drag on Head', *dim(head_ok))), head_says)],
                          [GAP],
                          [field('X-Ray', ('prop', 'settings_xray', '', *dim(curves)), (1.0, [why_or_slot(xray_says)]))],
