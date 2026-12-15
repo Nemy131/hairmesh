@@ -428,7 +428,9 @@ and **Invert** turns every weight to 100% minus itself.
 The brush button paints the active Extra (Mask, Thickness or Twist). With it on, the page shows **Mode**, the strength,
 **Radius** and **Hardness**. LMB paints, **Shift** smooths, and **Ctrl** / **Ctrl+Alt** erase or invert depending on
 the Extra (see [Shortcuts](shortcuts.md)). The radius and hardness keys are the Brush's (see [Brush](#brush)), Ctrl+Shift
-/ Shift+Alt + left drag included. The paint shows on the live mesh in Solid view.
+/ Shift+Alt + left drag included. The paint shows on the live mesh in Solid view. If you start in Material Preview,
+the weight brush switches that view to **Solid** with **Color** set to **Attribute**. When you finish, it restores
+each setting you left unchanged. Saving while painting stores your view settings and lets you continue painting.
 
 The brush stays on until you press **Esc**, click its button again, or change the page, tab or sub-tool.
 
@@ -509,10 +511,24 @@ Blender while a pop-up is open). The tabs on the left:
 - **Modifiers:** Profile, Extra and Topology.
 - **Conversion:** the ticked groups, the sliders, **Convert**, **Confirm**, **Cancel**, **Live**, **Baked**.
 - **Viewport:** **Live Preview** (with **Rebuild Live Preview** beside it: it rebuilds the walls' preview now),
-  **One Smoothing Group**, **Drag on Head**, **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
+  **Live Shader**, **One Smoothing Group**, **Drag on Head**, **X-Ray**, **Anchors** and **Curves** (an eye and an opacity each: hidden, none is drawn or
   clicked, the selected ones neither), **Isolate**, **Group**, **With Head** and **Solo**, and **Guide Opacity**.
 - **Project:** the project's file, **Set Head**, **Save** / **Save As...**, **Import...**, **New...**, **Migrate Hair
   from .hairmesh...**.
+
+**Live Shader** (fork.27) lets you model hair with the body's EEVEE shading. In **Viewport > Shader From**,
+pick a mesh in the scene, then click **Live Shader**. The current 3D View switches to Material Preview.
+All Live groups use copies of the first node material and the Geometry Nodes modifiers, including the outline.
+Group colors are hidden until you turn Live Shader off. **Hair Color** changes the copy when the shader exposes
+an unlinked Base Color or Color input. Turning Live Shader off and back on keeps your hair color for the same
+source. If you turn it on with a different source, the hair starts with that mesh's color.
+**Wireframe** shows the edges. **Update From Source** refreshes the copies and keeps the hair color.
+Removing the source leaves the preview working. Pick another mesh to update it.
+Converted meshes keep their own materials. A shell outline modifier doubles the geometry Blender evaluates for
+each group, so dragging can take longer. Turn on **One Smoothing Group** too for smoother toon shading borders.
+Undoing the switch to Live Shader leaves the 3D View in Material Preview.
+Turning Live Shader off restores the previous view if you stayed in Material Preview. After reopening the file,
+turning it off leaves the view in Material Preview. Checked only in Blender 5.3.0.
 
 **One Smoothing Group** (fork.26) is the same checkbox in **Viewport** and **Conversion**. It is off by default
 for flat shading. Turn it on to smooth every face and clear sharp edges, like assigning smoothing group 1 in
@@ -607,7 +623,8 @@ junction walls. *(Fork, 1.2.0+fork.22:)* presets saved before fork.22 leave the 
 
 - The name, the color swatch, **Clear Color** (it only shows while the group has a color of its own) and the eye.
   A color covered by a group above says "Color from <group>" beside a dimmed swatch. The color shows on the group's
-  curves and on its live walls (gray mixed half and half with it). On the converted meshes it is the object color:
+  curves and on its live walls (gray mixed half and half with it), unless you put your own material in a live wall's
+  first slot: that material stays. On the converted meshes it is the object color:
   set **Viewport Shading > Color** to **Object** to see it. Their materials stay yours, and so does an object color
   you give them.
 - **New Sub-group**, **Rename...**, **Delete**.
