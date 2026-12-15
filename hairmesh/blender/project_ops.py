@@ -146,6 +146,8 @@ def set_head_object(context, root, proj, ob):
     of the root when it has no parent (parent_to_root); a previous head keeps its parent. On screen it follows the
     head's eye, which setHead turns on (lot 1.1e: with the eye off, the head object was left out of the viewport),
     and a previous head the eye had taken off the screen comes back (it is no longer the head: no eye hides it)."""
+    if ob.get('hairmesh_type') in ('live', 'live_shader'):
+        raise ValueError('Pick the head mesh, not a HairMesh object')  # also New Project's warning, before evaluating a preview's outline
     from .ops_outliner import head_eye
     eye_off = proj.head is not None and not proj.head.visible
     text = head_obj_text(root, ob, context.evaluated_depsgraph_get())
@@ -241,7 +243,7 @@ class HAIRMESH_OT_set_head(bpy.types.Operator):
     def execute(self, context):
         root = session.find_root(context)
         ob = context.active_object
-        if session.is_root(ob) or (ob.parent is not None and ob.get('hairmesh_type') in ('curve', 'mesh')):
+        if session.is_root(ob) or ob.get('hairmesh_type') in ('live', 'live_shader') or (ob.parent is not None and ob.get('hairmesh_type') in ('curve', 'mesh')):
             self.report({'ERROR'}, 'Pick the head mesh, not a HairMesh object')
             return {'CANCELLED'}
         try:

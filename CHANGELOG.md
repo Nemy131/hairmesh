@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0+fork.27 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.26 and were checked only in Blender 5.3.0.
+
+- **Live Shader.** In **Viewport**, pick a mesh in **Shader From** and turn on **Live Shader** to preview
+  the hair in Material Preview with that mesh's node material and Geometry Nodes modifiers. The scene shares
+  one set of material copies across Live groups. The source and converted meshes keep their own materials.
+  - **Hair Color** changes the preview. Turning Live Shader back on keeps the color for the same source.
+    A different source starts with its own color. **Update From Source** takes a fresh copy and keeps the hair color.
+    The preview keeps working if you remove the source. **Wireframe** shows the Live wires over the shader.
+  - Group colors are hidden while Live Shader is on. Turn on **One Smoothing Group** too for smoother toon
+    shading borders. A shell outline modifier doubles each group's evaluated geometry and can slow down editing.
+  - Turning Live Shader off restores the previous view if you left it in Material Preview. After reopening the file,
+    turning it off leaves the view in Material Preview.
+- The weight brush temporarily switches Material Preview to Solid even when Live Shader is off.
+- A group color no longer replaces a material you put in a Live mesh's first slot.
+- Set Head and New Project refuse a Live mesh as the head.
+
 ## 1.2.0+fork.26 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.25 and target Blender 5.3.0.
