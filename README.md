@@ -44,6 +44,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   circle while the anchors stay put; the opposite handle stays in line, Mirror and Affect work as for Anchors.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
+- **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.
+  In **Viewport**, pick the body in **Shader From**, turn on **Live Shader** and adjust **Hair Color**.
+  Turn on **One Smoothing Group** too for smoother toon shading borders.
 - **Brushes follow the pointer** (fork.10): in a quad view (PolyTools' split view) or a Floating Viewport window, the
   brush moves to the 3D View under the pointer.
 - **Shape sliders for several walls** (fork.3): Width Segments, Bulge, Segment Offset, Spread from Center,

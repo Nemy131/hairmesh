@@ -1116,6 +1116,9 @@ def item_need(context, item, hm=None):
         if rna.type == 'STRING':
             icon = len(item) > 3 and item[3].get('icon')
             return fit.button_need(_prop_value_text(data, rna, item[1]), bool(icon))
+        if rna.type == 'POINTER':
+            value = getattr(data, item[1])
+            return fit.button_need(value.name if value else '', True) + 2 * fit.ICON   # search, clear and eyedropper
         if rna.type == 'BOOLEAN':
             return fit.button_need(name, True) if name else 0.0
         return 0.0                                                  # a colour swatch
@@ -2103,13 +2106,33 @@ def isolate_says(P):
 
 
 def options_rows(context):
-    """The Viewport tab: the live preview (and its rebuild), Drag on Head, the X-Ray of the curves, the Display of the
-    anchors and the curves (an eye and an opacity each), the guide lines' opacity. Dimmed while they have nothing to act on — no wall to preview, no head to drag on, no curve to show
-    through the head, no guide —, the reason in the "i" at the end of the row (a property has no tooltip of its own)."""
-    from . import pick
+    """The Viewport tab in the pop-up, sidebar and list. Live Preview and Rebuild, Live Shader, One Smoothing Group,
+    Drag on Head, X-Ray, the eyes and opacities, isolation and guides. Each dimmed row gives its reason in the "i".
+    A missing source only prevents copying again. The saved shader also works before the first wall is made."""
+    from . import live_shader, pick
     root, P, _sel = select.current(context)
     walls, head_ok, curves = viewport_state(context)
     guides = bool(P is not None and P.guides())
+    h = context.scene.hairmesh
+    on = h.live_shader
+    toggle = live_shader.HAIRMESH_OT_live_shader_off if on else live_shader.HAIRMESH_OT_live_shader_on
+    update = live_shader.HAIRMESH_OT_live_shader_update
+    toggle_why, update_why = toggle.reason(h), update.reason(h)
+    off = None if on else live_shader.OFF_REASON
+    color_why = off
+    if on:
+        if not live_shader.template_valid(h.live_shader_template):
+            color_why = 'Damaged preview shader: Update From Source or turn off Live Shader'
+        elif live_shader.shared_template(h):
+            color_why = 'Copied scene: Update From Source first'
+        elif live_shader.color_socket(h) is None:
+            color_why = 'The preview material has no unlinked Base Color or Color input on a group or BSDF'
+    shader = block('live_shader', 'Live Shader', 'MATERIAL', [
+        [field('Shader From', ('prop', 'live_shader_source', ''), (1.0, [why_or_slot(None)]))],
+        [with_why(buttons(context, dim_op(('op', toggle.bl_idname, 'Live Shader', 'MATERIAL', {}, {'depress': on}), not toggle_why)), toggle_why)],
+        [with_why(buttons(context, dim_op(('op', update.bl_idname, 'Update From Source', 'FILE_REFRESH', {}), not update_why)), update_why)],
+        [field('Hair Color', ('prop', 'live_shader_color', '', *dim(not color_why)), (1.0, [why_or_slot(color_why)]))],
+        [with_why(buttons(context, ('prop', 'live_shader_wire', 'Wireframe', *dim(on))), off)]])
 
     head_says = (None if head_ok else 'Drag on Head needs a head: Project > Set Head.' if P is None or P.head is None
                  else 'The view is isolated without the head: Ctrl+H shows everything.' if P.head.visible and P.iso is not None and not P.iso.get('head')
@@ -2121,6 +2144,7 @@ def options_rows(context):
     # (rule 7 of lot 1.2b: Live Preview and Drag on Head as checkboxes; the pie keeps its buttons)
     return align_fields([[with_why(buttons(context, ('prop', 'live_preview', 'Live Preview', *dim(walls)), dim_op(act('rebuild', short=True), walls)),
                                    None if walls else 'No walls yet: the live preview shows them as they are made.')],
+                         shader,
                          [with_why(buttons(context, ('prop', 'one_smoothing_group', 'One Smoothing Group')), None)],
                          [with_why(buttons(context, ('prop', 'drag_on_head', 'Drag on Head', *dim(head_ok))), head_says)],
                          [GAP],

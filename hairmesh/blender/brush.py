@@ -26,9 +26,8 @@ contextual frame). The session ends by itself when its sub-tool or tab is left, 
 
 The weight brush's colors (rebuildTube 6689-6703) are on the live mesh itself, only while it runs (lot 4.8b, item 5:
 live.PAINT_ATTR); Solid shows a color attribute only with the view's Color on Attribute, so the session sets that on its
-own view and gives it back on every way out (hide_colors). An object without a color attribute keeps its look there
-(Blender 5.1 falls back to the Material color). Material Preview and Rendered show no color: the mesh has no material, and
-one made during a session would be a datablock outside the undo steps."""
+own view and gives it back on every way out (hide_colors). From Material Preview it also borrows Solid for the session.
+Live Shader can change the shading to return to while the brush still shows its weights."""
 import gc
 import math
 import time
@@ -43,7 +42,7 @@ from ..core import anchorbrush as AB, brush as BR, crowntool as CT, curves as CM
 from . import errorlog, live, modal_keys, owner, pick, pointer, prefs, select, session, slow
 from .coords import f32
 
-STATE: dict[str, Any] = {'op': None, 'shade': None}                 # the running session (the draw handlers read it); 4.8b: the view's Color it replaced (its space's pointer, the old value)
+STATE: dict[str, Any] = {'op': None, 'shade': None}                 # the running session and (space pointer, owner's shading type, owner's Color)
 FORESEE = 0.008                                                     # seconds of a mouse move spent on what the next dab will ask: _foresee
 FORESEE_AROUND = 1.15                                               # (a little past the circle: the press lands near where the cursor was)
 TIMES = {'dab': [], 'stroke': []}                                   # the last dabs' / strokes' cost, seconds (tools/sim_c47_shots.py, sim_c49_brush_perf.py read it)
@@ -1156,26 +1155,52 @@ def _space_at(ptr):
 
 
 def show_colors(op, area):
-    """the view's Color on Attribute, on the brush's own view and in Solid only (the other modes don't read it), once a
-    session; the value it had kept to go back"""
+    """Once a session, only in the brush's own view. Rendered and Wireframe stay as they are."""
     if op.shaded:
         return
     sp = area.spaces.active
-    if sp.shading.type != 'SOLID':
+    if sp.shading.type not in ('SOLID', 'MATERIAL'):
         return
     op.shaded = True
+    STATE['shade'] = (sp.as_pointer(), sp.shading.type, sp.shading.color_type)
+    if sp.shading.type == 'MATERIAL':
+        sp.shading.type = 'SOLID'
     if sp.shading.color_type != 'VERTEX':
-        STATE['shade'] = (sp.as_pointer(), sp.shading.color_type)
         sp.shading.color_type = 'VERTEX'
 
 
+def _held(sp):
+    s = STATE.get('shade')
+    return s and s[0] == sp.as_pointer() and sp.shading.type == 'SOLID'
+
+
+def owner_shading(sp):
+    return STATE['shade'][1] if _held(sp) else sp.shading.type
+
+
+def set_owner_shading(sp, mode):
+    if _held(sp):
+        ptr, _, color = STATE['shade']
+        STATE['shade'] = (ptr, mode, color)
+    else:
+        sp.shading.type = mode
+
+
+def _restore_shading(sp, s):
+    # Blender keeps Color readable outside Solid. The owner may have changed either setting independently.
+    if sp.shading.color_type == 'VERTEX' and s[2] != 'VERTEX':
+        sp.shading.color_type = s[2]
+    if sp.shading.type == 'SOLID' and s[1] != 'SOLID':
+        sp.shading.type = s[1]
+
+
 def hide_colors():
-    """the view's Color back, unless the owner changed it meanwhile"""
+    """Return the view, including on load with the current UI kept."""
     s = STATE.get('shade')
     STATE['shade'] = None
     sp = _space_at(s[0]) if s is not None else None
-    if sp is not None and sp.shading.color_type == 'VERTEX':
-        sp.shading.color_type = s[1]
+    if sp is not None:
+        _restore_shading(sp, s)
 
 
 def paints_meshes(kind):
@@ -2361,25 +2386,29 @@ def _on_load(_dummy):
 
 @bpy.app.handlers.persistent
 def _on_load_pre(*_args):
+    STATE.pop('saving', None)
     hide_colors()                                                   # (a file opened without its UI keeps this very view)
 
 
 @bpy.app.handlers.persistent
 def _on_save_pre(*_args):
-    """the .blend gets the view's Color of the owner, not the brush's"""
+    """Store the owner's shading in the file and keep the brush's current view for save_post (also on failure)."""
     s = STATE.get('shade')
     sp = _space_at(s[0]) if s is not None else None
-    if sp is not None and sp.shading.color_type == 'VERTEX':
-        sp.shading.color_type = s[1]
-        STATE['saving'] = s[0]
+    if sp is not None:
+        STATE['saving'] = (s[0], sp.shading.type, sp.shading.color_type)
+        _restore_shading(sp, s)
 
 
 @bpy.app.handlers.persistent
 def _on_save_post(*_args):
-    ptr = STATE.pop('saving', None)
-    sp = _space_at(ptr) if ptr is not None and STATE.get('shade') is not None else None
+    saved = STATE.pop('saving', None)
+    sp = _space_at(saved[0]) if saved and STATE.get('shade') is not None else None
     if sp is not None:
-        sp.shading.color_type = 'VERTEX'
+        if sp.shading.type != saved[1]:
+            sp.shading.type = saved[1]
+        if sp.shading.color_type != saved[2]:
+            sp.shading.color_type = saved[2]
 
 
 HANDLERS = (('load_post', _on_load), ('load_pre', _on_load_pre), ('save_pre', _on_save_pre), ('save_post', _on_save_post), ('save_post_fail', _on_save_post))

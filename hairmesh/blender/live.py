@@ -91,6 +91,7 @@ FACE_ATTR = 'hairmesh_wall'                                         # per-face i
 SHOWN_KEY = 'hairmesh_shown'                                      # on a live mesh's datablock: shown_key of the grids it shows (restored by an undo with the mesh)
 TUBES_KEY = 'hairmesh_tubes'                                        # on a live mesh's datablock: where its modifiers sit, [[tube id, first vertex, vertices, ring size], ...] (the same: an undo restores it with the mesh)
 PAINT_ATTR = 'hairmesh_paint'                                       # per-vertex color attribute of a live mesh while the weight brush runs: the painted weights
+PAINT_PREVIOUS = 'hairmesh_paint_previous'                          # active color before the brush took over, survives a refill and undo
 NEUTRAL = 0.8                                                       # the rest of a painted mesh: the grey a mesh with no material has in Solid
 WAIT_AFTER = 0.4                                                    # a rebuild longer than this (seconds) reports its time: the user knows why the UI stalled
 _pending = {}                                                       # root name -> the timer function waiting to fire (a drag in progress)
@@ -930,15 +931,20 @@ def tint_live(ob, css):
     """the live object shows its group's colour: a material of its own, marked, its colour changed in place (the
     swatch's setter runs at every step of a drag: nothing made or removed but at the first colour and at the
     last); no colour, no material"""
-    me = ob.data
-    if me is None:
+    from . import live_shader
+    if not live_shader.writable(ob):
         return
-    mats = me.materials
+    mats = ob.data.materials
     cur = mats[0] if len(mats) else None
     ours = cur is not None and cur.get(WALL_MAT_KEY) is not None
+    if cur and not ours:
+        return                                                      # a user's material restored by Live Shader
     if css is None:
         if ours:
-            mats.clear()
+            if len(mats) == 1:
+                mats.pop(index=0)
+            else:
+                mats[0] = None
         return
     if not ours:
         name = f'{ob.name} Color'
@@ -947,7 +953,10 @@ def tint_live(ob, css):
             name = f'{ob.name} Color ({k})'; k += 1
         cur = bpy.data.materials.new(name)
         cur[WALL_MAT_KEY] = ''
-        mats.clear(); mats.append(cur)
+        if mats:
+            mats[0] = cur
+        else:
+            mats.append(cur)
     if cur.get(WALL_MAT_KEY) != css:
         cur.diffuse_color = (*base_color(css), 1.0)                 # (the Solid view's colour: Material, the default)
         cur[WALL_MAT_KEY] = css
@@ -1427,10 +1436,22 @@ def tube_colors(root, P, t):
 
 
 def _paint_clear(me):
-    a = me.color_attributes.get(PAINT_ATTR)
+    attrs = me.color_attributes
+    a = attrs.get(PAINT_ATTR)
+    if a is None and PAINT_PREVIOUS not in me:
+        return
+    former = me.get(PAINT_PREVIOUS, '')
+    if PAINT_PREVIOUS in me:
+        del me[PAINT_PREVIOUS]
     if a is not None:
-        me.color_attributes.remove(a)
-        me.update()
+        attrs.remove(a)
+    if len(attrs):
+        attrs.active_color_name = former if attrs.get(former) else attrs[0].name
+        if not 0 <= attrs.render_color_index < len(attrs):
+            attrs.render_color_index = 0
+    else:
+        attrs.active_color_name = attrs.default_color_name = ''
+    me.update()
 
 
 def _paint_write(me, colors, whole=False):
@@ -1443,11 +1464,16 @@ def _paint_write(me, colors, whole=False):
             _paint_clear(me)
         return
     nv = len(me.vertices)
-    a = me.color_attributes.get(PAINT_ATTR)
+    attrs = me.color_attributes
+    active = attrs.active_color_name
+    a = attrs.get(PAINT_ATTR)
+    if active != PAINT_ATTR and attrs.get(active):
+        me[PAINT_PREVIOUS] = active
     if a is None:
-        a = me.color_attributes.new(PAINT_ATTR, 'FLOAT_COLOR', 'POINT')
-        me.color_attributes.active_color_name = PAINT_ATTR
+        a = attrs.new(PAINT_ATTR, 'FLOAT_COLOR', 'POINT')
         whole = True
+    if attrs.active_color_name != PAINT_ATTR:                        # undo can restore the attribute without making it active
+        attrs.active_color_name = PAINT_ATTR
     buf = np.empty(nv * 4, dtype=np.float32)
     if whole:
         buf.fill(NEUTRAL)
@@ -1626,7 +1652,9 @@ def rebuild(context, root, P=None):
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
             naming.rename_data(ob, name)
-            ob.hide_viewport = not (grp is None or edit.isVisible(P, grp))
+            hidden = not (grp is None or edit.isVisible(P, grp))
+            if ob.hide_viewport != hidden:
+                ob.hide_viewport = hidden
             if root.name not in _painting:
                 _paint_clear(ob.data)                               # (colors that came back with an undo, or in a file saved with the brush on)
             out[gid] = ob
@@ -1726,8 +1754,18 @@ def rebuild(context, root, P=None):
         if me is not None and me.users == 0:
             bpy.data.meshes.remove(me)
     purge_rib_material()                                            # (a file saved before 1.2a: the ribbons' material, its slots gone)
+    from . import live_shader
+    h = context.scene.hairmesh
+    shader = h.live_shader and live_shader.template_valid(h.live_shader_template)
     for gid, ob in out.items():                                     # a name another object still held above (gone, or renamed since): taken now
-        tint_live(ob, group_tint(P, gid))                           # (lot 1.3b, F2: the group's colour, no geometry touched)
+        try:
+            if shader:
+                live_shader.sync_live_shader(ob, h)
+            elif not h.live_shader and live_shader.release_live_shader(ob, h.live_shader_template):
+                tint_live(ob, group_tint(P, gid))                   # (lot 1.3b, F2: the group's colour, no geometry touched)
+        except Exception as e:
+            errorlog.record('live: shading a group')
+            print(f'HairMesh live preview: shading group {gid!r} failed: {e!r}')
         name = f'{group_name(P, gid, names)} live'
         if ob.name != name and bpy.data.objects.get(name) is None:   # (held by something not ours: left, no rename at every update)
             ob.name = name
