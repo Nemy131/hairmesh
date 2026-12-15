@@ -11,6 +11,7 @@ The first edit of an anchor FREEZES it (freeze): every handle any curve has at i
 it is now, the anchor's smoothness becomes 1 (the offsets are written for 1: the shape does not change) and a.man marks
 it. From then on:
 - moving the anchor carries its handles (offsets): the shape around it stays;
+  since fork.28 Move and the Anchors Brush turn and stretch them by default (Handles Follow, core/handlefollow.py). With it off they are only carried.
 - Smoothness leaves it (edit.smoothDrag / setSmooth skip a.man: the smoothness stays 1); Roundness and Smoothing never
   touch a frozen side (curves.roundAt only turns the automatic direction, the Smoothing skips c.ovr);
 - Recalculate Handles (edit.autoHandles) drops the offsets and the mark: automatic again.

@@ -35,13 +35,14 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty
 from mathutils import Vector
 
-from ..core import curves as CM, edit, thicken as TH
+from ..core import curves as CM, edit, handlefollow as HF, thicken as TH
 from ..core.mat4 import applyQuaternion
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, errorlog, live, modal_keys, owner, select, session
 from .coords import f32, to_blender
 from .ops_draw import NAV_EVENTS
+from .ops_gizmo import FOLLOW_DESCRIPTION, execute_mover, follow_attachment
 from .ops_gizmo import ATTACH_TO, ONE_ANCHOR, SCALE_ONE_ANCHOR, MeshFollow, _Undo, attach_replay, blocked_reason, check_weld, commit_release, drag_weld_pool, find_weld, set_drag, still_why, targets   # noqa: F401 (the texts: the tests read them here)
 
 MODAL_KEYS = ((('LMB', 'Enter'), 'Confirm'), (('RMB', 'Esc'), 'Cancel'), (('X', 'Y', 'Z'), 'Axis (Twice: Local)'), (('Shift', 'X', 'Y', 'Z'), 'Plane'),
@@ -146,6 +147,7 @@ class _Transform:
         report: Callable[..., Any]
     bl_options = {'REGISTER', 'UNDO'}
     mode = 'translate'
+    follows = False                                                 # Extrude also translates, but creates new geometry
     title = None                                                    # (the header's name of the modal; None: LABEL[mode])
     free_what = 'Free'                                              # (the header's word with no constraint)
 
@@ -193,7 +195,8 @@ class _Transform:
             return {'CANCELLED'}
         self.view = v; self.P = v.P; self.sel = sel; self.writing = False
         self.tg = tg; self.anchors = tg.anchors
-        self.undo = _Undo(v.P, tg.anchors)
+        self.mover = HF.mover(v.P, self.follows and context.window_manager.hairmesh_brush.brush_follow)
+        self.undo = _Undo(v.P, tg.anchors, self.mover)
         self.follow = MeshFollow(v.root, tg); self.M = None          # (4.0: the converted meshes inside follow, baked on confirm)
         from . import pick
         from .ops_draw import head_visible
@@ -357,12 +360,14 @@ class _Transform:
             from .ops_gizmo import slide_held
             slide_held(self.view, P, st.list)                       # (an attached end slides along its curve, or comes off)
         self.follow.show(self.M)
+        if self.mover:
+            self.mover.step(st.list)
         edit.gizmoMoved(P, st)
         cand = None
         if self.mode == 'translate' and len(st.list) == 1:
             cand = find_weld(self.view, P, st.list[0], drag_weld_pool(self.view, P, self.sel, st.list))
         drawmod.weld_cand = cand.id if cand is not None else None
-        live.schedule(self.view.root.name)
+        live.schedule(self.view.root.name, on_moved=self.mover.step if self.mover else None)
         if self.mode == 'translate':
             from .ops_gizmo import attach_preview
             attach_preview(self.view, self.view.P, [a for a, _p in self.undo.pos])   # (4.4: the connectors and the Attach dot; R / S never attach)
@@ -460,6 +465,8 @@ class _Transform:
             from .ops_gizmo import release_one
             a = self.st.list[0]
             attached = release_one(self.view, self.P, self.sel, self.st.list, self.report)   # (released over a curve: attached before the commit, one undo step)
+            if attached is not None:
+                follow_attachment(v.root, self.mover, [a])
             start = next((s for x, s in self.undo.pos if x is a), None)
             if attached is not None and start is not None:
                 self.attach_to = attached                           # (Adjust Last Operation: the move as it ended, on the curve, and attached again)
@@ -506,6 +513,8 @@ class _Transform:
     def _remember(self):
         """the result as the non-modal properties (Adjust Last Operation redoes it through execute)"""
         pos, quat, sc = self.result; st = self.st
+        if self.follows:
+            self.handles_follow = self.mover is not None
         c = self.cons; typed = self._value()
         self.local = bool(c and c[1])                               # (the scale factors are along the drag's frame)
         if c and typed is not None and not (self.mode == 'translate' and c[2]):
@@ -568,7 +577,8 @@ class _Transform:
         anchors = tg.anchors
         space = 'local' if self.local else 'world'
         st = edit.startGizmo(P, tg, self.mode, space)
-        undo = _Undo(P, anchors) if self._gives_up() else None
+        mover = execute_mover(self, context, P) if self.follows else None
+        undo = _Undo(P, anchors, mover) if self._gives_up() else None
         if self.axis != 'NONE':
             v = f32(self.value)
             r = proxy(st, self.mode, self.axis, math.radians(v) if self.mode == 'rotate' else v, plane=self.plane)
@@ -580,6 +590,8 @@ class _Transform:
             r = (st.pos.clone(), st.quat.clone(), V3(*(f32(x) for x in self.scale)))
         M = edit.gizmoMatrix(st, *r)
         edit.gizmoStep(P, st, M)
+        if mover:
+            mover.step(st.list)
         edit.gizmoMoved(P, st)
         if undo is not None:                                        # the modal's Esc: everything back, nothing written
             undo.restore()
@@ -591,9 +603,13 @@ class _Transform:
         if self.mode == 'rotate':
             edit.rotateOwnAxes(P, st, r[1])
         if self.mode == 'translate':
-            ids = attach_replay(P, anchors, self.attach_to)         # (Adjust Last Operation of a release that attached)
+            # Replay at the released position before a sync can project it onto the old host.
+            ids = attach_replay(P, anchors, self.attach_to, mover, root)         # (Adjust Last Operation of a release that attached)
             if ids:
                 live.touch(root, ids)
+                follow_attachment(root, mover, anchors)
+            elif mover:
+                live._drag_sync(root.name, on_moved=mover.step)
         self.writing = True
         commit_release(context, root, P, baked)
         select.redraw(context)
@@ -605,6 +621,8 @@ class HAIRMESH_OT_grab_anchors(_Transform, bpy.types.Operator):
     bl_idname = 'hairmesh.grab_anchors'
     bl_label = 'HairMesh Move Selection'
     mode = 'translate'
+    follows = True
+    handles_follow: BoolProperty(name='Handles Follow', description=FOLLOW_DESCRIPTION, default=True, options={'SKIP_SAVE'})
 
 
 class HAIRMESH_OT_rotate_anchors(_Transform, bpy.types.Operator):

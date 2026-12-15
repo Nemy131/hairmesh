@@ -362,11 +362,11 @@ def _announced(root, context):
     bpy.app.timers.register(clear, first_interval=SAID_FOR)
 
 
-def schedule(root_name, delay=DEBOUNCE):
+def schedule(root_name, delay=DEBOUNCE, on_moved=None):
     """Rebuilds the previews of this root `delay` after the LAST call (every move re-arms the timer: the walls
     follow when the cursor pauses, never while it moves). Only for the moves of a drag, inside a modal operator:
     its release must call update() so the undo step gets the result."""
-    _drag_sync(root_name)
+    _drag_sync(root_name, on_moved=on_moved)
     if bpy.app.background:
         return
     cancel(root_name)
@@ -389,7 +389,7 @@ def schedule(root_name, delay=DEBOUNCE):
     bpy.app.timers.register(fire, first_interval=delay)
 
 
-def _drag_sync(root_name):
+def _drag_sync(root_name, on_moved=None):
     """4.3 (D4.8): every move of a drag runs the crown part of the frame — the pair of a moved anchor of a symmetric
     crown and the anchors attached to a moved connector follow while the cursor moves, in memory (the release's
     save_project writes them; Esc puts them back: crowntool.syncSnapshot)"""
@@ -401,9 +401,9 @@ def _drag_sync(root_name):
         from ..core.rib import followFrames, hasRibs
         P = session.get_project(root)
         edges = []                                                  # (1.0.2: the edge curves syncPathCurves put back on their curves, 16623)
-        moved, toasts = frameSync(P, edges)
+        moved, toasts = frameSync(P, edges, on_moved=on_moved)       # fork.28: handles follow sync moves too
         if hasRibs(P):                                              # (1.1f: the root of a flat lock follows the anchors it started from while they move, as session.sync at the end)
-            m, t = followFrames(P, edges)
+            m, t = followFrames(P, edges, on_moved=on_moved)
             moved = list(moved) + m; toasts = list(toasts) + t
         if edges:
             touch(root, [c.id for c in edges])                      # (S.surfDirty there; as session.sync)

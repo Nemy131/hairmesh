@@ -36,12 +36,13 @@ from math import ceil, hypot
 import bpy
 from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty
 
-from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, handleedit as HE, ownslide as OS, weld as W
+from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, handleedit as HE, handlefollow as HF, ownslide as OS, weld as W
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, handles as handlesmod, live, modal_keys, owner, pick, pointer, select, session, slow
 from .coords import f32
 from .ops_draw import NAV_EVENTS, head_visible, model_cam, model_ray
+from .ops_gizmo import FOLLOW_DESCRIPTION, execute_mover, follow_attachment
 
 PICK_ANCHOR_PX = 10                                                 # pickAnchor (8426)
 PICK_CURVE_PX = 7                                                   # pickCurve (8432)
@@ -201,6 +202,7 @@ class _AnchorDragMixin:
 
     def _drag_start(self, context, event, anchors, ref):
         v = self.view; P = v.P
+        self.mover = HF.mover(P, context.window_manager.hairmesh_brush.brush_follow)
         self.drag = edit.startAnchorDrag(anchors, v.ray(event), v.cam(), ref)
         self.starts0 = [a.pos.clone() for a in anchors]             # for Esc (the snap release rewrites drag.starts)
         self.weld_pool = None                                       # (S.anchorList for findWeldCandidate, kept through the drag: _find_weld)
@@ -282,13 +284,16 @@ class _AnchorDragMixin:
         from .ops_gizmo import attach_drag_end, attach_preview, end_preview_clear, slide_held
         if self.drag.snap is None:
             slide_held(self.view, self.view.P, self.drag.list)      # (an attached end slides along its curve, or comes off)
+        mover = self.mover if self.own is None else None
+        if mover:
+            mover.step(self.drag.list)
         if weld:
             self._find_weld(context)
         if attach:
             attach_preview(self.view, self.view.P, self.drag.list)  # (4.4: every crown's connectors, the curve under the end and the Attach dot)
         else:
             end_preview_clear(); attach_drag_end()                  # (fork: sliding along its own curve, the release neither attaches nor welds: no hint)
-        live.schedule(self.view.root.name)                          # the live walls follow, at most every 0.25 s (D4)
+        live.schedule(self.view.root.name, on_moved=mover.step if mover else None)
         context.area.tag_redraw()
 
     # ---- fork: sliding the anchor along its own curve (Ctrl) ----
@@ -403,6 +408,8 @@ class _AnchorDragMixin:
         """Ctrl let go (or Shift took over): the anchor and the handles stay as slid, the plane drag restarts from there"""
         self.own = None; drawmod.snap_curve = None
         edit.dragRebase(self.drag, ray)
+        if self.mover:
+            self.mover.rebase()
         live.header(context.area, DRAG_HEADER)
 
     def _find_weld(self, context):
@@ -439,6 +446,8 @@ class _AnchorDragMixin:
             from .ops_gizmo import release_one
             sel = select.load(context.scene.hairmesh).prune(P)
             attached = release_one(v, P, sel, d.list, self.report)  # (released over a curve: attached before the save, one undo step)
+            if attached is not None:
+                follow_attachment(v.root, self.mover, d.list)
         if d.moved or d.inserted:
             session.save_project(v.root, P); live.update(context, v.root)
         else:
@@ -458,6 +467,8 @@ class _AnchorDragMixin:
         self.own = None
         for a, s in zip(d.list, self.starts0):
             a.pos.copy(s)
+        if self.mover:
+            self.mover.restore()
         CT.syncRestore(P, self.sync0)
         gone = False
         if d.inserted:
@@ -1055,6 +1066,7 @@ class HAIRMESH_OT_move_anchors(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     delta: FloatVectorProperty(name='Delta', description='The move, in the model space (Y up)', size=3, default=(0.0, 0.0, 0.0))
+    handles_follow: BoolProperty(name='Handles Follow', description=FOLLOW_DESCRIPTION, default=True, options={'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
@@ -1066,7 +1078,11 @@ class HAIRMESH_OT_move_anchors(bpy.types.Operator):
         if not anchors:
             self.report({'INFO'}, 'No anchors selected')
             return {'CANCELLED'}
+        mover = execute_mover(self, context, P)
         edit.moveAnchors(P, anchors, V3(*(f32(d) for d in self.delta)))   # operator floats are float32: the short decimals given
+        if mover:
+            mover.step(anchors)
+            live._drag_sync(root.name, on_moved=mover.step)
         return _finish_edit(context, root, P)
 
 

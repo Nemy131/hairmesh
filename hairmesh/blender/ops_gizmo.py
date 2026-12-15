@@ -34,7 +34,7 @@ import bpy
 from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from ..core import curves as CM, duplicate as DUP, edit, effects, groups as G, ownslide as OS, weld as W
+from ..core import curves as CM, duplicate as DUP, edit, effects, groups as G, handlefollow as HF, ownslide as OS, weld as W
 from ..core.hairmesh_io import defaultStep
 from ..core.mat4 import applyQuaternion
 from ..core.selection import Selection
@@ -592,12 +592,14 @@ def release_one(view, P, sel, anchors, report=None):
     return anchors[0].att.c
 
 
-def attach_replay(P, anchors, cid):
+def attach_replay(P, anchors, cid, mover=None, root=None):
     """Adjust Last Operation of a G / E or gizmo release that attached: the modal keeps the curve (`attach_to`) and a
     move that ends on it, so execute attaches the moved end to it again — when it is still a curve the end may go on
     and the move puts the end on it, within the tolerance (a move changed in the panel that leaves it: no attachment).
     An end held by another curve before the drag (the undo put it back there) is let go first, as the drag did: only a
-    free end attaches on a release. Returns the ids of the curves through the end (to be touched), or None."""
+    free end attaches on a release. Returns the ids of the curves through the end (to be touched), or None.
+    With a `mover` (fork.28: the handles follow) the curve is first brought to its shape at the release, the end free:
+    the move can turn its frozen handles at a weld, and its own ends may ride on a curve that turned."""
     from ..core import attach as AT
     from ..core.geom import pointOnCurve
     if cid < 0 or len(anchors) != 1:
@@ -605,6 +607,10 @@ def attach_replay(P, anchors, cid):
     a = anchors[0]; c = P.items.get(cid)
     held = (a.att, a.attPos, a.attSig)
     a.att = None; a.attPos = None; a.attSig = None
+    if mover:
+        CM.rebuild_dirty(P)
+        live._drag_sync(root.name, on_moved=mover.step)
+        CM.rebuild_dirty(P)
     t = q = None
     if c is not None and c.type == 'curve' and c in AT.targets(P, a):
         t = W.nearestT(c, a.pos); q = pointOnCurve(c, t)
@@ -643,11 +649,44 @@ def check_weld(view, P, sel, a):
     return True
 
 
+FOLLOW_DESCRIPTION = 'Move: turn and stretch frozen handles on moved anchors and their neighbours'
+
+
+def _frame_before_slide(P, anchors, mover):
+    """Replay the last free frame before Ctrl opens the slide windows."""
+    from ..core import crowntool, rib
+    CM.markAnchorsDirty(P, anchors)
+    if mover:
+        mover.step(anchors)
+    hook = mover.step if mover else None
+    edges = []
+    crowntool.frameSync(P, edges, on_moved=hook)
+    if rib.hasRibs(P):
+        rib.followFrames(P, edges, on_moved=hook)
+    CM.rebuild_dirty(P)
+
+
+def execute_mover(op, context, P):
+    """F9 keeps this move's choice. A script can omit it to use the current tool setting."""
+    on = (op.handles_follow if op.properties.is_property_set('handles_follow')
+          else context.window_manager.hairmesh_brush.brush_follow)
+    op.handles_follow = on
+    return HF.mover(P, on)
+
+
+def follow_attachment(root, mover, anchors):
+    """Snapping the end at release is one last move, including anything riding on it."""
+    if mover:
+        mover.step(anchors)
+        live._drag_sync(root.name, on_moved=mover.step)
+
+
 class _Undo:
     """what a cancel needs to put back: where every anchor started and the frozen handles of the moved anchors
     (gizmoStep turns them by increments, so they are kept whole)"""
 
-    def __init__(self, P, anchors):
+    def __init__(self, P, anchors, mover=None):
+        self.mover = mover
         self.pos = [(a, a.pos.clone()) for a in anchors]
         ids = {a.id for a in anchors}
         self.ovr = [(o, o.in_.clone() if o.in_ is not None else None, o.out.clone() if o.out is not None else None)
@@ -668,6 +707,8 @@ class _Undo:
                 o.out.copy(u)
         for c, s, k, arc in self.samples:
             c.samples = s; c.sample_key = k; c.arc = arc
+        if self.mover:
+            self.mover.restore()
         from ..core.crowntool import syncRestore
         syncRestore(self.P, self.sync)
         attach_drag_end()
@@ -685,6 +726,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
     # the non-modal form (tests, the stress test): the proxy's change, in the MODEL's space (the original's axes, Y up)
     space: EnumProperty(name='Axes', items=SPACES, default='WORLD', options={'SKIP_SAVE'})
     delta: FloatVectorProperty(name='Delta', description='Move: the proxy moved by this (model space)', size=3, default=(0.0, 0.0, 0.0), options={'SKIP_SAVE'})
+    handles_follow: BoolProperty(name='Handles Follow', description=FOLLOW_DESCRIPTION, default=True, options={'SKIP_SAVE'})
     angle: FloatProperty(name='Angle', description='Rotate: radians about the axis', default=0.0, options={'SKIP_SAVE'})
     axis_vector: FloatVectorProperty(name='Axis Vector', description='Rotate about this unit vector (model space; axis VECTOR)', size=3, default=(0.0, 1.0, 0.0), options={'SKIP_SAVE'})
     scale: FloatVectorProperty(name='Scale', description='Scale: the proxy scale along the gizmo axes (model x, y, z)', size=3, default=(1.0, 1.0, 1.0), options={'SKIP_SAVE'})
@@ -724,7 +766,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         hm = context.scene.hairmesh
         self.view = v; self.P = v.P; self.sel = sel
         self.st = edit.startGizmo(v.P, tg, CORE_MODE[self.mode], hm.gizmo_space.lower())
-        self.undo = _Undo(v.P, tg.anchors)
+        self.mover = HF.mover(v.P, self.mode == 'TRANSLATE' and context.window_manager.hairmesh_brush.brush_follow)
+        self.undo = _Undo(v.P, tg.anchors, self.mover)
         self.lk = locks(hm)
         self.m0 = (event.mouse_region_x, event.mouse_region_y)
         self.pos = self.st.pos.clone(); self.quat = self.st.quat.clone(); self.sc = V3(1, 1, 1)
@@ -821,6 +864,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             self.own_no = False; self.own_armed = self.own_armed or not event.ctrl
             if self.own is not None:                                # (let go: the gizmo moves it freely again, the handles as slid)
                 self.own = None; drawmod.snap_curve = None
+                if self.mover:
+                    self.mover.rebase()
                 live.header(context.area, HEADER)
         elif many and self.own is None and not self.own_no and self.own_armed:
             CM.rebuild_dirty(P)
@@ -869,12 +914,15 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
                 slid = w.host; drawmod.snap_curve = w.host.id
         if self.mode == 'TRANSLATE' and slid is None:
             slide_held(v, P, st.list)                               # (an attached end slides along its curve, or comes off)
+        mover = self.mover if self.own is None else None
+        if mover:
+            mover.step(st.list)
         edit.gizmoMoved(P, st)
         cand = None
         if self.mode == 'TRANSLATE' and len(st.list) == 1 and self.own is None:   # S.weldCand (4694) (fork: none while sliding along its own curve)
             cand = find_weld(v, P, st.list[0], drag_weld_pool(v, P, self.sel, st.list))
         drawmod.weld_cand = cand.id if cand is not None else None
-        live.schedule(v.root.name)                                  # the live walls follow, at most every 0.25 s (D4)
+        live.schedule(v.root.name, on_moved=mover.step if mover else None)
         if self.mode == 'TRANSLATE' and self.own is None:
             attach_preview(v, v.P, [a for a, _p in self.undo.pos])  # (4.4: the connectors and the Attach dot; a turn or a scale never attaches)
         elif self.own is not None:
@@ -937,6 +985,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             attached = release_one(v, self.P, self.sel, st.list, self.report)   # (released over a curve: attached before the commit, one undo step)
             start = next((s for x, s in self.undo.pos if x is a), None)
             if attached is not None:
+                follow_attachment(v.root, self.mover, [a])
                 # Adjust Last Operation: the whole move of the end, from where it started to the curve, with no lock nor
                 # slide (the curve's point lies along a locked axis too), attached again
                 self.attach_to = attached
@@ -955,6 +1004,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.lock_model = (self.lk['x'], self.lk['y'], self.lk['z'])
         self.ctrl, self.shift = getattr(self, 'mods', (False, False))
         if self.mode == 'TRANSLATE':
+            self.handles_follow = self.mover is not None
             self.delta = self.pos.clone().sub(st.pos).toArray()
         elif self.mode == 'ROTATE':
             d = self.quat.clone().multiply(st.quat.clone().invert())   # the turn in world terms: quat = d · q0
@@ -1001,6 +1051,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         if tg is None:
             return {'CANCELLED'}
         mode = CORE_MODE[self.mode]
+        mover = execute_mover(self, context, P) if mode == 'translate' else None
         st = edit.startGizmo(P, tg, mode, self.space.lower())
         if self.use_pivot:
             st.pos = V3(*(f32(x) for x in self.pivot))
@@ -1021,19 +1072,17 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         ws = None; group = None
         if one and self.own_slide and not self.own_group and not self.shift:   # (fork: the curve as Ctrl found it)
             edit.gizmoStep(P, st, edit.gizmoMatrix(st, st.pos.clone().add(V3(*(f32(x) for x in self.own_from))), quat, sc, lk, self.ctrl, self.shift))
+            if mover:
+                _frame_before_slide(P, st.list, mover)
             ws = own_windows(P, st.list[0])
+            mover = None                                            # own_windows rebuilt the free move; the slide owns its handles
         elif mode == 'translate' and self.own_slide and self.own_group and not self.shift:
-            from ..core import crowntool, rib
             at = st.pos.clone().add(V3(*(f32(x) for x in self.own_from)))
             M_from = edit.gizmoMatrix(st, at, quat, sc, lk, self.ctrl, self.shift)
             edit.gizmoStep(P, st, M_from)
-            CM.markAnchorsDirty(P, st.list)
-            edges = []                                              # (as live._drag_sync on the last free move before Ctrl)
-            crowntool.frameSync(P, edges)
-            if rib.hasRibs(P):
-                rib.followFrames(P, edges)
-            CM.rebuild_dirty(P)
+            _frame_before_slide(P, st.list, mover)
             group = OS.open_group(P, st.list)
+            mover = None
         edit.gizmoStep(P, st, M)
         if one and self.shift:
             edit.gizmoSlide(P, st, defaultStep(P))
@@ -1054,6 +1103,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
                 w = next((w for w in windows if str(w.host.id) == hosts.get(str(a.id))), None)
                 choices[a.id] = (w, OS.clamp_s(w, OS.s_from_point(w, a.pos))) if w is not None else own_pick(windows, a)
             OS.place_group(P, group, choices)
+        if mover:
+            mover.step(st.list)
         edit.gizmoMoved(P, st)
         if st.meshes:
             baked = edit.bakeMeshes(P, st, M_from if group is not None else M)   # (the release, 4646)
@@ -1062,9 +1113,13 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         if mode == 'rotate':
             edit.rotateOwnAxes(P, st, quat)                         # the release (4653): the items' own axes turn with them
         if mode == 'translate':
-            ids = attach_replay(P, st.list, self.attach_to)         # (Adjust Last Operation of a release that attached)
+            # Replay at the released position before a sync can project it onto the old host.
+            ids = attach_replay(P, st.list, self.attach_to, mover, root)         # (Adjust Last Operation of a release that attached)
             if ids:
                 live.touch(root, ids)
+                follow_attachment(root, mover, st.list)
+            elif mover:
+                live._drag_sync(root.name, on_moved=mover.step)
         commit_release(context, root, P, baked)
         select.redraw(context)
         return {'FINISHED'}
