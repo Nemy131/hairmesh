@@ -5,9 +5,10 @@ wm.keyconfigs.user, drawn with rna_keymap_ui like HardOps does), two switches to
 the defaults, and the Updates notice (blender/updates.py). Fork (Nemy131/hairmesh): that box has no Enable Updates button
 (the original's one registered the original repository and could overwrite this fork); it says where new builds are."""
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from bpy.types import AddonPreferences
 
+from ..core import profedit as PE
 from . import icons, keymaps, updates
 
 PACKAGE = __package__.rsplit('.', 1)[0]                             # 'hairmesh' in the repo, 'bl_ext.<repo>.hairmesh' installed
@@ -125,12 +126,52 @@ class HairMeshPreferences(AddonPreferences):
     sheet_blocks: StringProperty(name='Sheet Blocks', description='Remember the blocks of the Selection sheets the user opened or closed (JSON {block key: open})', default='{}', options={'HIDDEN'})
     # 4.6 (D4.1's table: the user's presets in the preferences, not in localStorage): the Profile tab's own presets
     profile_presets: StringProperty(name='Profile Presets', description="Keep the user's own profile presets, from Save Preset in the Profile tab (JSON [{name, pts}])", default='[]', options={'HIDDEN'})
+    profile_window_size: FloatProperty(default=1.0, options={'HIDDEN'})
+    profile_window_u: FloatProperty(default=-1.0, options={'HIDDEN'})
+    profile_window_v: FloatProperty(default=-1.0, options={'HIDDEN'})
 
     def draw(self, context):
         draw_preferences(self, self.layout, context)
 
 
 _presets_fallback = ['[]']                                         # (the add-on registered by hand, as in the tests: no preferences)
+_window_fallback = PE.AUTO_WINDOW
+_window_readonly = False
+_WINDOW_PROPS = ('profile_window_size', 'profile_window_u', 'profile_window_v')
+
+
+def profile_window(context=None):
+    if not _window_readonly:
+        try:
+            p = get(context)
+            if p is not None:
+                return PE.window_settings(*(getattr(p, k) for k in _WINDOW_PROPS))
+        except (AttributeError, ReferenceError, RuntimeError):       # no preferences or an older registration
+            pass
+    return _window_fallback
+
+
+def save_profile_window(settings, context=None):
+    global _window_fallback, _window_readonly
+    settings = PE.window_settings(*settings)
+    before = profile_window(context)
+    if settings == before:
+        return
+    _window_fallback = settings
+    if _window_readonly:
+        return
+    try:
+        p = get(context)
+        if p is None or not all(hasattr(p, k) for k in _WINDOW_PROPS):
+            return
+        for k, old, new in zip(_WINDOW_PROPS, before, settings):
+            if old != new:
+                setattr(p, k, new)
+        prefs = (context or bpy.context).preferences
+        if not prefs.is_dirty:                                      # direct RNA writes may leave it clean
+            prefs.is_dirty = True
+    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError, OverflowError):
+        _window_readonly = True                                     # keep the user's last choice for this session
 
 
 def user_profiles(context=None):

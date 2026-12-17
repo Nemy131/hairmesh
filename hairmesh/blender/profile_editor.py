@@ -13,7 +13,8 @@ selects it alone first (Shift: adds it, and the selection moves) (lot 1.0.3) - t
 original, whose click only drags (profileEditor 6853-6897): docs/features-adicionadas.md. Ctrl+Z and Ctrl+Shift+Z step
 through the edits made since the editor opened (the Knife's keys, not in the original either: _undo), the selection as it
 was with each edit. fork.29 adds a box across frames, G / R / S about each selection and M for the profile brush.
-Esc backs out one level at a time. Enter confirms a transform or closes the editor, as does a click outside.
+Esc backs out one level at a time. Enter confirms a transform or closes the editor. The window fits the viewport,
+Ctrl+Wheel resizes it, Move repositions it, Home resets it and × closes it. A box or brush can start outside a frame.
 
 The double click is paired here (_DoubleClick): Blender turns every DOUBLE_CLICK into a PRESS before a modal()
 sees it ("This bypass just disables support for double-click in modal handlers", wm_event_modalkeymap_begin), so the
@@ -26,7 +27,7 @@ Double Click Speed after it). A point moves only once the pointer leaves Blender
 press still pairs with it.
 
 The rules are core/profedit.py (bit for bit with the original's but for the fork.29 tools, the frame in the original's
-pixels: the UI scale is taken out). While points move, the modifier's surface is drawn here from rebuildTube (the
+pixels: the frame scale is taken out). While points move, the modifier's surface is drawn here from rebuildTube (the
 drawing follows the mouse); its live object, the project text and the undo step follow when the edit is confirmed — one
 undo step per edit, as the original's commit on pointerup."""
 import copy
@@ -37,21 +38,20 @@ import bpy
 from bpy.props import EnumProperty
 
 from ..core import brush as BR, profedit as PE, tube as TB
-from . import live, owner, pick, select, session
+from ..core.profedit import frame_to_region, region_to_frame
+from . import brush, live, owner, pick, prefs, select, session
 from .coords import to_blender
 
-GAP_PX = 14                                                         # between two frames, in the original's pixels
-MARGIN_PX = 48                                                      # from the region's bottom edge
 STATE = {'op': None}                                                # the running editor (the draw handler reads it)
 HEADER = 'HairMesh Profile Editor'
 BRUSH = {'radius': 40, 'hardness': 0.3}                            # fork.29: frame pixels, independent of the anchor Brush
 NAV = {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM'}
 KEYS = ((('LMB',), 'Select'), (('LMB Drag',), 'Move / Box'), (('Shift',), 'Extend / Snap'), (('Ctrl',), 'Subtract / Split'),
         (('G', 'R', 'S'), 'Transform'), (('M',), 'Brush'), (('RMB',), 'Add'), (('Double-Click', 'X'), 'Delete'),
-        (('Enter', 'Esc'), 'Exit'), (('Ctrl+Z', 'Ctrl+Shift+Z'), 'Undo / Redo'))   # (Exit first: a narrow window at 150 % cuts the end of the bar)
+        (('Enter', 'Esc'), 'Exit'), (('Ctrl+Wheel',), 'Size'), (('Ctrl+Z', 'Ctrl+Shift+Z'), 'Undo / Redo'))   # (Exit first: a narrow window at 150 % cuts the end of the bar)
 KEYS_BRUSH = ((('LMB Drag',), 'Move'), (('Shift+Alt+LMB',), 'Smooth'), (('Ctrl+LMB', '[', ']'), 'Radius'), (('Shift+LMB',), 'Hardness'),
               (('M', 'Esc'), 'Select'), (('G', 'R', 'S'), 'Transform'), (('RMB',), 'Add'), (('X',), 'Delete'),
-              (('Enter',), 'Exit'), (('Ctrl+Z', 'Ctrl+Shift+Z'), 'Undo / Redo'))
+              (('Enter',), 'Exit'), (('Ctrl+Wheel',), 'Size'), (('Ctrl+Z', 'Ctrl+Shift+Z'), 'Undo / Redo'))
 KEYS_TRANSFORM = ((('X', 'Y'), 'Axis (G / S)'), (('Ctrl',), 'Snap'), (('Shift',), 'Precision'), (('0–9', '.', '-', 'Backspace'), 'Value'),
                   (('LMB', 'Enter'), 'Confirm'), (('RMB', 'Esc'), 'Cancel'))
 NOTHING_SELECTED = 'Click or box-select points first, then X deletes them'
@@ -73,7 +73,7 @@ class _DoubleClick:
 
     def press(self, event):
         now = time.perf_counter()
-        x, y = event.mouse_region_x, event.mouse_region_y
+        x, y = event.mouse_x, event.mouse_y
         L = self.last
         th = _drag_threshold(self.ui)
         dbl = (L is not None and L[0] == event.type and L[4] and abs(x - L[2]) <= th and abs(y - L[3]) <= th
@@ -100,7 +100,7 @@ def editor_state(ui):
             'drag': None, 'drag_refs': None,                       # (frame k, point i, the run moved)
             'drag_others': [],                                      # frame k's other selected points, moved by the same offset
             'preview': None,                                        # (the modifier's surface while a point moves: world lines)
-            'hover': None,
+            'hover': None, 'window_drag': None, 'warned': False, 'win': None, 'geometry': None, 'over_ui': False,
             'press_xy': None, 'moving': False,                      # (the press; a drag once past the threshold)
             'sel': [], 'sel_press': [],                             # [(frame k, point i)]: the selected points, in the order picked (lot 1.0.2); and as they were at the press
             'click': None,                                          # (what a press on a selected point does to the selection on a release without a drag)
@@ -113,24 +113,40 @@ def editor_state(ui):
 TIMES = []                                                          # the last moves' cost, seconds (tools/sim_c46_shots.py reads it)
 
 
-def frames_layout(region_w, n, ui):
-    """the frames' boxes in region pixels: [(x0, y_top, w, h)], side by side, centered, MARGIN_PX above the bottom"""
-    w = PE.FRAME_W * ui; h = PE.FRAME_H * ui; g = GAP_PX * ui
-    total = n * w + (n - 1) * g
-    x = (region_w - total) / 2
-    y_top = MARGIN_PX * ui + h
-    return [(x + k * (w + g), y_top, w, h) for k in range(n)]
+def _rect(r):
+    return r.x, r.y, r.x + r.width, r.y + r.height
 
 
-def region_to_frame(box, mx, my, ui):
-    """region pixels (y up) -> the frame's own pixels (y down, the original's scale)"""
-    x0, y_top, _w, _h = box
-    return (mx - x0) / ui, (y_top - my) / ui
+def _free(area, view):
+    return PE.free_rect(_rect(view), ((_rect(r), getattr(r, 'alignment', None))
+                                       for r in area.regions if r.type in brush.UI_REGIONS))
 
 
-def frame_to_region(box, fx, fy, ui):
-    x0, y_top, _w, _h = box
-    return x0 + fx * ui, y_top - fy * ui
+def _view(context, event):
+    if context.region and context.region.type == 'WINDOW':
+        return context.region
+    views = [r for r in context.area.regions if r.type == 'WINDOW' and r.width > 1 and r.height > 1]
+    return next((r for r in views if r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height),
+                views[0] if views else None)
+
+
+def _running(context):
+    op = STATE.get('op')
+    if op is None:
+        return False
+    try:
+        return bool(op.as_pointer()) and any(o.bl_idname in {'HAIRMESH_OT_profile_editor', 'hairmesh.profile_editor'}
+                                             for w in context.window_manager.windows for o in w.modal_operators)
+    except (ReferenceError, AttributeError):
+        return False
+
+
+def draws_in(op, region):
+    return region is not None and region.type == 'WINDOW' and region.as_pointer() == op.region_ptr
+
+
+def _button(win, m):
+    return PE.contains(win.move, *m) or PE.contains(win.close, *m)
 
 
 def _gesture(Ps, **kw):
@@ -152,7 +168,7 @@ def _plain(event):
 
 
 class HAIRMESH_OT_profile_editor(bpy.types.Operator):
-    """Click or box-select profile points, drag to move, use G / R / S to move, rotate or scale, or M to brush. Right click adds a point, double click or X deletes. Ctrl+Z undoes, Enter confirms or closes and Esc backs out one level"""
+    """Click or box-select profile points, drag to move, use G / R / S to move, rotate or scale, or M to brush. Right click adds a point, double click or X deletes. Ctrl+Z undoes. Ctrl+Wheel resizes, Move drags the window and Home resets it. Enter confirms or closes, Esc backs out one level and × closes"""
     bl_idname = 'hairmesh.profile_editor'
     bl_label = 'Edit Profile'
     bl_options = {'REGISTER'}                                       # (a modifier: each edit pushes its own undo step, _commit; the panel: one step at the close, _finish; nothing edited, nothing pushed)
@@ -164,7 +180,8 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
     def description(cls, context, properties):
         if properties.target == 'PANEL':
             return ('Click or box-select points on the profile Apply sweeps. G / R / S transform them and M toggles Brush. '
-                    "After Apply, the modifier's Start, Middle and End profiles are edited from its sheet (Edit Profiles)")
+                    "After Apply, the modifier's Start, Middle and End profiles are edited from its sheet (Edit Profiles). "
+                    'Ctrl+Wheel resizes, Move drags the window, Home resets it and Enter or × closes it')
         return cls.__doc__
 
     @classmethod
@@ -195,16 +212,22 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
     def profiles(self):
         if self.target == 'PANEL':
             return [self.panel]
-        root, P, sel = select.current(bpy.context)
-        t = P.items.get(self.tube_id) if P is not None else None
+        t = self.tube()
         return TB.ownProfs(t) if t is not None else []
 
     def tube(self):
-        _r, P, _s = select.current(bpy.context)
-        return P.items.get(self.tube_id) if P is not None and self.tube_id is not None else None
+        r, P, _s = select.current(bpy.context)                      # (another project made active, from a second window: its modifier can have this id)
+        return P.items.get(self.tube_id) if P is not None and r.name == self.root_name and self.tube_id is not None else None
 
     def invoke(self, context, event):
         from .ops_profile import panel_profile, selected_tube
+        if _running(context):
+            self.report({'INFO'}, 'The profile editor is already open')
+            return {'CANCELLED'}
+        view = _view(context, event)
+        if view is None:
+            return {'CANCELLED'}
+        self.region_ptr = view.as_pointer()
         self.root_name = session.find_root(context).name
         self.tube_id = None
         if self.target == 'TUBE':
@@ -222,24 +245,80 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
         if self.target == 'PANEL':
             self.kept = self.panel_state(context)
             self.opened = self.kept                                 # (what the panel held at the start: the close pushes a step only if it differs)
+        self.settings = prefs.profile_window(context)
+        self._layout(context.area, view, len(self.shown()))
         STATE['op'] = self
         if STATE.get('handle') is None:
             STATE['handle'] = bpy.types.SpaceView3D.draw_handler_add(draw_px, (), 'WINDOW', 'POST_PIXEL')
             STATE['handle3d'] = bpy.types.SpaceView3D.draw_handler_add(draw_3d, (), 'WINDOW', 'POST_VIEW')
-        context.window_manager.modal_handler_add(self)
+        with context.temp_override(region=view):
+            context.window_manager.modal_handler_add(self)
+        if getattr(context, 'region_popup', None) is not None:      # (the D whose button this was would stay open over the frames: the notice of a screen change closes the pop-ups, the screen is the same)
+            context.window.screen = context.window.screen
         live.header(context.area, HEADER, KEYS)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
-    def boxes(self, context):
-        return frames_layout(context.region.width, len(self.shown()), self.ui)
+    def _region(self, context):
+        for area in context.window.screen.areas:
+            if area.type == 'VIEW_3D':
+                for r in area.regions:
+                    if draws_in(self, r):
+                        return area, r
+        return None, None
 
-    def hit(self, context, event):
-        """(frame k, x, y in the frame's pixels) under the pointer, or None outside the frames"""
-        for k, box in enumerate(self.boxes(context)):
-            fx, fy = region_to_frame(box, event.mouse_region_x, event.mouse_region_y, self.ui)
-            if 0 <= fx <= PE.FRAME_W and 0 <= fy <= PE.FRAME_H:
-                return k, fx, fy
+    def _layout(self, area, view, n, xy=None):
+        geometry = (_rect(view), _free(area, view), n, self.ui)
+        changed = self.geometry != geometry
+        if changed or xy is not None:
+            self.geometry = geometry
+            self.win = PE.window_layout(geometry[1], n, self.ui, self.settings, xy)
+        return changed
+
+    def _save_window(self, context, settings):
+        prefs.save_profile_window(settings, context)
+        self.settings = prefs.profile_window(context)
+
+    def _resize(self, context, settings):
+        self.clicks.last = None
+        if settings != self.settings:
+            self._save_window(context, settings)
+            _, free, n, ui = self.geometry
+            self.win = PE.window_layout(free, n, ui, self.settings)
+            self._hover()
+            context.area.tag_redraw()
+
+    def _move_window(self, context, event, area, view, n):
+        d = self.window_drag
+        t, v = event.type, event.value
+        cancel = v == 'PRESS' and t in {'ESC', 'RIGHTMOUSE'}
+        enter = v == 'PRESS' and t in {'RET', 'NUMPAD_ENTER'}
+        done = enter or t == 'WINDOW_DEACTIVATE' or (t == 'LEFTMOUSE' and v in {'PRESS', 'DOUBLE_CLICK', 'RELEASE'})
+        if t == 'MOUSEMOVE':
+            dx, dy = (a - b for a, b in zip(self.mouse, d['m0']))
+            if d['xy'] is not None or max(abs(dx), abs(dy)) > _drag_threshold(self.ui):
+                d['xy'] = d['start'][0] + dx, d['start'][1] + dy
+        if cancel:
+            d['xy'] = None
+            self.geometry = None
+        self._layout(area, view, n, d['xy'])
+        if cancel or done:
+            if done and d['xy'] is not None and self.win:
+                self._save_window(context, (self.settings[0], *self.win.uv))
+                self.geometry = None
+                self._layout(area, view, n)                         # (from the stored single precision, as it is drawn)
+            self.window_drag = None
+        self._hover()
+        area.tag_redraw()
+        if enter:
+            return self._finish(context)
+        return {'PASS_THROUGH'} if t in NAV else {'RUNNING_MODAL'}
+
+    def _hit(self):
+        if self.win and self.mouse is not None and not self.over_ui and not _button(self.win, self.mouse):
+            k = PE.nearest_frame(self.win.boxes, *self.mouse)
+            if k is not None:
+                return k, *region_to_frame(self.win.boxes[k], *self.mouse)
         return None
 
     def modal(self, context, event):
@@ -250,19 +329,39 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             raise
 
     def _modal(self, context, event):
+        area, view = self._region(context)
+        if view is None or context.area is None or STATE.get('op') is not self:
+            if STATE.get('op') is self:
+                self._discard()
+                self._push_panel(context)                           # (the edits confirmed before the view went)
+            self.cancel(context)
+            return {'CANCELLED'}
         t, v = event.type, event.value
+        m = event.mouse_x - view.x, event.mouse_y - view.y          # a sidebar invocation can keep UI-relative mouse_region
         if t == 'INBETWEEN_MOUSEMOVE':
             if self.xf is not None:
-                self._accumulate(event)
+                self._accumulate(event, m)
             return {'RUNNING_MODAL'}
         if t not in {'LEFTMOUSE', 'MOUSEMOVE'}:
-            self.clicks.other(event)                                # (a right click, a key: no double click across it)
-        if t == 'MOUSEMOVE':
-            self.mouse = (event.mouse_region_x, event.mouse_region_y)
+            self.clicks.other(event)
+        if t != 'WINDOW_DEACTIVATE':
+            self.mouse = m
+        self.over_ui = brush.over_ui_at(area, view, event.mouse_x, event.mouse_y)
+        self.ui = self.clicks.ui = context.preferences.system.ui_scale
+        n = len(self.shown())
+        if self.window_drag is not None:
+            return self._move_window(context, event, area, view, n)
+        changed = self._layout(area, view, n)
         g = self.xf or self.box or self.stroke or self.adjust or self.drag_refs
-        if g is not None and not _valid(g, self._raw()):
-            self._lost(context)
-            return {'RUNNING_MODAL'}
+        if g is not None:
+            valid = _valid(g, self._raw())
+            if not valid or changed:
+                self._lost(context, resized=valid)
+                return {'RUNNING_MODAL'}
+        if changed:
+            self.clicks.last = None
+            self._hover()
+            area.tag_redraw()
         if t == 'WINDOW_DEACTIVATE':
             self.clicks.last = None
             if g is not None and self.xf is None:
@@ -275,9 +374,59 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
                 return self._transform(context, event)
             if g is not self.drag_refs:
                 return self._held(context, event, g)
-        if self.drag is None and v == 'PRESS':
+            if t == 'MOUSEMOVE':
+                if not self.moving:
+                    th = _drag_threshold(self.ui)
+                    px, py = self.press_xy
+                    if abs(self.mouse[0] - px) <= th and abs(self.mouse[1] - py) <= th:
+                        return {'RUNNING_MODAL'}                    # (a tremor: no drag yet, WM_event_drag_test)
+                    self.moving = True; self.clicks.dragged()
+                t0 = time.perf_counter()
+                k, i, group = self.drag
+                box = self.win.boxes[k]
+                fx, fy = region_to_frame(box, *self.mouse)
+                PE.move_many(g['work'][k], i, group, self.drag_others, g['tf'][k]['start'],
+                             fx, fy, event.shift, event.ctrl, glue=self.is_tube)
+                self._preview(context, t0)
+                area.tag_redraw()
+            elif t == 'LEFTMOUSE' and v == 'RELEASE':
+                self.clicks.release(event)
+                self._done(context, g, False)
+            elif v == 'PRESS' and t in {'RET', 'NUMPAD_ENTER', 'ESC'}:
+                return self._finish(context)
+            elif t == 'LEFTMOUSE' and v in {'PRESS', 'DOUBLE_CLICK'}:
+                self._done(context, g, False)                       # a lost release: handle the new press below
+                self.clicks.last = None
+            if self.drag is not None or t != 'LEFTMOUSE' or v == 'RELEASE':
+                return {'RUNNING_MODAL'}
+
+        if t == 'RIGHTMOUSE' and v == 'PRESS' and event.shift:
+            return {'PASS_THROUGH'}                                 # the HairMesh pie
+        if self.win is None:
+            if v == 'PRESS' and t in {'LEFTMOUSE', 'RIGHTMOUSE', 'RET', 'NUMPAD_ENTER', 'ESC'}:
+                return self._finish(context)
+            if t == 'Z' and v == 'PRESS' and event.ctrl:
+                self._undo(context, event.shift)                    # (a modifier deleted by the pie: the keys still walk back)
+            elif t in {'X', 'DEL'} and v == 'PRESS' and not n:
+                self.report({'INFO'}, 'The Profile modifier is gone: Enter or Esc ends the editor')
+            return {'PASS_THROUGH'} if t in NAV else {'RUNNING_MODAL'}
+        if t == 'MOUSEMOVE':
+            self._hover()
+            area.tag_redraw()
+            return {'RUNNING_MODAL'}
+        if t in NAV:
+            if (t in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'} and v == 'PRESS' and event.ctrl
+                    and not self.over_ui and PE.contains(self.win.rect, *m)):
+                size = PE.wheel_size(self.win, t == 'WHEELUPMOUSE')
+                if size is not None:
+                    self._resize(context, (size, *self.settings[1:]))
+                return {'RUNNING_MODAL'}
+            return {'PASS_THROUGH'}
+        if v == 'PRESS':
+            if t == 'HOME':
+                self._resize(context, PE.AUTO_WINDOW)
+                return {'RUNNING_MODAL'}
             if t in {'G', 'R', 'S', 'M'} and _plain(event) and not event.is_repeat:
-                self.mouse = (event.mouse_region_x, event.mouse_region_y)
                 if t == 'M':
                     self._mode(context, 'SELECT' if self.mode == 'BRUSH' else 'BRUSH')
                 else:
@@ -292,83 +441,48 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
                     BRUSH['radius'] = round(resize(BRUSH['radius']))
                     self._header(context)
                     return {'RUNNING_MODAL'}
-        if t == 'MOUSEMOVE':
-            if self.drag is not None:
-                if not self.moving:
-                    th = _drag_threshold(self.ui)
-                    px, py = self.press_xy
-                    if abs(event.mouse_region_x - px) <= th and abs(event.mouse_region_y - py) <= th:
-                        return {'RUNNING_MODAL'}                    # (a tremor: no drag yet, WM_event_drag_test)
-                    self.moving = True; self.clicks.dragged()
-                t0 = time.perf_counter()
-                k, i, group = self.drag
-                box = self.boxes(context)[k]
-                fx, fy = region_to_frame(box, event.mouse_region_x, event.mouse_region_y, self.ui)
-                PE.move_many(g['work'][k], i, group, self.drag_others, g['tf'][k]['start'],
-                             fx, fy, event.shift, event.ctrl, glue=self.is_tube)
-                self._preview(context, t0)
-            else:
-                h = self.hit(context, event)
-                self.hover = (h[0], PE.nearest(self.profiles()[h[0]], h[1], h[2])) if h is not None else None
-            context.area.tag_redraw()
-            return {'RUNNING_MODAL'}
-        if t == 'Z' and v == 'PRESS' and event.ctrl and self.drag is None:
-            self._undo(context, event.shift)
-            return {'RUNNING_MODAL'}
-        if t in {'X', 'DEL'} and v == 'PRESS' and self.drag is None:
-            n = [len(p) for p in self.profiles()]
-            self.sel = [(k, i) for k, i in self.sel if k < len(n) and i < n[k]]   # (the profiles changed under the editor, as by the pie: no stale index)
-            if self.hover is not None and not (self.hover[0] < len(n) and 0 <= self.hover[1] < n[self.hover[0]]):
-                self.hover = None
-            if not n:
-                self.report({'INFO'}, 'The Profile modifier is gone: Enter or Esc ends the editor')
-            elif self.sel:
-                self._delete(context, self.sel[-1][0], *(i for _k, i in self.sel))
-            elif self.hover is not None:
-                self._delete(context, *self.hover)                  # (none selected: the point under the pointer)
-            else:
-                self.report({'INFO'}, NOTHING_SELECTED)
-            return {'RUNNING_MODAL'}
-        if t == 'LEFTMOUSE' and v in {'PRESS', 'DOUBLE_CLICK'}:      # (a modal only ever sees PRESS: _DoubleClick)
-            if self.drag is not None:
-                self._done(context, self.drag_refs, False)
-                self.clicks.last = None
-            dbl = self.mode == 'SELECT' and self.clicks.press(event)
-            h = self.hit(context, event)
-            if h is None:
-                return self._finish(context)                        # (a click outside the frames: the editor ends)
-            self.mouse = (event.mouse_region_x, event.mouse_region_y)
-            if self.mode == 'BRUSH':
-                self._brush_press(context, event, *h)
-                return {'RUNNING_MODAL'}
-            k, fx, fy = h; Ps = self.profiles(); pts = Ps[k]; i = PE.nearest(pts, fx, fy)
-            if dbl and i >= 0:
-                self._delete(context, k, i)                         # (the dblclick, 6900)
-                return {'RUNNING_MODAL'}
-            if i >= 0:
-                self.sel_press = list(self.sel)
-                self.sel, self.click = PE.select_press(self.sel, (k, i), event.shift)   # (lot 1.0.2: a click selects, as Blender's)
-                group, others = PE.drag_group(pts, self.sel, k, i, event.ctrl, glue=self.target == 'TUBE')   # (lot 1.0.3: a selected point drags frame k's selection)
-                self.drag = (k, i, group); self.drag_others = others
-                start = {j: list(pts[j]) for j in (*group, *others)}
-                self.drag_refs = _edit(Ps, tf={k: {'start': start}})
-                self.press_xy = (event.mouse_region_x, event.mouse_region_y); self.moving = False
-            else:
-                how = 'add' if event.shift else 'sub' if event.ctrl else 'new'
-                self.box = _gesture(Ps, m0=self.mouse, before=list(self.sel), how=how, active=False)
-            context.area.tag_redraw()
-            return {'RUNNING_MODAL'}
-        if t == 'LEFTMOUSE' and v == 'RELEASE':
-            self.clicks.release(event)
-            if self.drag is not None:
-                self._done(context, self.drag_refs, False)
-            return {'RUNNING_MODAL'}
-        if t == 'RIGHTMOUSE' and v == 'PRESS' and event.shift and self.drag is None:
-            return {'PASS_THROUGH'}                                 # (Shift + RMB: the HairMesh pie, as the original's window handler opens its main pie, 7968)
-        if t == 'RIGHTMOUSE' and v == 'PRESS' and self.drag is None:   # (not in the middle of a drag: its indices would move)
-            h = self.hit(context, event)
-            if h is None:
+            if t in {'RET', 'NUMPAD_ENTER', 'ESC'}:
                 return self._finish(context)
+            if t == 'Z' and event.ctrl:
+                self._undo(context, event.shift)
+                return {'RUNNING_MODAL'}
+            if t in {'X', 'DEL'}:
+                if event.is_repeat:                                 # (held: the selection went, the pointer's own point must not follow)
+                    return {'RUNNING_MODAL'}
+                Ps = self.shown()
+                self.sel = [(k, i) for k, i in self.sel if k < len(Ps) and i < len(Ps[k])]
+                self._hover()                                       # X at this event's pointer, even without a move
+                if self.sel:
+                    self._delete(context, self.sel[-1][0], *(i for _k, i in self.sel))
+                elif self.hover is not None:
+                    self._delete(context, *self.hover)
+                else:
+                    self.report({'INFO'}, NOTHING_SELECTED)
+                return {'RUNNING_MODAL'}
+        if t not in {'LEFTMOUSE', 'RIGHTMOUSE'} or v not in {'PRESS', 'DOUBLE_CLICK'}:
+            return {'RUNNING_MODAL'}
+        if self.over_ui:
+            self.clicks.last = None
+            if not self.warned:
+                self.report({'INFO'}, 'Close the profile editor first (Enter, Esc or ×)')
+                self.warned = True
+            return {'RUNNING_MODAL'}
+        if _button(self.win, m):
+            self.clicks.last = None
+            if t == 'LEFTMOUSE' and v == 'PRESS':
+                if PE.contains(self.win.close, *m):
+                    return self._finish(context)
+                self.window_drag = dict(m0=m, start=self.win.rect[:2], xy=None)
+                area.tag_redraw()
+            return {'RUNNING_MODAL'}
+        if t == 'LEFTMOUSE' and self.mode == 'BRUSH':
+            self.clicks.last = None
+            self._brush_press(context, event)
+            return {'RUNNING_MODAL'}
+        h = self._hit()
+        if t == 'RIGHTMOUSE':
+            if h is None:
+                return {'RUNNING_MODAL'}
             k, fx, fy = h; Ps = self.profiles()
             bi, s, q = PE.insert_at(Ps[k], fx, fy, event.shift)
             if self.target == 'TUBE':
@@ -380,10 +494,28 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             self.hover = None
             self._commit(context, before)
             return {'RUNNING_MODAL'}
-        if t in {'RET', 'NUMPAD_ENTER', 'ESC'} and v == 'PRESS':
-            return self._finish(context)
-        if t in NAV:
-            return {'PASS_THROUGH'}                                 # (the view moves; the frames stay)
+        if h is None:
+            self.clicks.last = None
+        else:
+            dbl = self.clicks.press(event)
+            k, fx, fy = h
+            i = PE.nearest(self.shown()[k], fx, fy)
+            if dbl and i >= 0:
+                self._delete(context, k, i)                         # (the dblclick, 6900)
+                return {'RUNNING_MODAL'}
+            if i >= 0:
+                Ps = self.profiles(); pts = Ps[k]
+                self.sel_press = list(self.sel)
+                self.sel, self.click = PE.select_press(self.sel, (k, i), event.shift)   # (lot 1.0.2: a click selects, as Blender's)
+                group, others = PE.drag_group(pts, self.sel, k, i, event.ctrl, glue=self.target == 'TUBE')   # (lot 1.0.3: a selected point drags frame k's selection)
+                self.drag = (k, i, group); self.drag_others = others
+                start = {j: list(pts[j]) for j in (*group, *others)}
+                self.drag_refs = _edit(Ps, tf={k: {'start': start}})
+                self.press_xy = self.mouse; self.moving = False
+        if self.drag is None:
+            how = 'add' if event.shift else 'sub' if event.ctrl else 'new'
+            self.box = _gesture(self._raw(), m0=m, before=list(self.sel), how=how, active=False, inside=h is not None)
+        area.tag_redraw()
         return {'RUNNING_MODAL'}
 
     # ---- fork.29: one gesture owns the events until it ends ----
@@ -409,11 +541,12 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
         tb = self.tube() if self.is_tube else None
         if tb is not None:
             self.preview = surface_lines(self.root_name, tb, self.shown())
-        self._hover(context, self.mouse)
+        self._hover()
         TIMES.append(time.perf_counter() - t0)
         del TIMES[:-200]
 
     def _clear(self):
+        self.window_drag = None
         self.drag = self.drag_refs = self.click = self.press_xy = None
         self.drag_others = []; self.sel_press = []; self.moving = False
         self.xf = self.box = self.stroke = self.adjust = self.preview = None
@@ -426,20 +559,23 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
         self.clicks.last = None
         self._clear()
 
-    def _lost(self, context):
+    def _lost(self, context, resized=False):
+        if resized and self.drag_refs is not None:
+            self.sel = self.sel_press
         self._discard()
-        Ps = self.profiles()
+        Ps = self.shown() if resized else self.profiles()
         self.sel = [(k, i) for k, i in self.sel if 0 <= k < len(Ps) and 0 <= i < len(Ps[k])]
-        self._hover(context, self.mouse)
+        self._hover()
         self._header(context)
 
-    def _hover(self, context, m):
+    def _hover(self):
         self.hover = None
-        Ps = self.shown()
-        for k, (box, pts) in enumerate(zip(frames_layout(context.region.width, len(Ps), self.ui), Ps)):
-            fx, fy = region_to_frame(box, *m, self.ui)
-            if 0 <= fx <= PE.FRAME_W and 0 <= fy <= PE.FRAME_H:
-                i = PE.nearest(pts, fx, fy)
+        h = self._hit()
+        if h is not None:
+            k, fx, fy = h
+            Ps = self.shown()
+            if k < len(Ps):
+                i = PE.nearest(Ps[k], fx, fy)
                 self.hover = (k, i) if i >= 0 else None
 
     def _done(self, context, g, cancel):
@@ -458,7 +594,7 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             before = self.sel_press if drag else None
             if not drag:
                 self.clicks.last = None
-            if g is self.box and not g['active'] and g['how'] == 'new':
+            if g is self.box and g['inside'] and not g['active'] and g['how'] == 'new':
                 self.sel = []
             if drag and not self.moving:
                 self.sel = PE.select_release(self.sel, self.click)
@@ -478,7 +614,7 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             if drag:
                 context.area.tag_redraw()
                 return
-        self._hover(context, self.mouse)
+        self._hover()
         self._header(context)
 
     def _held(self, context, event, g):
@@ -492,9 +628,9 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             self._done(context, g, False)                           # a new press after a lost release
         elif t == 'MOUSEMOVE':
             if self.box is not None:
-                self._box_move(context, g)
+                self._box_move(g)
             elif self.adjust is not None:
-                dy = (self.mouse[1] - g['m0'][1]) / self.ui
+                dy = (self.mouse[1] - g['m0'][1]) / (self.win.s if g['what'] == 'radius' else self.ui)
                 adjust = BR.maxRadius if g['what'] == 'radius' else BR.maxHardness
                 BRUSH[g['what']] = adjust(g['old'], dy)
                 self._header(context)
@@ -503,48 +639,55 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             context.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
-    def _box_move(self, context, g):
+    def _box_move(self, g):
         if not g['active']:
             if max(abs(x - y) for x, y in zip(self.mouse, g['m0'])) <= _drag_threshold(self.ui):
                 return
             self.clicks.dragged()
             g['active'] = True
         picked = []
-        for k, box in enumerate(self.boxes(context)):
-            a = region_to_frame(box, *g['m0'], self.ui)
-            b = region_to_frame(box, *self.mouse, self.ui)
-            picked.extend((k, i) for i in PE.box_points(g['refs'][k], *a, *b))
+        Ps = self.shown()
+        for k, box in enumerate(self.win.boxes):
+            a = region_to_frame(box, *g['m0'])
+            b = region_to_frame(box, *self.mouse)
+            picked.extend((k, i) for i in PE.box_points(Ps[k], *a, *b))
         self.sel = PE.box_select(g['before'], picked, g['how'])
 
-    def _brush_press(self, context, event, k, fx, fy):
+    def _brush_press(self, context, event):
         what = BR.anchorDragKey(event.shift, event.ctrl, event.alt, event.oskey)
         smooth = event.shift and event.alt and not (event.ctrl or event.oskey)
-        Ps = self.profiles()
         if what:
-            self.adjust = _gesture(Ps, m0=self.mouse, what=what, old=BRUSH[what])
+            self.adjust = _gesture(self._raw(), m0=self.mouse, what=what, old=BRUSH[what])
         elif smooth or _plain(event):
+            k = PE.nearest_frame(self.win.boxes, *self.mouse, BRUSH['radius'] * self.win.s)
+            if k is None:
+                return
+            weights = None
+            if not smooth:
+                weights = PE.brush_weights(self.shown()[k], *region_to_frame(self.win.boxes[k], *self.mouse), BRUSH['radius'], BRUSH['hardness'])
+                if not weights:                                     # (it holds its first points: none, nothing to move)
+                    return
+            Ps = self.profiles()
             start = [list(q) for q in Ps[k]]
             tf = {k: {'start': dict(enumerate(start))}}
             self.stroke = _edit(Ps, tf, k=k, start=start, m0=self.mouse, last=self.mouse, smooth=smooth)
             if smooth:
                 self._dab(context, self.stroke, first=True)
             else:
-                self.stroke['weights'] = PE.brush_weights(start, fx, fy, BRUSH['radius'], BRUSH['hardness'])
+                self.stroke['weights'] = weights
         context.area.tag_redraw()
 
     def _dab(self, context, g, first=False):
         t0 = time.perf_counter()
         k = g['k']; pts = g['work'][k]
         if g['smooth']:
-            amt = BR.FIRST_DAB if first else BR.dabAmount(math.dist(self.mouse, g['last']) / self.ui)
+            amt = BR.FIRST_DAB if first else BR.dabAmount(math.dist(self.mouse, g['last']) / self.win.s)
             g['last'] = self.mouse
-            p = region_to_frame(self.boxes(context)[k], *self.mouse, self.ui)
+            p = region_to_frame(self.win.boxes[k], *self.mouse)
             if not PE.brush_smooth(pts, *p, BRUSH['radius'], BRUSH['hardness'], amt, self.is_tube):
                 return
         else:
-            if not g['weights']:
-                return
-            dx, dy = ((x - y) / (self.ui * PE.scale()) for x, y in zip(self.mouse, g['m0']))
+            dx, dy = ((x - y) / (self.win.s * PE.scale()) for x, y in zip(self.mouse, g['m0']))
             PE.brush_move(pts, g['start'], g['weights'], dx, dy, self.is_tube)
         self._preview(context, t0)
 
@@ -557,8 +700,8 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
         if key != 'G' and not PE.turns(tf):
             self.report({'INFO'}, 'Select at least two separate points to rotate or scale')
             return
-        boxes = self.boxes(context)
-        centres = [frame_to_region(boxes[k], *PE.to_screen(t['centre']), self.ui) for k, t in tf.items()]
+        boxes = self.win.boxes
+        centres = [frame_to_region(boxes[k], *PE.to_screen(t['centre'])) for k, t in tf.items()]
         m = self.mouse
         c = min(centres, key=lambda p: math.dist(p, m))
         self.xf = _edit(Ps, tf, key=key, axis=None, typed='', m0=m, virt=m, last=m, c=c,
@@ -566,9 +709,8 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
                            value={'G': '0, 0', 'R': '0°', 'S': '1'}[key])
         self._header(context)
 
-    def _accumulate(self, event):
+    def _accumulate(self, event, m):
         g = self.xf
-        m = (event.mouse_region_x, event.mouse_region_y)
         fac = 0.1 if event.shift else 1.0
         x, y = g['virt'] = tuple(p + (q - r) * fac for p, q, r in zip(g['virt'], m, g['last']))
         g['last'] = m
@@ -585,7 +727,7 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             self._done(context, g, t in {'ESC', 'RIGHTMOUSE'})
             return {'RUNNING_MODAL'}
         if t == 'MOUSEMOVE':
-            self._accumulate(event)
+            self._accumulate(event, self.mouse)
         elif v == 'PRESS' and t in {'X', 'Y'} and g['key'] != 'R' and not event.is_repeat:
             g['axis'] = None if g['axis'] == t else t
         elif v == 'PRESS' and (t in DIGITS or t in {'MINUS', 'NUMPAD_MINUS', 'BACK_SPACE'}):
@@ -602,7 +744,7 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
         snap = ctrl and typed is None
         if g['key'] == 'G':
             if typed is None:
-                dx, dy = (PE.snap_to((x - y) / (self.ui * PE.scale()), 0.05 if snap else 0)
+                dx, dy = (PE.snap_to((x - y) / (self.win.s * PE.scale()), 0.05 if snap else 0)
                           for x, y in zip(g['virt'], g['m0']))
             else:
                 dx, dy = (0, typed) if axis == 'Y' else (typed, 0)
@@ -692,6 +834,8 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
         context.area.tag_redraw()
 
     def _end(self, context):
+        if STATE.get('op') is not self:
+            return
         STATE['op'] = None
         for k in ('handle', 'handle3d'):
             h = STATE.pop(k, None)
@@ -705,10 +849,13 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
     def _finish(self, context):
         if self.drag is not None:
             self._done(context, self.drag_refs, False)
-        if self.target == 'PANEL' and self.panel_state(context) != getattr(self, 'opened', None):
-            bpy.ops.ed.undo_push(message='HairMesh Profile Edit')   # (the panel has no step per edit: one for the whole session)
+        self._push_panel(context)
         self._end(context)
         return {'FINISHED'}
+
+    def _push_panel(self, context):
+        if self.target == 'PANEL' and self.panel_state(context) != getattr(self, 'opened', None):
+            bpy.ops.ed.undo_push(message='HairMesh Profile Edit')   # (the panel has no step per edit: one for the whole session)
 
     def cancel(self, context):
         try:
@@ -734,19 +881,23 @@ GRID_PX = 1.0; OUTLINE_PX = 1.5; RING_PX = 2.0
 def draw_px():
     op = STATE.get('op')
     ctx = bpy.context
-    if op is None or ctx.region is None:
+    if op is None or not draws_in(op, ctx.region):
         return
     import blf
     import gpu
     from gpu_extras.batch import batch_for_shader
     from mathutils.geometry import tessellate_polygon
     from .draw import polyline2d
-    ui = op.ui
+    ui = ctx.preferences.system.ui_scale
     lw = pick.line_scale(ctx)
     region = ctx.region
-    sh = gpu.shader.from_builtin('UNIFORM_COLOR')
     Ps = op.shown()
-    boxes = frames_layout(ctx.region.width, len(Ps), ui)
+    xy = op.window_drag['xy'] if op.window_drag else None
+    win = PE.window_layout(_free(ctx.area, region), len(Ps), ui, op.settings, xy)
+    if win is None:
+        return
+    boxes = win.boxes
+    sh = gpu.shader.from_builtin('UNIFORM_COLOR')
     for k, box in enumerate(boxes):
         gpu.state.blend_set('ALPHA')                                # (per frame: blf.draw leaves another blend; the fill of every frame after the first came out bright, premultiplied)
         x0, y_top, w, h = box
@@ -754,10 +905,10 @@ def draw_px():
         sh.uniform_float('color', BG); batch_for_shader(sh, 'TRI_FAN', {'pos': rect}).draw(sh)
         polyline2d(region, [*rect, rect[0]], BORDER, GRID_PX * lw, smooth=False)
         for v in (-1, -0.5, 0, 0.5, 1):                             # (the grid every 0.5, the axes brighter: 6834-6838)
-            gx, _ = frame_to_region(box, *PE.to_screen([v, 0]), ui); _, gy = frame_to_region(box, *PE.to_screen([0, v]), ui)
+            gx, _ = frame_to_region(box, *PE.to_screen([v, 0])); _, gy = frame_to_region(box, *PE.to_screen([0, v]))
             polyline2d(region, [(gx, y_top - h), (gx, y_top), (x0, gy), (x0 + w, gy)], AXIS if v == 0 else GRID, GRID_PX * lw, 'LINES', smooth=False)
         pts = Ps[k]
-        scr = [frame_to_region(box, *PE.to_screen(q), ui) for q in pts]
+        scr = [frame_to_region(box, *PE.to_screen(q)) for q in pts]
         if len(scr) >= 3:
             try:
                 tris = tessellate_polygon([[(p[0], p[1], 0.0) for p in scr]])
@@ -766,7 +917,7 @@ def draw_px():
             except Exception:
                 pass
             polyline2d(region, [*scr, scr[0]], LINE, OUTLINE_PX * lw)
-        cx, cy = frame_to_region(box, PE.FRAME_W / 2, PE.FRAME_H / 2, ui)
+        cx, cy = frame_to_region(box, PE.FRAME_W / 2, PE.FRAME_H / 2)
         _dot(sh, batch_for_shader, cx, cy, 2.5 * lw, CENTRE)        # (the curve passes here, 6840)
         for i, (sx, sy) in enumerate(scr):
             glued = op.is_tube and len(TB.gluedRun(pts, i)) > 1
@@ -780,11 +931,31 @@ def draw_px():
             _dot(sh, batch_for_shader, sx, sy, (5.5 if on_drag or on_hover or on_sel else 4.5) * lw,
                  DRAG if on_drag else SELECTED if on_sel else HOVER if on_hover else PT)
         blf.size(0, 10 * ui); blf.color(0, *LABEL)
-        blf.position(0, x0 + 4 * ui, y_top - 12 * ui, 0); blf.draw(0, LABEL_UP)
-        blf.position(0, x0 + w - blf.dimensions(0, LABEL_ACROSS)[0] - 4 * ui, y_top - h + 5 * ui, 0); blf.draw(0, LABEL_ACROSS)
+        if blf.dimensions(0, LABEL_UP)[0] + 8 * ui <= w:
+            blf.position(0, x0 + 4 * ui, y_top - 12 * ui, 0); blf.draw(0, LABEL_UP)
+        tw = blf.dimensions(0, LABEL_ACROSS)[0]
+        if tw + 8 * ui <= w:
+            blf.position(0, x0 + w - tw - 4 * ui, y_top - h + 5 * ui, 0); blf.draw(0, LABEL_ACROSS)
         if op.is_tube:
             blf.size(0, 11 * ui); blf.color(0, 0.81, 0.81, 0.81, 1.0)
-            blf.position(0, x0, y_top + 6 * ui, 0); blf.draw(0, NAMES[k])
+            u = x0 + blf.dimensions(0, NAMES[k])[0] + 4 * ui
+            if u <= min(x0 + w, win.move[0]):
+                gpu.state.blend_set('ALPHA')                        # (a plate: at the top of the view the name lies over Blender's own text)
+                sh.uniform_float('color', BG); batch_for_shader(sh, 'TRI_FAN', {'pos': [(x0, y_top), (u, y_top), (u, win.rect[3]), (x0, win.rect[3])]}).draw(sh)
+                blf.position(0, x0, y_top + 6 * ui, 0); blf.draw(0, NAMES[k])
+    for bounds, label in ((win.move, 'Move'), (win.close, '×')):
+        x, y, u, v = bounds
+        hot = (op.window_drag and bounds == win.move) or (op.mouse and PE.contains(bounds, *op.mouse))
+        gpu.state.blend_set('ALPHA')
+        sh.uniform_float('color', LINE if hot else BG)
+        batch_for_shader(sh, 'TRI_FAN', {'pos': [(x, y), (u, y), (u, v), (x, v)]}).draw(sh)
+        blf.size(0, (11 if label == 'Move' else 15) * ui)
+        tw, th = blf.dimensions(0, label)
+        if tw > u - x - 2 * ui:
+            blf.size(0, 11 * ui * (u - x - 2 * ui) / tw)
+            tw, th = blf.dimensions(0, label)
+        blf.color(0, *(BG if hot else SEL_RING))
+        blf.position(0, (x + u - tw) / 2, (y + v - th) / 2, 0); blf.draw(0, label)
     gpu.state.blend_set('ALPHA')
     if op.box and op.box['active']:
         x, y = op.box['m0']; u, v = op.mouse
@@ -792,15 +963,16 @@ def draw_px():
         sh.uniform_float('color', (0.42, 0.68, 1.0, 0.18))
         batch_for_shader(sh, 'TRI_FAN', {'pos': rect}).draw(sh)
         polyline2d(region, [*rect, rect[0]], SEL_RING, lw, smooth=False)
-    elif op.mode == 'BRUSH' and op.mouse is not None:
+    elif op.mode == 'BRUSH' and op.mouse is not None and not op.window_drag:
         from .brush import circle_points, CIRCLE_PX
         x, y = op.adjust['m0'] if op.adjust else op.mouse
-        if op.stroke or op.adjust or any(l <= x <= l + w and t - h <= y <= t for l, t, w, h in boxes):
-            r = BRUSH['radius'] * ui; width = CIRCLE_PX * lw
-            polyline2d(region, circle_points(x, y, r), (1, 1, 1, 0.95 if op.stroke else 0.75), width)
-            polyline2d(region, circle_points(x, y, max(2, r * BRUSH['hardness'])), (1, 1, 1, 0.35), width)
+        if op.stroke or op.adjust or (not _button(win, op.mouse) and not brush.over_ui_at(ctx.area, region, region.x + x, region.y + y)):
+            r = BRUSH['radius'] * win.s; width = CIRCLE_PX * lw
+            fade = 1 if op.stroke or op.adjust or PE.nearest_frame(boxes, x, y, r) is not None else 0.4
+            polyline2d(region, circle_points(x, y, r), (1, 1, 1, 0.95 if op.stroke else 0.75 * fade), width)
+            polyline2d(region, circle_points(x, y, max(2, r * BRUSH['hardness'])), (1, 1, 1, 0.35 * fade), width)
             if op.adjust and op.adjust['what'] == 'radius':
-                polyline2d(region, circle_points(x, y, op.adjust['old'] * ui), (1, 1, 1, 0.5), max(1, width / 2))
+                polyline2d(region, circle_points(x, y, op.adjust['old'] * win.s), (1, 1, 1, 0.5), max(1, width / 2))
             elif op.adjust:
                 text = f"{BRUSH['hardness']:.0%}"
                 blf.size(0, 18 * ui); blf.color(0, 1, 1, 1, 0.95)

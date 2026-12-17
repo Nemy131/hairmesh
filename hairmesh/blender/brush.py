@@ -346,6 +346,9 @@ def over_ui(context, event):
     return over_ui_at(context.area, context.region, event.mouse_x, event.mouse_y)
 
 
+UI_REGIONS = ('TOOLS', 'UI', 'HEADER', 'TOOL_HEADER', 'ASSET_SHELF', 'ASSET_SHELF_HEADER')
+
+
 def over_ui_at(area, r, mx, my):
     """over_ui for a given area and its WINDOW region (a modal that looks its area up again at every event)"""
     if r is None:
@@ -353,7 +356,7 @@ def over_ui_at(area, r, mx, my):
     if not (r.x <= mx < r.x + r.width and r.y <= my < r.y + r.height):
         return True
     for o in area.regions if area is not None else ():
-        if o.type in ('TOOLS', 'UI', 'HEADER', 'TOOL_HEADER', 'ASSET_SHELF', 'ASSET_SHELF_HEADER') and o.width > 1 and o.height > 1 \
+        if o.type in UI_REGIONS and o.width > 1 and o.height > 1 \
                 and o.x <= mx < o.x + o.width and o.y <= my < o.y + o.height:
             return True
     return False

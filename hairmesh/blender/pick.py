@@ -233,8 +233,8 @@ def line_factor(ui, line):
 
 def line_scale(context):
     """G11: what every thickness and point size drawn over the viewport is multiplied by (the sizes in the code are at
-    100 %): it grows with the UI scale and answers to Preferences > Interface > Line Width. Positions, radii that
-    measure something (the brush, a pick radius, the profile frames) and text stay on ui_scale."""
+    100 %): it grows with the UI scale and answers to Preferences > Interface > Line Width. Text stays on ui_scale.
+    Profile coordinates and the profile brush radius follow the frame scale independently of line width."""
     return line_factor(ui_scale(context), context.preferences.system.ui_line_width)
 
 
