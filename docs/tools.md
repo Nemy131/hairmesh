@@ -449,14 +449,57 @@ The sheet of a Profile modifier has:
 Open it with the **Edit Profile** icon on the Profile page, or **Edit Profiles** on the sheet of a Profile modifier. It
 draws one frame over the viewport for the page's profile, or three (Start, Middle, End) for a modifier.
 
-- Click a point to select it: it turns orange and gets a white ring. **Shift+click** adds it to the selection or takes
-  it out, and a click on nothing inside a frame deselects. Drag a point to move it (**Shift** snaps to a grid).
-- Points that come close stick together; **Ctrl+drag** pulls them apart.
-- Right-click an edge to add a point; the new point becomes the selection. Double-click a point to delete it, or press
-  **X** or **Delete** to delete the selected points (with none selected, the point under the pointer). A profile keeps
-  at least 3 points.
-- **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo inside the editor, with the selection each edit had.
-- **Enter**, **Esc** or a click outside closes it.
+#### Select
+
+- Click a point to select it. It turns orange and gets a white ring. **Shift+click** adds or removes a point.
+  Click empty space in a frame to clear the selection.
+- Drag from empty space to **box-select** points across any number of frames (fork.29). Hold **Shift** when
+  you start to add points or **Ctrl** to subtract them. **Esc** or **RMB** restores the previous selection.
+- Drag a selected point to move the selection in its frame. **Shift** snaps to a 0.05 grid. In a modifier,
+  neighbouring points stick together within 8 frame pixels. **Ctrl+drag** pulls the point you press away from
+  its glued neighbours even when all of them are selected. Other selected points in the same frame move along.
+- Double-click a point to delete it. In both Select and Brush, **X** or **Delete** removes the selected points
+  or, with none selected, the point under the pointer. Right-click near an edge to add and select a point.
+  A modifier adds or removes the matching point in all three frames. Each profile keeps at least three points.
+
+#### Move, Rotate, Scale (fork.29)
+
+Press **G** to move the selection by the same amount across frames. **R** rotates and **S** scales around
+the selection's centre in each frame. Glued neighbours count as one point. Select at least two separate
+points in one frame to rotate or scale. The centre closest to the pointer when you press the key controls
+the angle or distance. The whole selection stops together at the bounds.
+
+- **X** or **Y** limits a move or scale to that axis. Press it again to release the axis or the other key to switch.
+- Hold **Shift** for one-tenth speed. **Ctrl** snaps moves to 0.05, rotations to 5° and scale factors to 0.1.
+- Type a distance, angle in degrees or scale factor. A move without an axis uses X for typed distances.
+  **Minus** toggles the sign and **Backspace** removes a character. The header shows the applied value
+  and your input in brackets, so you can see when the selection reached a bound.
+- **LMB** anywhere or **Enter** confirms and keeps the editor open. **RMB** or **Esc** cancels.
+
+#### Brush (fork.29)
+
+Press **M** to switch between Select and Brush. The brush works in the frame where you press and leaves
+the selection alone. The inner circle marks full strength. The effect fades towards the outer circle.
+
+- **LMB drag** moves points according to their distance from the pointer at the press.
+- **Shift+Alt + LMB drag** smooths points under the moving circle towards the midpoint of their neighbours.
+  Glued neighbours move together. Only a point drag in Select snaps to a nearby neighbour.
+- Drag up or down with **Ctrl+LMB** to change radius or **Shift+LMB** to change hardness. **[** and **]**
+  shrink and grow the radius. The editor remembers its own settings until Blender closes.
+- Release to keep the stroke or adjustment. **Esc** or **RMB** cancels it. **G**, **R** and **S** still
+  transform the selection between strokes.
+
+In both modes, **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo edits with their selections. Each changed
+transform or stroke takes one step. Selecting points takes none. **Enter** or a click outside the frames
+closes the editor when idle.
+
+**Esc** cancels a box selection, transform, brush stroke or change to radius or hardness. During a point
+drag, **Esc** closes the editor and keeps the move. When idle, **Esc** returns from Brush to Select or
+closes the editor from Select.
+
+Switching to another window ends a point drag, box selection, brush stroke or change to radius or hardness
+as if you had released the mouse button. **G**, **R** and **S** continue. If something else changes
+the points you're moving, the editor keeps that change and drops your move.
 
 ### Extras and the weight brush
 
