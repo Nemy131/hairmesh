@@ -449,12 +449,28 @@ The sheet of a Profile modifier has:
 Open it with the **Edit Profile** icon on the Profile page, or **Edit Profiles** on the sheet of a Profile modifier. It
 draws one frame over the viewport for the page's profile, or three (Start, Middle, End) for a modifier.
 
+#### Window
+
+The editor fits the space between the toolbar and sidebar in the view where you open it. It starts near
+the bottom. Both the single profile and the three profiles share these window settings (fork.31).
+
+- Use **Ctrl+Wheel** over a frame, the gap between frames or the top row to resize the frames.
+  Without **Ctrl**, the wheel always controls the view. **Ctrl+Wheel** does too outside the editor or during a
+  drag or transform.
+- Drag **Move** at the upper right. Release to keep the position, or press **Esc** or **RMB** to return
+  to the previous position. **Enter** keeps the position and closes the editor.
+- Press **Home** between edits to restore automatic size and placement. Blender remembers your relative
+  size and position in the add-on preferences. Window changes leave the undo and redo history intact.
+- Click **×** or press **Enter** to close the idle editor in either mode. **Esc** exits from Select.
+  Clicking elsewhere keeps the editor open. Close it before using the sidebar or another editor.
+
 #### Select
 
 - Click a point to select it. It turns orange and gets a white ring. **Shift+click** adds or removes a point.
-  Click empty space in a frame to clear the selection.
+  Click empty space in a frame to clear the selection. A click outside the frames keeps the selection.
 - Drag from empty space to **box-select** points across any number of frames (fork.29). Hold **Shift** when
-  you start to add points or **Ctrl** to subtract them. **Esc** or **RMB** restores the previous selection.
+  you start to add points or **Ctrl** to subtract them. You can start outside the frames, including in a gap
+  or above a frame away from the buttons. **Esc** or **RMB** restores the previous selection.
 - Drag a selected point to move the selection in its frame. **Shift** snaps to a 0.05 grid. In a modifier,
   neighbouring points stick together within 8 frame pixels. **Ctrl+drag** pulls the point you press away from
   its glued neighbours even when all of them are selected. Other selected points in the same frame move along.
@@ -478,8 +494,10 @@ the angle or distance. The whole selection stops together at the bounds.
 
 #### Brush (fork.29)
 
-Press **M** to switch between Select and Brush. The brush works in the frame where you press and leaves
-the selection alone. The inner circle marks full strength. The effect fades towards the outer circle.
+Press **M** to switch between Select and Brush. Start in a frame or just outside it. From outside, the brush
+uses the nearest frame the circle touches. It stays with that frame for the whole stroke and leaves the
+selection alone. The inner circle marks full strength. The effect fades towards the outer circle.
+The circle dims when it reaches no frame. You can still adjust the radius and hardness there.
 
 - **LMB drag** moves points according to their distance from the pointer at the press.
 - **Shift+Alt + LMB drag** smooths points under the moving circle towards the midpoint of their neighbours.
@@ -490,16 +508,17 @@ the selection alone. The inner circle marks full strength. The effect fades towa
   transform the selection between strokes.
 
 In both modes, **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo edits with their selections. Each changed
-transform or stroke takes one step. Selecting points takes none. **Enter** or a click outside the frames
-closes the editor when idle.
+transform or stroke takes one step. Selecting points takes none.
 
 **Esc** cancels a box selection, transform, brush stroke or change to radius or hardness. During a point
 drag, **Esc** closes the editor and keeps the move. When idle, **Esc** returns from Brush to Select or
 closes the editor from Select.
 
-Switching to another window ends a point drag, box selection, brush stroke or change to radius or hardness
+Switching to another window ends a window move, point drag, box selection, brush stroke or change to radius or hardness
 as if you had released the mouse button. **G**, **R** and **S** continue. If something else changes
-the points you're moving, the editor keeps that change and drops your move.
+the points you're moving, the editor keeps that change and drops your move. Resizing the viewport during
+an edit cancels the unfinished edit. If the modifier disappears or the view becomes too small to show
+the editor, click either mouse button to exit.
 
 ### Extras and the weight brush
 
