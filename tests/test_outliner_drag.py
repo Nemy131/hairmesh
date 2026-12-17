@@ -48,6 +48,9 @@ class OutlinerDrag(unittest.TestCase):
         one = drag_texts(P, [self.mod], self.twin)
         self.assertEqual(one[0], 'Move Modifier 1 to Twintail')
         self.assertIn('To Twintail', one)
+        P.items[self.mod].name = 'A modifier with a long name'
+        self.assertEqual(drag_texts(P, [self.mod], self.twin)[1], 'Move 1 item to Twintail')
+        P.items[self.mod].name = 'Modifier 1'
         self.assertEqual(drag_texts(P, [self.twin, self.mod], self.twin), one)
         waiting = drag_texts(P, [self.mod], NOWHERE)
         self.assertEqual(waiting[0], 'Move Modifier 1: pick a group')

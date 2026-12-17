@@ -155,8 +155,7 @@ def drag_texts(P, ids, target):
     if ids:
         more = f' + {len(ids) - 1} more' if len(ids) > 1 else ''
         texts.append(f'Move {P.items[ids[0]].name}{more}{end}')
-        if more:
-            texts.append(f'Move {len(ids)} items{end}')
+        texts.append(f'Move {len(ids)} item{"s" if more else ""}{end}')
     return sorted(texts, key=len, reverse=True)
 
 

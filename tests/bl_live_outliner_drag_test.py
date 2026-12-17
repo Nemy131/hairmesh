@@ -349,6 +349,23 @@ def moves(S, n):
     yield from wait(20)
     check(f'{T}: let go right after the last move', parent(n['mod']) == n['twin'] and idle(), parent(n['mod']))
     yield from undo()
+    # let go by a hand still moving: on the same row, and gone to the next
+    ux = bpy.context.preferences.system.ui_scale
+    tx, ty = S.at[n['twin']]
+    for what, by, want in (('1 px', (1, 0), n['twin']), ('6 px along the row', (6 * ux, 0), n['twin']), ('two rows', (0, -2 * U()), n['bang'])):
+        yield from move(x, y)
+        ev('LEFTMOUSE', 'PRESS', x, y)
+        yield from wait(2)
+        yield from move(*S.at[n['bang']], 5)
+        yield from move(tx, ty, 5)
+        ev('MOUSEMOVE', 'NOTHING', tx + 2, ty)
+        ev('LEFTMOUSE', 'RELEASE', tx + 2, ty)
+        ev('MOUSEMOVE', 'NOTHING', tx + 2 + by[0], ty + by[1])
+        yield from wait(20)
+        check(f'{T}: let go and moved on by {what}', parent(n['mod']) == want and idle(), parent(n['mod']))
+        if want == n['twin'] and parent(n['mod']) == want:
+            yield from undo()
+        check(f'{T}: and back', picture() == start)
     # the same odd selections as Paste takes them; what was cut stays cut
     wm = bpy.context.window_manager
     for what, ids, who, gid in (('a group and what it holds', [n['twin'], n['sub']], n['sub'], n['bang']),
@@ -415,6 +432,33 @@ def clicks(S, n):
             lost.append((gap, hold, rest, 'last', selected()))
     check(f'{T}: quick clicks on one row after the other', not lost and len(dialogs) == count and idle(), lost)
     check(f'{T}: quick clicks move nothing', picture()[1:] == before[1:] and [parent(i) for i in (*cs, n['bang'], n['twin'])] == [n['bang']] * 3 + [None] * 2)
+    # two rows pressed right at the border between them: the second press is for the second row
+    wrong = []
+    for gap in (0, 1, 2, 3):
+        yield from choose([cs[0]])
+        yield from S.scan()
+        x, edge = S.at[n['twin']]
+        while D().picked(S.prop()) != n['sub'] and edge > S.at[n['sub']][1]:
+            edge -= 1
+            yield from move(x, edge, 2)
+        yield from wait(20)
+        for y, pause in ((edge + 3, gap), (edge - 2, 12)):
+            ev('MOUSEMOVE', 'NOTHING', x, y)
+            if pause == 12 and gap:
+                yield from wait(1)
+            elif pause != 12:
+                yield from wait(4)
+            ev('LEFTMOUSE', 'PRESS', x, y)
+            yield from wait(1)
+            ev('LEFTMOUSE', 'RELEASE', x, y)
+            yield from wait(pause)
+        if len(dialogs) != count or selected() != ([n['sub']] if gap else selected()):
+            wrong.append((gap, edge, selected(), dialogs[count:]))
+            if len(dialogs) != count:
+                break
+    check(f'{T}: a press on the next row is no double click', not wrong and idle(), wrong)
+    yield from choose([cs[0]])
+    yield from S.scan()
     yield from wait(20)
     yield from S.click(cs[2], twice=True)
     check(f'{T}: double click renames', dialogs[count:] == [('dialog', cs[2])] and idle(), dialogs[count:])
