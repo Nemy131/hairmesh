@@ -84,6 +84,16 @@ Over the viewport and the sidebar (N):
 |---|---|---|---|
 | F2 | Any sub-tool | Rename HairMesh Item | Rename the selected item: F2 in the viewport and over the N panel while the tool is active, a double click on its name in the outliner, the name field of the outliner's bar |
 
+Over the names in the [HairMesh Outliner](tools.md#the-hairmesh-outliner-o), in the pop-up and the sidebar:
+
+| Key | When | Action | What it does |
+|---|---|---|---|
+| LMB | A name | Select HairMesh Item | Select the item: Shift adds or takes out, Ctrl on a group selects what is inside it |
+| LMB Double-Click | A name | Rename HairMesh Item | Rename the item |
+| LMB Drag | A name | Move HairMesh Items | Drop it on a group row to move it into the group, on the project row for the root level. A selected row takes the whole selection |
+| Wheel | During the drag | Scroll | Scroll the list |
+| Esc / RMB | During the drag | Cancel | Leave everything where it was |
+
 ## Sub-tools
 
 These keys switch sub-tools directly, without opening a pie. In the Q pie each sub-tool has a direction instead, and the numpad number the pie shows beside it ([Tools](tools.md#switching-sub-tools)).
@@ -443,15 +453,18 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 
 | Key | Action |
 |---|---|
-| LMB | Select |
-| LMB Drag | Move / Box |
+| LMB | Select a point or clear selection on empty space inside a frame |
+| LMB Drag | Move points or start a box inside or outside the frames |
 | Shift | Extend / Snap |
 | Ctrl | Subtract / Split |
 | G / R / S | Transform |
 | M | Brush |
-| RMB | Add |
+| RMB | Add inside a frame |
 | Double-Click / X | Delete |
-| Enter / Esc | Exit |
+| Ctrl+Wheel over the editor | Resize frames |
+| Drag Move | Reposition window (Esc or RMB cancels) |
+| Home | Restore automatic size and position |
+| Enter / Esc / × | Exit |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
 
 #### Move, Rotate, Scale
@@ -469,13 +482,16 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 
 | Key | Action |
 |---|---|
-| LMB Drag | Move |
-| Shift+Alt+LMB | Smooth |
-| Ctrl+LMB / [ / ] | Radius |
-| Shift+LMB | Hardness |
+| LMB Drag | Move points in the nearest frame the brush touches |
+| Shift+Alt+LMB | Smooth in that frame |
+| Ctrl+LMB / [ / ] | Radius, even outside the frames |
+| Shift+LMB | Hardness, even outside the frames |
 | M / Esc | Select |
 | G / R / S | Transform |
-| RMB | Add |
+| RMB | Add inside a frame |
 | X | Delete |
-| Enter | Exit |
+| Ctrl+Wheel over the editor | Resize frames |
+| Drag Move | Reposition window (Esc or RMB cancels) |
+| Home | Restore automatic size and position |
+| Enter / × | Exit |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
