@@ -1425,11 +1425,39 @@ def screenshots():
     yield from redraw()
 
 
+def insert_cancel():
+    """A right-button insertion dragged away and cancelled leaves the written values as they were."""
+    f = yield from fixture('Insert cancel')
+    root, P = state()
+    t = tube(f)
+    t.p = {**t.p, 'k': {str(f.ids[0]): {'s': 1.}, str(f.ids[2]): {'s': 3.}}}
+    t.dirty = True
+    commit(root, P, anchors=[])
+    yield from choose(items=[f.cid])                                # (a group's curves show while one is selected)
+    before, saved = text(), json.dumps(tube(f).p, sort_keys=True)
+    samples = [(x.p.x, x.p.y, x.p.z) for x in state()[1].items[f.cid].samples]
+    p = pixel(project(m('core.vec3').V3(.5, .25, .125)))
+    q = pixel(p, round(90 * ui()), 10)
+    yield from move(p)
+    ev('RIGHTMOUSE', 'PRESS', *p)
+    yield from wait()
+    exact('right button inserts an anchor', len(state()[1].items[f.cid].anchors), 4)
+    yield from move(q)
+    press('ESC', *q)
+    yield from wait()
+    ev('RIGHTMOUSE', 'RELEASE', *q)
+    yield from redraw()
+    exact('cancelled insertion removes the anchor', [a.id for a in state()[1].items[f.cid].anchors], f.ids)
+    exact('cancelled insertion keeps the values', json.dumps(tube(f).p, sort_keys=True), saved)
+    check('cancelled insertion writes no text', text() == before)
+    exact('cancelled insertion restores the curve', [(x.p.x, x.p.y, x.p.z) for x in state()[1].items[f.cid].samples], samples)
+
+
 def test():
     with observe_header():
         # Injected errors linger in the status bar and obscure the modal keys.
         for group in (thickness, tilt, selection, navigation, history, f9, sheet, sheet_button,
-                      live_mesh, uneven_wire, curls, mixed_curls, extrude_end, split_join, symmetry,
+                      live_mesh, uneven_wire, curls, mixed_curls, extrude_end, insert_cancel, split_join, symmetry,
                       conversion, screenshots, drag_error):
             print('[LIVE] group', group.__name__, flush=True)
             try:

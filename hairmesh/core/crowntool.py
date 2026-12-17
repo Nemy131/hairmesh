@@ -741,18 +741,25 @@ def recordSym(P):
         k.sym_last.update((a.id, a.pos.clone()) for a in _unpaired(P, k, sy))   # (lot 1.1.2: the anchors with no pair too)
 
 
-def _syncPaths(P):
-    # fork.32: a path can lose anchors indirectly when one of its source stretches was replaced.
-    paths = {P.items.get(t.src) for t in P.tubes() if TA.KEY in t.p}
-    for c in paths:
-        if c is not None and c.type == 'curve' and c.path:
-            run = CM.pathAnchors(P, c.path)
-            if run and set(c.anchors).difference(run):
-                TA.bake(P, c)
+def syncPaths(P):
+    paths = {c.id: c for c in P.curves() if c.path}
+    for c in paths.values():
+        run = CM.pathAnchors(P, c.path)
+        if run and (len(run) != len(c.anchors) or any(a is not b for a, b in zip(run, c.anchors))):
+            break
+    else:
+        return []
+    # A path of a path may lose anchors only after its source has synced.
+    saved = [(t, t.p, t.dirty) for t in P.tubes() if t.src in paths]
+    for c in {paths[t.src] for t, p, dirty in saved if TA.KEY in p}:
+        TA.bake(P, c)
     changed = CM.syncPathCurves(P)
     for c in changed:
-        if c in paths:
-            TA.clean(P, c)
+        TA.clean(P, c)
+    ids = {c.id for c in changed}
+    for t, p, dirty in saved:
+        if t.src not in ids:
+            t.p, t.dirty = p, dirty
     return changed
 
 
@@ -763,7 +770,7 @@ def frameSync(P, edges=None, on_moved=None):
     caller touches them, where the original sets S.surfDirty). Without a crown or an attached anchor nothing else could
     move: nothing more is done (the dirty curves wait for the next rebuild). Returns (the anchors moved, the toasts)."""
     if not P.crowns() and not any(a.att is not None for a in P.anchors.values()):
-        ch = _syncPaths(P)                                          # fork.32 (edge curves stay on the curves they run along)
+        ch = syncPaths(P)                                           # fork.32 (edge curves stay on the curves they run along)
         if edges is not None:
             edges.extend(ch)
         return [], []
@@ -771,7 +778,7 @@ def frameSync(P, edges=None, on_moved=None):
     moved = crownSymSync(P, said)
     if moved and on_moved is not None:                              # fork.28: attachments need the turned handles
         on_moved(moved)
-    ch = _syncPaths(P)                                               # fork.32
+    ch = syncPaths(P)                                                # fork.32
     if edges is not None:
         edges.extend(ch)
     CM.rebuild_dirty(P)

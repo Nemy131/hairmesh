@@ -451,8 +451,9 @@ values. Enter a value to set it on all selected anchors, or use the icons beside
 start a drag. With Curls, **Curl Twist** sets the local share of the twist. **Reset** restores the selected anchors
 to 1×, 0° and 100%. The modifier sheet shows how many anchors have changes and offers **Reset All**.
 
-Values follow the anchors and vary smoothly between them. An anchor inserted later takes the value at that point
-and keeps it when you change or delete its neighbours. **Copy Modifier** carries the values over by
+Values follow the anchors and vary smoothly between them. An inserted anchor without a value of its own keeps
+the value it shows when you change its neighbours' values or delete those neighbours. When you move anchors,
+the value is interpolated again at the anchor's new position. **Copy Modifier** carries the values over by
 distance along the curve as a fraction of its length. **Convert to Curves & Walls** adds sections where the tilt
 turns, aiming for at most 45° per section. It stops adding sections for tilt at 160 in total, so larger turns
 can remain.

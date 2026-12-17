@@ -80,28 +80,22 @@ def knots(c, p) -> tuple | None:
     return known if any(known[1:]) else None
 
 
-def _end(h, k, d, e):
-    # PCHIP's one-sided derivative, limited at an extremum.
-    m = ((2 * h + k) * d - h * e) / (h + k)
-    if not d or (m > 0) != (d > 0):
-        return 0.0
-    return 3 * d if (d > 0) != (e > 0) and abs(m) > 3 * abs(d) else m
-
-
 def _slopes(h, y):
     d = [(b - a) / step for a, b, step in zip(y, y[1:], h)]
-    m = [_end(h[0], h[1], d[0], d[1])]
+    m = [0.0]
     for a, b, u, v in zip(h, h[1:], d, d[1:]):
         if not u or not v or (u > 0) != (v > 0):
             m.append(0.0)
         else:
-            w = 2 * b + a; z = b + 2 * a
-            m.append((w + z) / (w / u + z / v))
-    m.append(_end(h[-1], h[-2], d[-1], d[-2]))
+            slope = (a * v + b * u) / (a + b)
+            m.append(math.copysign(min(abs(slope), 3 * min(abs(u), abs(v))), u))
+    # Zero second derivative at each end.
+    m[0] = 1.5 * d[0] - m[1] / 2
+    m.append(1.5 * d[-1] - m[-1] / 2)
     return m
 
 
-def _pchip(closed, rows, default):
+def _pchip(closed, rows, default, linear=False):
     if not rows:
         return lambda t: default
     if len(rows) == 1:
@@ -112,7 +106,7 @@ def _pchip(closed, rows, default):
         rows = tuple((t - 1, v) for t, v in rows[-2:]) + tuple(rows) + tuple((t + 1, v) for t, v in rows[:2])
     x, y = zip(*rows)
     h = [b - a for a, b in zip(x, x[1:])]
-    if len(rows) > 2:
+    if not linear and len(rows) > 2:
         m = _slopes(h, y)
 
     def ev(t):
@@ -132,7 +126,7 @@ def _pchip(closed, rows, default):
         if t == x[lo]:
             return y[lo]
         u = (t - x[lo]) / h[lo]
-        if len(x) == 2:
+        if linear or len(x) == 2:
             return y[lo] + (y[hi] - y[lo]) * u
         w = u * u * (3 - 2 * u); k = h[lo] * u * (1 - u)
         return y[lo] + (y[hi] - y[lo]) * w + k * ((1 - u) * m[lo] - u * m[hi])
@@ -140,11 +134,16 @@ def _pchip(closed, rows, default):
     return ev
 
 
+def _channel(closed, rows, i):
+    return _pchip(closed, rows, DEFAULT[i], linear=i == 2)
+
+
 class _Evaluator:
     def __init__(self, closed, sizes, tilts, shares):
-        self.s = _pchip(closed, sizes, 1.0)
-        self.r = _pchip(closed, tilts, 0.0)
-        self.f = _pchip(closed, shares, 1.0)
+        self.s = _channel(closed, sizes, 0)
+        self.r = _channel(closed, tilts, 1)
+        self.f = _channel(closed, shares, 2)
+        self.tilts = bool(tilts)
         self.shares = bool(shares)
         self._breaks = tuple(t for t, v in shares)
 
@@ -152,7 +151,7 @@ class _Evaluator:
         return self.s(t), self.r(t), self.f(t)
 
     def integral(self, lo, hi):
-        # Simpson is exact on each cubic, including the pieces on either side of a closed seam.
+        # Each share interval is straight, including the one across the seam.
         if not self.shares:
             return hi - lo
         f = self.f; total = 0.0
@@ -160,9 +159,9 @@ class _Evaluator:
             if t >= hi:
                 break
             if t > lo:
-                total += (t - lo) * (f(lo) + 4 * f((lo + t) / 2) + f(t)) / 6
+                total += (t - lo) * (f(lo) + f(t)) / 2
                 lo = t
-        return total + (hi - lo) * (f(lo) + 4 * f((lo + hi) / 2) + f(hi)) / 6
+        return total + (hi - lo) * (f(lo) + f(hi)) / 2
 
 
 def evaluator(c, p):
@@ -234,7 +233,7 @@ def edited(c, p, ids, s=None, r=None, f=None, scale=None, turn=None) -> dict:
         if target is None and not (i == 0 and scale is not None or i == 1 and turn is not None):
             continue
         rows = _rows(A, fr, data, closed, i)
-        ev = _pchip(closed, rows, DEFAULT[i])
+        ev = _channel(closed, rows, i)
         old = {a.id: data[a.id][i] if data[a.id][i] is not None else ev(t) for a, t in zip(A, fr)}
         if not any(v[i] is not None for v in data.values()):
             for v in data.values():
@@ -246,10 +245,13 @@ def edited(c, p, ids, s=None, r=None, f=None, scale=None, turn=None) -> dict:
             if i == 1 and turn is not None:
                 x += turn
             data[aid][i] = clamp(float(f'{x:.7g}'), *_LIMITS[i])
+            # Keep an on-line share exact so rounding cannot pin its neighbours.
+            if i == 2 and data[aid][i] == float(f'{old[aid]:.7g}'):
+                data[aid][i] = old[aid]
         # A new knot changes the slopes next door. Pin only the anchors it would move, then check again.
         missing = [(a.id, t) for a, t in zip(A, fr) if data[a.id][i] is None]
         while missing:
-            ev = _pchip(closed, _rows(A, fr, data, closed, i), DEFAULT[i])
+            ev = _channel(closed, _rows(A, fr, data, closed, i), i)
             moved = [aid for aid, t in missing if abs(ev(t) - old[aid]) > 1e-9]
             if not moved:
                 break

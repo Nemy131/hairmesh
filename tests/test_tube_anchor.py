@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Per-anchor Profile thickness, tilt and curl twist (fork.32), using Blender 5.3's bundled Python."""
+import ast
+import copy
 import importlib.util
 import json
 import math
 from copy import deepcopy
 from pathlib import Path
+import random
 import sys
 from types import SimpleNamespace as NS
 import unittest
@@ -111,23 +114,22 @@ def pchip(xs, vals, t, loop=False):
         def derivative(i):
             if not loop and i in (0, n - 1):
                 k, step = (0, 1) if i == 0 else (n - 2, -1)
-                d, e = slope(k), slope(k + step)
-                q = abs(x(i + step) - x(i)) / abs(x(i + 2 * step) - x(i))
-                m = d + q * (d - e)
-                if m * d <= 0:
-                    return 0
-                return math.copysign(min(3 * abs(d), abs(m)), d)
+                # The first three Bezier ordinates form an arithmetic progression.
+                return (3 * slope(k) - derivative(i + step)) / 2
             a, b = slope(i - 1), slope(i)
             if a * b <= 0:
                 return 0
-            w = (1 + (x(i) - x(i - 1)) / (x(i + 1) - x(i - 1))) / 3
-            return a * b / (w * a + (1 - w) * b)
+            # Differentiate the Newton polynomial, then bound both controls.
+            second = (b - a) / (x(i + 1) - x(i - 1))
+            tangent = a + second * (x(i) - x(i - 1))
+            return min(tangent, 3*a, 3*b) if a > 0 else max(tangent, 3*a, 3*b)
 
         a, b = y[j], y[(j + 1) % n]
         l, r = a + h * derivative(j) / 3, b - h * derivative(j + 1) / 3
         return (1 - u)**3 * a + 3 * u * (1 - u)**2 * l + 3 * u**2 * (1 - u) * r + u**3 * b
 
-    return tuple(channel(y) for y in zip(*vals))
+    return tuple((1-u)*y[j] + u*y[(j+1) % n] if i == 2 else channel(y)
+                 for i, y in enumerate(zip(*vals)))
 
 
 class Interpolation(unittest.TestCase):
@@ -195,7 +197,11 @@ class Interpolation(unittest.TestCase):
                 right = (-11*A[k] + 18*ev(h)[k] - 9*ev(2*h)[k] + 2*ev(3*h)[k]) / (6*h)
                 left = (11*A[k] - 18*ev(1-h)[k] + 9*ev(1-2*h)[k] - 2*ev(1-3*h)[k]) / (6*h)
                 self.assertNotEqual(right, 0)
-                self.assertAlmostEqual(left, right, delta=1e-5)
+                if k == 2:
+                    self.assertAlmostEqual(left, (A[k]-D[k])/(1-xs[-1]), delta=1e-5)
+                    self.assertAlmostEqual(right, (B[k]-A[k])/xs[1], delta=1e-5)
+                else:
+                    self.assertAlmostEqual(left, right, delta=1e-5)
             set_values(c, t, None, *vals[1:], *([None] if repeat else []))
             self.check_curve(c, t, xs[1:], vals[1:], True)
 
@@ -310,6 +316,12 @@ def angles(P, c, t, n=101):
     return [math.degrees(v) for v in twist]
 
 
+def valley_area(u):
+    # Integral of the symmetric 1, 0, 1 share from the middle.
+    z = 2*u-1
+    return z*abs(z)/4
+
+
 class Curls(unittest.TestCase):
     def test_switch_files_and_explicit_endpoints(self):
         expected = json.loads(DATA.read_text(encoding='utf8'))
@@ -380,8 +392,7 @@ class Curls(unittest.TestCase):
         for i, (a, b) in enumerate(zip(twist, twist[1:])):
             self.assertGreaterEqual(b - a, 0)
             self.assertLessEqual(b - a, 6)
-            # 2160 degrees times the integral of (2t - 1)^2, whose primitive is (2t - 1)^3 / 6.
-            self.assertAlmostEqual(b - a, 360 * (((i+1)/180 - 1)**3 - (i/180 - 1)**3), places=10)
+            self.assertAlmostEqual(b - a, 2160 * (valley_area((i+1)/360) - valley_area(i/360)), places=10)
 
     def test_start_continuity_and_phase(self):
         P, c, t = line()
@@ -947,8 +958,8 @@ class Cache(unittest.TestCase):
             P, c, t = line((0, 1, 2, 4))
             curl(P, t, follow=not thin, thin=int(thin))
             ex = tube.activeExtras(P, t)
-            # The sparse curve is a parabola. Writing its exact quarter value changes the neighbouring slopes.
-            end, mid, quarter = ((2, 0, 1), (3, 0, 1), (2.75, 0, 1)) if thin else ((1, 0, 0), DEFAULT, (1, 0, 0.75))
+            # Only thickness changes neighbouring slopes at the exact quarter value.
+            end, mid, quarter = ((2, 0, 1), (3, 0, 1), (2.6875, 0, 1)) if thin else ((1, 0, 0), DEFAULT, (1, 0, 0.5))
             results = []
             for memo in (False, True):
                 with self.subTest(thin=thin, memo=memo), patch.object(tube, 'MEMO_EXTRAS', [memo]):
@@ -961,8 +972,9 @@ class Cache(unittest.TestCase):
                         self.assertEqual(frames is again, memo)
                         rings = tube.tubeRings(P, t, c, 201)
                         pair.append((frames[2 if thin else 1], [(p.x, p.y, p.z) for ring in rings for p in ring]))
-                    self.assertNotEqual(pair[0][0], pair[1][0])
-                    self.assertNotEqual(pair[0][1], pair[1][1])
+                    compare = self.assertNotEqual if thin else self.assertEqual
+                    compare(pair[0][0], pair[1][0])
+                    compare(pair[0][1], pair[1][1])
                     results.append(pair)
             self.assertEqual(len(results), 2)
             self.assertEqual(results[0], results[1])
@@ -1012,14 +1024,14 @@ class Cache(unittest.TestCase):
         legacy = (json.dumps(t.p, sort_keys=True), json.dumps(t.profile), json.dumps(t.profs), t.visible, t.src, [],
                   json.dumps(tube.tubeConv(P, t), sort_keys=True), samples, len(c.samples), P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale)
         self.assertIn(plain, (live._stamp(legacy), live._stamp(legacy + (None,))))
-        set_values(c, t, (1, 0, 0), (1, 0, 0.75), DEFAULT, (1, 0, 0))
+        set_values(c, t, (1, 0, 0), (1, 0, 0.5), DEFAULT, (1, 0, 0))
         dense = live._tube_key(P, t)
         self.assertNotEqual(dense, plain)
         # Same settings, samples and effective values. Replacing just the anchor drops its explicit knot.
         params = deepcopy(t.p)
         c.anchors[1] = edit.newAnchor(P, c.anchors[1].pos)
         self.assertEqual(t.p, params)
-        self.assertEqual(TA.atAnchors(c, t.p)[1], (1, 0, 0.75))
+        self.assertEqual(TA.atAnchors(c, t.p)[1], (1, 0, 0.5))
         self.assertNotEqual(live._tube_key(P, t), dense)
         t.p = TA.cleared(c, t.p)
         self.assertEqual(live._tube_key(P, t), plain)
@@ -1093,7 +1105,10 @@ class Convert(unittest.TestCase):
             self.assertAlmostEqual(us[-1], 1)
             if len(tilts) == 3:
                 self.assertAlmostEqual(min(abs(u-0.5) for u in us), 0)
-            expected = [360*u if len(tilts) == 2 else 3600*u*(1-u) for u in us]
+            if len(tilts) == 2:
+                expected = [360*u for u in us]
+            else:
+                expected = [900*(1 - 1.5*z*z + 0.5*z**3) for z in map(lambda u: abs(2*u-1), us)]
             measured = [math.degrees(math.atan2(a.pos.x - 1, -a.pos.z)) for a in edge.anchors]
             for i in range(1, len(us)):
                 self.assertGreater(us[i], us[i-1])
@@ -1223,7 +1238,7 @@ class FixRound4(unittest.TestCase):
         a, b, m, d, e = [str(x.id) for x in c.anchors]
         p = {'k': {a: {'s': 1, 'r': 5}, m: {'s': 3}, e: {'s': 1, 'r': 85}}}
         q = TA.cleared(c, p, [int(m)], r=False, f=False)
-        self.assertEqual(q['k'], {a: {'s': 1, 'r': 5}, b: {'s': 2.5}, m: {'s': 1}, d: {'s': 2.5}, e: {'s': 1, 'r': 85}})
+        self.assertEqual(q['k'], {a: {'s': 1, 'r': 5}, b: {'s': 2.375}, m: {'s': 1}, d: {'s': 2.375}, e: {'s': 1, 'r': 85}})
         self.assertEqual(TA.cleared(c, q, r=False, f=False)['k'], {a: {'r': 5}, e: {'r': 85}})
 
     def test_weld_merges_channels_and_preserves_survivor(self):
@@ -1332,7 +1347,8 @@ class FixRound4(unittest.TestCase):
         curves.rebuild_dirty(P)
         made, _ = modifier.pasteModifier(P, [h.id], clip)
         u, = made
-        check_values(self, h, u, [(1 + 8*x*(1-x), 10 + 80*x, 1) for x in (i/8 for i in range(9))])
+        sizes = [1, 1.734375, 2.375, 2.828125, 3, 2.828125, 2.375, 1.734375, 1]
+        check_values(self, h, u, [(s, 10 + 10*i, 1) for i, s in enumerate(sizes)])
         self.assertTrue(all('f' not in e for e in u.p['k'].values()))
 
     @staticmethod
@@ -1448,10 +1464,10 @@ class FixRound4(unittest.TestCase):
         _, c, t = line(range(5))
         t.p = {**t.p, 'k': {str(c.anchors[i].id): {'f': v} for i, v in ((1, 0), (2, 1), (3, 0))}}
         ev = TA.evaluator(c, t.p)
-        # Zero outside [1/4, 3/4], 1 - 16(t - 1/2)^2 within.
+        # Integrate 1 - |z| from the peak.
         def area(u):
-            x = min(0.25, max(-0.25, u-0.5))
-            return x - 16*x**3/3
+            z = min(1, max(-1, 4*u-2))
+            return (z - z*abs(z)/2) / 4
         for a, b in ((0, 1), (0.29, 0.72), (0.2, 0.6), (0.55, 0.9), (0.5, 0.5)):
             self.assertAlmostEqual(ev.integral(a, b), area(b)-area(a), places=14)
 
@@ -1461,9 +1477,9 @@ class FixRound4(unittest.TestCase):
         c.arc = []
         t.p = {**t.p, 'k': {str(c.anchors[1].id): {'f': 0}, str(c.anchors[-1].id): {'f': 1}}}
         ev = TA.evaluator(c, t.p)
-        # Each periodic segment joins extrema with zero slopes, hence has mean 1/2.
+        # The closing line falls from 1/4 to zero over the first sixth.
         self.assertAlmostEqual(ev.integral(0, 1), 0.5, places=14)
-        self.assertAlmostEqual(ev.integral(0, 1/6), (2/3)*((1/4)**3 - (1/4)**4/2), places=14)
+        self.assertAlmostEqual(ev.integral(0, 1/6), 1/48, places=14)
 
     def test_curl_no_share_direct(self):
         P, c, t = line()
@@ -1489,7 +1505,7 @@ class FixRound4(unittest.TestCase):
         for i, angle in enumerate(angles(P, c, t, 48)):
             lo, hi = max(0.287, (i-1)/47), i/47
             if hi > lo:
-                total += 360 * 0.7 * (1-hi) * ((2*hi-1)**3 - (2*lo-1)**3)
+                total += 2160 * 0.7 * (1-hi) * (valley_area(hi) - valley_area(lo))
             self.assertAlmostEqual(angle, total, places=10)
 
     def check_start(self, rising):
@@ -1497,10 +1513,10 @@ class FixRound4(unittest.TestCase):
         P, c, t = line((0, h, 1))
         x = curl(P, t)
         set_values(c, t, *((1, 0, v) for v in ((0, 1, 1) if rising else (1, 0, 0))))
-        # Rising PCHIP on the first span has endpoint slopes 1+h and 0 in local coordinates.
+        # A linear rise followed by a plateau.
         def area(u):
             z = min(1, u/h)
-            return h*((1+h)*z**2/2 + (1-2*h)*z**3/3 + (h-1)*z**4/4) + max(0, u-h)
+            return h*z**2/2 + max(0, u-h)
         for n in (48, 96, 200):
             prev = math.inf
             for start in (0, 0.0001, 0.0005, 0.0009, h, 0.002, 0.01, 0.2, 1):
@@ -1736,6 +1752,268 @@ class FixRound4(unittest.TestCase):
         crowntool.frameSync(P)
         self.assertEqual(c.anchors, [a, m, b])
         self.assertEqual(t.p['k'], table(c, [old[0], old[1], old[3]]))
+
+
+class FixRound5(unittest.TestCase):
+    def test_inserted_share_tip(self):
+        P, c, t = line((0, 0.1, 1))
+        set_values(c, t, DEFAULT, (1, 0, 0), DEFAULT)
+        a = edit.insertAnchorAt(P, c, 0, V3(1, 0.098, 0))
+        curves.rebuild_dirty(P)
+        curl(P, t)
+        p = t.p
+        share = TA.atAnchors(c, p)[1][2]
+        tip = angles(P, c, t)[-1]
+        limit = 5
+        for target in (0, share/2, share*0.9):
+            t.p = TA.edited(c, p, [a.id], f=target)
+            change = abs(angles(P, c, t)[-1] - tip)
+            self.assertLess(change, limit)
+            limit = change
+
+    def test_paste_same_curve(self):
+        P, c, t = line((0, 0.1, 1))
+        set_values(c, t, DEFAULT, (1, 900, 1), DEFAULT)
+        edit.insertAnchorAt(P, c, 0, V3(1, 0.098, 0))
+        curves.rebuild_dirty(P)
+        before = TA.evaluator(c, t.p)
+        clip, _ = modifier.copyModifier(t, c)
+        self.assertEqual(modifier.pasteModifier(P, [c.id], clip)[0], [t])
+        after = TA.evaluator(c, t.p)
+        fr = TA.fractions(c)
+        for a, b in zip(fr, fr[1:]):
+            us = (a + (b-a)*i/1000 for i in range(1001))
+            self.assertLess(max(abs(before(u)[1] - after(u)[1]) for u in us), 5)
+
+    def test_monotone_random_intervals(self):
+        rng = random.Random(532)
+        for loop in (False, True):
+            for _ in range(40):
+                xs = sorted(i/1024 for i in rng.sample(range(1024), 8))
+                ys = [rng.randrange(-5, 6) for x in xs]
+                ev = TA._pchip(loop, list(zip(xs, ys)), 0)
+                vals = [(y,) for y in ys]
+                for i, (a, b) in enumerate(zip(xs, xs[1:] + ([xs[0]+1] if loop else []))):
+                    samples = [ev(a + (b-a)*j/64) for j in range(65)]
+                    self.assertEqual(samples, sorted(samples, reverse=ys[i] > ys[(i+1) % len(ys)]))
+                    # Monotonicity alone also holds for the old harmonic slopes.
+                    self.assertAlmostEqual(samples[32], pchip(xs, vals, (a+b)/2, loop)[0], places=10)
+
+    def test_settle_shorter_path(self):
+        P, c, t = line(range(4))
+        a, m, gone, b = c.anchors
+        base = curve(P, [a, m, b])
+        c.junc = True
+        c.path = [[base.id, a.id, b.id]]
+        set_values(c, t, A, None, C, B)
+        old = TA.atAnchors(c, t.p)
+        scene.settle(P)
+        self.assertEqual(c.anchors, [a, m, b])
+        self.assertEqual(t.p['k'], table(c, [old[0], old[1], old[3]]))
+
+    def test_default_only_rows(self):
+        live = Cache.live_module()
+        P, c, t = lock(shape='bend')
+        m, _ = tube.rebuildTube(P, t)
+        plain = live._tube_rows_mesh(P, t, m)
+        self.assertTrue(plain['fs'])
+        set_values(c, t, *([DEFAULT]*len(c.anchors)))
+        rows = live._tube_rows_mesh(P, t, m)
+        for data in (plain, rows):
+            data['pos'] = tube_baseline.points(data['pos'])
+        self.assertEqual(rows, plain)
+
+    def test_ascending_rows(self):
+        live = Cache.live_module()
+        P, c, t = line((0, 0.001, 1))
+        set_values(c, t, DEFAULT, (1, 900, 1), DEFAULT)
+        m, _ = tube.rebuildTube(P, t)
+        fs = sorted(set(tube.tubeRows(P, t)))
+        rows = live._tube_rows_mesh(P, t, m)
+        self.assertEqual(rows['fs'], fs)
+        points = [p for ring in tube.ringsAt(P, t, c, fs) for p in ring]
+        self.assertEqual(tube_baseline.points(rows['pos']), tube_baseline.points(points))
+
+    @staticmethod
+    def operator_function(module, name, **bindings):
+        # Load just the function, without Blender's operator registration and UI imports.
+        path = Path(__file__).resolve().parents[1] / 'hairmesh' / 'blender' / (module + '.py')
+        tree = ast.parse(path.read_text(encoding='utf8'))
+        fn, = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name]
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), 'exec'), bindings)
+        return bindings[name]
+
+    def test_cancel_dragged_insertion(self):
+        restore = self.operator_function('ops_select', '_drag_restore', CM=curves, CT=crowntool, edit=edit)
+        P, c, t = line()
+        original = [(s.p.x, s.p.y, s.p.z) for s in c.samples]
+        a = edit.insertAnchorAt(P, c, 0, V3(1, 0.5, 0))
+        drag = NS(view=NS(P=P), drag=NS(list=[a], inserted=True), starts0=[a.pos.clone()], mover=None, sync0=None)
+        a.pos.x += 1
+        scene.settle(P)
+        self.assertEqual(len(c.samples), 73)
+        self.assertTrue(restore(drag))
+        scene.settle(P)
+        self.assertEqual(len(c.samples), 49)
+        self.assertEqual([(s.p.x, s.p.y, s.p.z) for s in c.samples], original)
+
+    def test_wire_short_turn(self):
+        class Identity:
+            def __matmul__(self, p):
+                return p
+
+        wire = self.operator_function('ops_tubeanchor', '_wire', TA=TA, TB=tube, copy=copy,
+                                      Vector=tuple, to_blender=lambda p: (p.x, p.y, p.z))
+        P, c, t = line((0, 0.001, 1))
+        set_values(c, t, DEFAULT, (1, 900, 1), DEFAULT)
+        lines = wire(P, [(t, c, set())], Identity())
+        corner = lines[0]
+        self.assertGreater(len(corner), 49)
+        for ring, f in zip(lines[-3:], TA.fractions(c), strict=True):
+            self.assertIn(ring[0], corner)
+            self.assertAlmostEqual(ring[0][1], f)
+        ev = TA.evaluator(c, t.p)
+        turns = [ev(y)[1] for x, y, z in corner]
+        self.assertLessEqual(max(abs(b-a) for a, b in zip(turns, turns[1:])), 45 + 1e-9)
+
+
+class FixRound6(unittest.TestCase):
+    def test_close_anchor_tip(self):
+        P, c, t = line((0, 0.001, 1))
+        set_values(c, t, (1, 0, 0), (1, 0, 0.003), DEFAULT)
+        curl(P, t)
+        tip = angles(P, c, t)[-1]
+        t.p = TA.edited(c, t.p, [c.anchors[0].id], f=0.0005)
+        self.assertLess(abs(angles(P, c, t)[-1] - tip), 0.01)
+
+    def test_b4_tip(self):
+        P, c, t = line((0, 0.1, 1))
+        set_values(c, t, DEFAULT, (1, 0, 0), DEFAULT)
+        a = edit.insertAnchorAt(P, c, 0, V3(1, 0.098, 0))
+        curves.rebuild_dirty(P)
+        curl(P, t)
+        p = t.p
+        tip = angles(P, c, t)[-1]
+        # The edited share is a triangle over 0 to .1, and 6 turns are 2160 degrees.
+        for less in (0.0005, 0.02):
+            with self.subTest(less=less):
+                t.p = TA.edited(c, p, [a.id], f=0.02 - less)
+                self.assertAlmostEqual(tip - angles(P, c, t)[-1], 2160 * 0.1 * less / 2, places=3)
+
+    def test_on_line_knot(self):
+        for closed in (False, True):
+            for op in ('edit', 'paste', 'bake', 'cut'):
+                with self.subTest(closed=closed, op=op):
+                    P, c, t = line(range(7))
+                    c.closed = closed
+                    c.dirty = True
+                    curves.rebuild_dirty(P)
+                    set_values(c, t, (1, 0, 0), None, None, DEFAULT, None, None, (1, 0, 0.2))
+                    before = TA.evaluator(c, t.p)
+                    if op == 'edit':
+                        a = c.anchors[1]
+                        t.p = TA.edited(c, t.p, [a.id], f=1/3)
+                        self.assertIn(str(a.id), t.p['k'])
+                        self.assertEqual(len(t.p['k']), 4)
+                    elif op == 'paste':
+                        clip, _ = modifier.copyModifier(t, c)
+                        self.assertEqual(modifier.pasteModifier(P, [c.id], clip)[0], [t])
+                    elif op == 'bake':
+                        TA.bake(P, c)
+                    else:
+                        scissors.insertKeepShape(P, c, 1, 0.5)
+                        curves.rebuild_dirty(P)
+                        self.assertEqual(len(c.anchors), 8)
+                    if op != 'edit':
+                        self.assertEqual(len(t.p['k']), len(c.anchors))
+                    after = TA.evaluator(c, t.p)
+                    for j in range(301):
+                        self.assertAlmostEqual(before.f(j/300), after.f(j/300), places=14)
+
+    def test_two_intervals(self):
+        _, c, t = line(range(7))
+        set_values(c, t, *((1, 0, i/6) for i in range(7)))
+        before = TA.evaluator(c, t.p)
+        after = TA.evaluator(c, TA.edited(c, t.p, [c.anchors[3].id], f=0.6))
+        for j in range(61):
+            self.assertEqual(before.f(j/60) != after.f(j/60), 20 < j < 40)
+
+    def test_straight_seam(self):
+        _, c, t = line(range(5))
+        c.closed = True
+        c.arc = []
+        set_values(c, t, None, (1, 0, 0), None, DEFAULT, None)
+        ev = TA.evaluator(c, t.p)
+        # The seam runs from 3/8 to 9/8.
+        for j in range(6, 19):
+            self.assertAlmostEqual(ev.f(j/16), (18-j)/12, places=14)
+
+    def test_integral(self):
+        _, c, t = line((0, 1, 3, 4))
+        set_values(c, t, (1, 0, 0), DEFAULT, (1, 0, 0.5), DEFAULT)
+        ev = TA.evaluator(c, t.p)
+        # Widths 1/8, 1/2, 1/8 and heights 1/2, 1, 1/2, 3/4.
+        self.assertEqual(ev.integral(1/8, 7/8), 35/64)
+
+    def test_equal_rows_have_area(self):
+        live = Cache.live_module()
+        P, c, t = line((0, 0.005, 1))
+        set_values(c, t, DEFAULT, (1, 360, 1), (1, 360, 1))
+        m, _ = tube.rebuildTube(P, t)
+        fs = tube.tubeRows(P, t)
+        self.assertEqual(len(fs), len(set(fs)) + 1)
+        rows = live._tube_rows_mesh(P, t, m)
+        self.assertTrue(rows['faces'])
+        for face in rows['faces']:
+            a, b, d, e = (rows['pos'][i] for i in face)
+            diagonal = d.clone().sub(a)
+            area = b.clone().sub(a).cross(diagonal).length() + e.clone().sub(a).cross(diagonal).length()
+            self.assertGreater(area, 0)
+
+    def test_nested_paths(self):
+        for sync in (scene.settle, crowntool.frameSync):
+            for dirty in (False, True):
+                with self.subTest(sync=sync.__name__, dirty=dirty):
+                    P, src, _ = line(range(6))
+                    inner = curve(P, src.anchors[1:])
+                    outer = curve(P, inner.anchors[:4])
+                    side = curve(P, src.anchors[:3])
+                    for c, base in ((inner, src), (outer, inner), (side, src)):
+                        c.junc = True
+                        c.path = [[base.id, c.anchors[0].id, c.anchors[-1].id]]
+                    t = profiled(P, outer, A, None, C, B)
+                    u = profiled(P, side, A, None, B)
+                    u.dirty = dirty
+                    p = u.p
+                    with patch.object(TA, 'bake', wraps=TA.bake) as bake:
+                        self.assertEqual(crowntool.syncPaths(P), [])
+                        bake.assert_not_called()
+                    old = TA.atAnchors(outer, t.p)
+                    src.anchors.pop(3)
+                    src.dirty = True
+                    sync(P)
+                    self.assertIs(u.p, p)
+                    self.assertEqual(u.dirty, dirty)
+                    self.assertEqual(outer.anchors, src.anchors[1:4])
+                    self.assertEqual(t.p['k'], table(outer, [old[0], old[1], old[3]]))
+
+    def test_wire_sections_only_for_tilt(self):
+        class Identity:
+            def __matmul__(self, p):
+                return p
+
+        wire = FixRound5.operator_function('ops_tubeanchor', '_wire', TA=TA, TB=tube, copy=copy,
+                                           Vector=tuple, to_blender=lambda p: (p.x, p.y, p.z))
+        P, c, t = line()
+        with patch.object(TA, 'sections', wraps=TA.sections) as sections:
+            set_values(c, t, DEFAULT, (2, 0, 1), DEFAULT)
+            wire(P, [(t, c, set())], Identity())
+            sections.assert_not_called()
+            set_values(c, t, DEFAULT, (2, 360, 1), DEFAULT)
+            wire(P, [(t, c, set())], Identity())
+            sections.assert_called_once()
+            ts, keep, _ = sections.call_args.args
+            self.assertIs(ts, keep)
 
 
 if __name__ == '__main__':

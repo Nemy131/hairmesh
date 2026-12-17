@@ -1368,12 +1368,17 @@ def _tube_rows_mesh(P, t, m):
     """lot 4.7b, item 4 (the owner's decision): the modifier's surface with the loops its converted lock will have
     (TB.tubeRows: its own loop step, else its group's), not rebuildTube's 96 rings — what is seen is what comes out.
     {pos, faces, n, colors, rows}; the painted weights' colors sampled at the rows."""
-    from ..core import tube as TB
+    from ..core import tube as TB, tubeanchor as TA
     fs = TB.tubeRows(P, t)
     if not fs or len(fs) < 2:
         return {'pos': m.pos, 'faces': m.faces, 'n': m.n, 'colors': m.colors, 'rows': len(m.rings), 'nr': len(m.rings), 'fs': None}
     # fork.32: a sharp change at an anchor can fall between the display rings.
-    rings = TB.ringsAt(P, t, P.items[t.src], fs) if 'k' in t.p else TB.rowRings(m.rings, fs)
+    c = P.items[t.src]
+    if TA.knots(c, t.p) is not None:
+        fs = sorted(set(fs))
+        rings = TB.ringsAt(P, t, c, fs)
+    else:
+        rings = TB.rowRings(m.rings, fs)
     n = m.n
     faces = []
     for i in range(len(rings) - 1):
