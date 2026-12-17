@@ -13,8 +13,8 @@ from ..core.outliner import NOWHERE
 from . import modal_keys, pick, pointer, select, session
 
 _SIZE = 32                                                          # the limit of a BoolVectorProperty
-_PICK = [f'hairmesh_outliner_pick_{i}' for i in range(128)]
-_DROP = [f'hairmesh_outliner_drop_{i}' for i in range(64)]
+_PICK = [f'hairmesh_outliner_pick_{i}' for i in range(256)]         # 8192 items
+_DROP = [f'hairmesh_outliner_drop_{i}' for i in range(256)]         # (a group takes three buttons and more)
 _bases = {key: i * _SIZE for keys in (_PICK, _DROP) for i, key in enumerate(keys)}
 _TIP = ('Select this item (Shift adds or takes out; Ctrl on a group selects everything inside it; a double click renames). '
         'Drag it onto a group to move it there, or onto the project row for the root level; a selected row takes the whole selection')
@@ -294,8 +294,8 @@ class HAIRMESH_OT_outliner_drag(bpy.types.Operator):
             d.finish_by = time.monotonic() + 0.3
         d.surface(redraw=redraw)
         expired = d.clean and time.monotonic() >= d.finish_by
-        if press and not expired and d.clicked and dist(xy, d.start) <= d.limit:
-            d.finishing = None                                      # the second press never reached a toggle
+        if press and not (expired or d.passed) and d.clicked and dist(xy, d.start) <= 3 * pick.ui_scale(context):
+            d.finishing = None                                      # a second press on the spot, with no toggle under it yet
             d.start = xy
             d.pick_drawn = d.passed = d.poked = False
             _root, P, sel = select.current(context)                 # (the first click may have changed the selection)
@@ -367,9 +367,10 @@ class HAIRMESH_OT_outliner_drag(bpy.types.Operator):
             return {'RUNNING_MODAL'}
 
         if d.released is not None:
-            if not inside or dist(xy, d.released) > 2 or time.monotonic() >= d.wait_until:
+            far = dist(xy, d.released)
+            if not inside or far > d.limit or time.monotonic() >= d.wait_until:
                 return self._finish(context)
-            if move and xy == d.released and d.drawn and d.moves_after_release < 4:
+            if move and d.drawn and d.moves_after_release < 4:
                 d.moves_after_release += 1
                 return {'PASS_THROUGH'}
             if not tick or not d.drawn:
@@ -377,7 +378,7 @@ class HAIRMESH_OT_outliner_drag(bpy.types.Operator):
             # The first move can just turn off the old button. Count moves the UI saw, not timer events.
             if d.moves_after_release >= 2:
                 gid = target(prop)
-                if gid is not NOWHERE:
+                if gid is not NOWHERE and (far <= 2 or gid == d.hover):   # (a hand still moving: the row it was on before and is on after)
                     return self._drop(context, gid)
             if d.moves_after_release >= 4:
                 return self._finish(context)
