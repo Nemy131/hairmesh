@@ -416,6 +416,7 @@ ghost = None                                                        # the Draw t
 drawing = None                                                      # S.drawing: the id of the curve being drawn (its group counts as active, 11911), or None
 GHOST = (1.0, 0xaa / 255.0, 0x33 / 255.0, 0.7)                      # LineBasicMaterial 0xffaa33, opacity 0.7, no depth test
 pencil = None                                                       # 4.2: the Pencil's loop being drawn, world points (pencilObj, 9522: 0xffb347, 2.5 px), or None
+tube_wire = None                                                    # Alt+S / Ctrl+T: world polylines made by the modal
 zone_flash = None                                                   # 4.2 (D4.7): (guide id, until) — the zone shown 1.5 s after one of its sliders (showZone 9430)
 snap_curve = None                                                   # S.snapCurve: the id of the curve an anchor slides along (Shift drag), or None
 connectors_on = False                                               # 4.4: every crown's connectors shown while a curve end is dragged (ops_gizmo.attach_preview)
@@ -1338,7 +1339,7 @@ def _draw():
             errorlog.record('draw: dome preview')
             if not _outline_error:
                 _outline_error.append(repr(e)); print('HairMesh dome preview:', repr(e))
-    if not b and ghost is None and wall_cut is None and pencil is None and zone_flash is None and not edge_lines and not dome_lines:
+    if not b and ghost is None and wall_cut is None and pencil is None and not tube_wire and zone_flash is None and not edge_lines and not dome_lines:
         return
     region = ctx.region
     lw = pick.line_scale(ctx)
@@ -1413,6 +1414,12 @@ def _draw():
             gpu.state.program_point_size_set(True)
             b['anchors'].draw(sh)
             gpu.state.program_point_size_set(False)
+    if tube_wire:
+        from gpu_extras.batch import batch_for_shader
+        sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+        points = [p for line in tube_wire for a, b in zip(line, line[1:]) for p in (a, b)]
+        batch = batch_for_shader(sh, 'LINES', {'pos': points})
+        _draw_edges([(batch, (*WALL_LINE[:3], 0.9), 1.5)], None, ctx.region_data, region, lw)
     if ghost is not None:
         from gpu_extras.batch import batch_for_shader
         sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
@@ -1458,14 +1465,15 @@ def _draw():
 
 
 def _draw_edges(lines, root, rv3d, region, lw, through=SEL_THROUGH):
-    """4.9: [(batch, color, width)] in the root's local space, over the mesh they lie on (the curves' pull), and again
+    """4.9: [(batch, color, width)] in the root's local space (None: world), over the mesh they lie on, and again
     through what hides them at SEL_THROUGH, as the selected curves"""
     import gpu
     sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
     gpu.matrix.push()
     gpu.matrix.push_projection()
     try:
-        gpu.matrix.multiply_matrix(root.matrix_world)
+        if root is not None:
+            gpu.matrix.multiply_matrix(root.matrix_world)
         if rv3d is not None:
             gpu.matrix.load_projection_matrix(offset_projection(gpu.matrix.get_projection_matrix(), rv3d, CURVE_OFFSET))
         sh.bind()
@@ -1796,8 +1804,8 @@ def unregister():
         bpy.types.SpaceView3D.draw_handler_remove(_handle_2d, 'WINDOW')
         _handle_2d = None
     overlay = None; snap_curve = None; ghost = None; weld_cand = None; drawing = None; wall_cut = None
-    global pencil, zone_flash
-    pencil = None; zone_flash = None; _zone_cache.clear()
+    global pencil, tube_wire, zone_flash
+    pencil = None; tube_wire = None; zone_flash = None; _zone_cache.clear()
     _cache.clear()
     _shaders.clear()
     clear_outlines()

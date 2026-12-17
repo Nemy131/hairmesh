@@ -4,6 +4,7 @@
 """Lot 4.4 ∥ step 4.6a: the Profile tab's data — the presets (BUILTIN_PROFILES, 9580; the user's own, which the
 original keeps in localStorage and the port in the add-on's preferences: passed in), the panel's profile (modProfile,
 6371), and Copy / Paste modifier (copyModifier 10078, pasteModifier 10079). Apply is tube.applyModifier (4.5)."""
+from . import tubeanchor as TA
 from .js import index_of, truthy
 from .tube import applyModifier, builtinProfile, modTargets
 
@@ -29,10 +30,12 @@ def modProfile(preset, edited=None, user=()):
     return profileByName(preset, user) or profileByName('Quad', user)
 
 
-def copyModifier(t):
+def copyModifier(t, c=None):
     """port of copyModifier (10078): the clipboard (the profile, the three profiles if any, every setting). Returns
     (the clipboard, the toast)"""
-    clip = {'profile': [list(q) for q in t.profile], 'profs': [[list(q) for q in Pp] for Pp in t.profs] if truthy(t.profs) else None, 'p': {**t.p}}
+    # fork.32: keep the source's knots and seam, independent of the target's anchor ids.
+    clip = {'profile': [list(q) for q in t.profile], 'profs': [[list(q) for q in Pp] for Pp in t.profs] if truthy(t.profs) else None,
+            'p': {k: v for k, v in t.p.items() if k != TA.KEY}, TA.KEY: TA.pack(c, t.p)}
     return clip, COPIED
 
 
@@ -54,7 +57,9 @@ def pasteModifier(P, sel_ids, clip):
             t.name = f'Modifier {P.counters["tube"]} ({c.name})'
             arr = P.childrenOf(t.parent)
             arr.remove(t.id); arr.insert(index_of(arr, c.id) + 1, t.id)
-        t.profile = [list(q) for q in clip['profile']]; t.p = {**clip['p']}; t.dirty = True; made.append(t)
+        t.profile = [list(q) for q in clip['profile']]
+        t.p = TA.unpack(c, clip['p'], clip.get(TA.KEY))             # fork.32: unpack makes a fresh p
+        t.dirty = True; made.append(t)
         t.profs = [[list(q) for q in Pp] for Pp in clip['profs']] if truthy(clip['profs']) else None
         if truthy(t.profs):
             t.profile = t.profs[0] if t.profs else None   # ([] is true in JS: profs[0] undefined)

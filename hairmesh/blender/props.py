@@ -970,6 +970,9 @@ def data_of(context, attr, hm=None):
         return context.scene.hairmesh_profile                  # (4.6: the Profile tab)
     if attr in TUBE_ATTRS:
         return context.window_manager.hairmesh_tube            # (4.6: the sheet of a Profile modifier)
+    from .ops_tubeanchor import TUBE_ANCHOR_ATTRS
+    if attr in TUBE_ANCHOR_ATTRS:
+        return context.window_manager.hairmesh_tube_anchor
     from .ops_extra import XMOD_ATTRS
     if attr in XMOD_ATTRS:
         return context.window_manager.hairmesh_xmod            # (4.7b: the sheet of an Extra)
