@@ -44,6 +44,7 @@ from math import hypot
 import re
 from dataclasses import dataclass, field
 
+from . import tubeanchor as TA
 from .edit import NEW_CURVE, addItem, deleteItem, makeCurve, newAnchor
 from .brush import brushWeight
 from .density import MASK_N                                         # (6431 in 1.0.1, 8581 in 1.0.2; one definition, in density.py)
@@ -229,6 +230,37 @@ def curlTurns(x):
     return s
 
 
+def curlTwist(p):
+    """fork.32: the share of the coil's turn and where to start adding it."""
+    amount = nullish(p.get('followAmt'), 1) if truthy(p.get('follow')) else 0
+    start = js_or(p.get('followFrom'), 0)
+    if not isinstance(amount, (int, float)) or (type(amount) is not int and not math.isfinite(amount)):
+        amount = 1
+    if not isinstance(start, (int, float)) or (type(start) is not int and not math.isfinite(start)):
+        start = 0
+    return clamp(amount, 0, 1), clamp(start, 0, 1)
+
+
+def withCurlTwist(p, v) -> dict:
+    # fork.32: the two ends still fit in the original switch alone.
+    out = {**p, 'follow': v > 0}
+    if 0 < v < 1:
+        out['followAmt'] = v
+    else:
+        out.pop('followAmt', None)
+    return out
+
+
+def withCurlStart(p, v) -> dict:
+    # fork.32
+    out = dict(p)
+    if v:
+        out['followFrom'] = v
+    else:
+        out.pop('followFrom', None)
+    return out
+
+
 def extraRings(it, ex, NR):
     # port of extraRings (hair-modeler.clean.html:9660): more rings when the lock curls or waves a lot
     n = NR
@@ -307,10 +339,14 @@ def _gt0(v):
     return v is not None and v > 0
 
 
-def applyExtras(P, it, ex, F):
+def applyExtras(P, it, ex, F, ev=None):
     """port of applyExtras (hair-modeler.clean.html:9686): the Extra modifiers on the frames F of the source curve —
     Noise and Curls displace the centre line (Mask limits them), Curls, Thickness and Twist scale / turn the profile.
     Returns (the frames along the displaced line, twist[i] in radians, thick[i] the radius factor)."""
+    # fork.32: keep the original arithmetic when the whole profile follows (or none of it does).
+    if ev is None:
+        ev = TA.evaluator(P.items.get(it.src), it.p)
+    has_share = ev is not None and ev.shares
     n = len(F)
     off = [V3() for _f in F]; twist = [0] * n; thick = [1] * n
     for x in ex:
@@ -366,16 +402,37 @@ def applyExtras(P, it, ex, F):
                     pre.append(pre[len(pre) - 1] + v)
                 for i in range(n):
                     a = max(0, i - h2); b = min(n - 1, i + h2); fac[i] = (pre[b + 1] - pre[a]) / (b - a + 1)
-            follow = truthy(p.get('follow')); spin = degToRad(js_or(p.get('spin'), 0)); tk = nullish(p.get('thick'), 1)
+            # fork.32: weight the growth, not the angle. A falling share would unwind the earlier turns
+            # (24 degrees per ring on a coil turning only 6).
+            amount, start = curlTwist(p); follow = amount == 1
+            direct = amount in (0, 1) and start == 0 and not has_share
+            spin = degToRad(js_or(p.get('spin'), 0)); tk = nullish(p.get('thick'), 1)
+
+            if not direct:
+                tw = th * (amount * ev(0)[2] if has_share else amount)
             for i in range(n):
                 t = i / (n - 1); w = extraWeight(P, x, t, ex)
                 if i:
-                    th += 2 * math.pi * four(x, 'd', t) * 4 / (n - 1) * w   # dN turns per quarter of the lock
+                    dth = 2 * math.pi * four(x, 'd', t) * 4 / (n - 1) * w   # dN turns per quarter of the lock
+                    th += dth
+                    if not direct:
+                        t0 = (i - 1) / (n - 1); lo = max(t0, start)
+                        if lo < t:
+                            if has_share:
+                                span = ev.integral(lo, t)
+                                # fork.32: a full turn increment stays bit-identical to direct despite Simpson roundoff.
+                                full = amount == 1 and lo == t0 and abs(span - (t - t0)) <= math.ulp(t - t0)
+                                tw += dth if full else dth * amount * span / (t - t0)
+                            else:
+                                tw += dth * (t - lo) / (t - t0) * amount
                 f = G[i]; R = four(x, 'r', t) * fac[i] * w * rootIn(t)
                 if G is not F:
                     off[i].addScaledVector(G[i].p.clone().sub(F[i].p), w)
                 off[i].addScaledVector(f.N, R * js_cos(th)).addScaledVector(f.B, R * js_sin(th))
-                twist[i] += (th if follow else 0) + spin * w
+                if direct:
+                    twist[i] += (th if follow else 0) + spin * w
+                else:
+                    twist[i] += tw + spin * w
                 thick[i] *= 1 + (tk - 1) * w
         if x.kind == 'thick' and x.mask is not None:                # painted weights: −1 thinner (to a point) … +1 twice as thick
             for i in range(n):
@@ -405,6 +462,10 @@ def thinCrowded(P, it, x, Q, thick, ex):
     for i in range(1, n):
         L.append(L[i - 1] + Q[i].distanceTo(Q[i - 1]))
     p = it.p; R = [tubeRadius(p, i / (n - 1)) * thick[i] for i in range(n)]
+    ev = TA.evaluator(P.items.get(it.src), p)                       # fork.32: test the actual radii for crowding
+    if ev is not None:
+        for i in range(n):
+            R[i] *= ev(i / (n - 1))[0]
     step = max(1, n // 400); f = [1] * n; k = clamp(x.p.get('thin'), 0, 1)
     X = [q.x for q in Q]; Y = [q.y for q in Q]; Z = [q.z for q in Q]
     js = range(0, n, step)
@@ -437,20 +498,33 @@ def thinCrowded(P, it, x, Q, thick, ex):
 MEMO_EXTRAS = [True]                                                # (tools/sim_c47_shots.py times the profile editor with it off and on)
 
 
-def _extras_frames(P, it, c, ex, NR):
+def _extras_frames(P, it, c, ex, NR, ev=None):
     """sweepFrames + applyExtras of tubeRings, kept per modifier and ring count while everything they read stays the
     same (ours, lot 4.7b: the profile editor's drag rebuilt them on every move — ~150 ms with curls — though a profile
     reads neither): the curve's samples (the list itself), the modifier's settings, every active extra's kind,
     settings, weights and eye, the scene's centre and scale. The same objects come back; tubeRings only reads them."""
     import json
-    key = (json.dumps(it.p, sort_keys=True, default=str), P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale,
+    # fork.32: tilt never changes the frames. Only crowding reads size, only a following curl reads share.
+    p = it.p; sizes = shares = None
+    if TA.KEY in p:
+        p = {k: v for k, v in p.items() if k != TA.KEY}
+        thin = any(x.kind == 'curl' and _gt0(x.p.get('thin')) for x in ex)
+        follow = any(x.kind == 'curl' and curlTwist(x.p)[0] > 0 for x in ex)
+        known = TA.knots(c, it.p) if thin or follow else None
+        if known:
+            closed, rows_s, _, rows_f = known
+            if thin and rows_s:
+                sizes = closed, rows_s
+            if follow and rows_f:
+                shares = closed, rows_f
+    key = (json.dumps(p, sort_keys=True, default=str), sizes, shares, P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale,
            tuple((x.id, x.kind, json.dumps(x.p, sort_keys=True, default=str), tuple(x.mask) if x.mask is not None else None) for x in ex))
     memo = P._memo.setdefault('extras_frames', {})
     e = memo.get((it.id, NR))
     if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
         return e[2]
     F = sweepFrames(P, c, extraRings(it, ex, NR))
-    out = applyExtras(P, it, ex, F)
+    out = applyExtras(P, it, ex, F, ev)
     memo[(it.id, NR)] = (c.samples, key, out)
     if len(memo) > 64:
         memo.pop(next(iter(memo)))
@@ -462,25 +536,63 @@ def tubeRings(P, it, c, NR):
     the arc length), as Vec3. With Extra modifiers (Noise, Curls; Mask limits them) the centre line is displaced and the
     profile twisted / scaled first; the profile is then carried along the displaced line. More rings are used when the
     lock curls or waves a lot (extraRings). it.cl keeps the (displaced) centre line — the mask brush paints along it."""
+    return _rings(P, it, c, NR, None)                               # fork.32
+
+
+def ringsAt(P, it, c, ts, NR=TUBE_NR):
+    """fork.32: sample the profile at the requested arc fractions without replacing the brush's centre line."""
+    return _rings(P, it, c, NR, ts)
+
+
+def _rings(P, it, c, NR, ts):
     p = it.p
+    ev = TA.evaluator(c, p)                                        # fork.32
     ex = activeExtras(P, it)
     twist = None; thick = None
     if ex:
-        F, twist, thick = _extras_frames(P, it, c, ex, NR)
+        F, twist, thick = _extras_frames(P, it, c, ex, NR, ev)
     else:
         F = sweepFrames(P, c, NR)
-    it.cl = [f.p for f in F]
-    n1 = len(F)
     rot0 = _num(p, 'rot0'); rot1 = _num(p, 'rot1'); rot2 = _num(p, 'rot2')
-    out = []
-    for i, f in enumerate(F):
-        t = i / (n1 - 1)
-        r = tubeRadius(p, t) * (thick[i] if thick is not None else 1)
-        a = degToRad(tri(rot0, rot1, rot2, t)) + (twist[i] if twist is not None else 0)
+
+    def ring(t, center, N, B, turn, size):
+        r = tubeRadius(p, t) * size
+        a = degToRad(tri(rot0, rot1, rot2, t)) + turn
+        if ev is not None:                                         # fork.32
+            s, d, _ = ev(t)
+            r *= s; a += degToRad(d)
         ca = js_cos(a); sa = js_sin(a)
-        n = f.N.clone().multiplyScalar(ca).addScaledVector(f.B, sa)
-        b = f.B.clone().multiplyScalar(ca).addScaledVector(f.N, -sa)
-        out.append([f.p.clone().addScaledVector(b, x * r).addScaledVector(n, y * r) for x, y in profAt(it, t)])
+        n = N.clone().multiplyScalar(ca).addScaledVector(B, sa)
+        b = B.clone().multiplyScalar(ca).addScaledVector(N, -sa)
+        return [center.clone().addScaledVector(b, x * r).addScaledVector(n, y * r) for x, y in profAt(it, t)]
+
+    last = len(F) - 1
+    if ts is None:
+        it.cl = [f.p for f in F]
+        return [ring(i / last, f.p, f.N, f.B, twist[i] if twist is not None else 0, thick[i] if thick is not None else 1)
+                for i, f in enumerate(F)]
+    # Interpolate the frame, never the rotated corners (a whole turn can fit between frames).
+    out = []
+    for t in ts:
+        t = clamp(t, 0, 1); z = t * last
+        i = math.floor(z); u = z - i; f = F[i]
+        center, N, B = f.p, f.N, f.B
+        turn = twist[i] if twist is not None else 0
+        size = thick[i] if thick is not None else 1
+        if u:
+            g = F[i + 1]
+            center = center.clone().lerp(g.p, u)
+            N = N.clone().lerp(g.N, u).normalize()
+            B = _perp(B.clone().lerp(g.B, u), N)
+            if N.lengthSq() < 1e-20 or B.lengthSq() < 1e-20:        # opposite frames at a fold
+                near = f if u < 0.5 else g
+                N, B = near.N, near.B
+            else:
+                B.normalize()
+            if twist is not None:
+                turn += (twist[i + 1] - turn) * u
+                size += (thick[i + 1] - size) * u
+        out.append(ring(t, center, N, B, turn, size))
     return out
 
 
@@ -1016,10 +1128,9 @@ def convertTube(P, it):
     n = len(it.profile or [])
     if n < 3:                                                       # (ours: a profile of a file; with none nothing was made and the modifier and its curve went)
         return None, 'The profile needs at least 3 points'
-    rings = tubeRings(P, it, c, CONVERT_NR)
-    NR = len(rings)
     tot = js_or(c.arc[len(c.arc) - 1], 1)
     fr = [c.arc[min(k * 24, len(c.arc) - 1)] / tot for k in range(len(c.anchors))]
+    anc = fr                                                       # fork.32: the even grid below can miss the anchors
     while len(fr) < 6:
         nx = [fr[0]]
         for k in range(1, len(fr)):
@@ -1034,10 +1145,17 @@ def convertTube(P, it):
         need = js_min(160, _js_ceil(s) + 4)
         if need > len(fr):
             fr = [k / (need - 1) for k in range(need)]
+    ev = TA.evaluator(c, it.p)                                     # fork.32
+    if ev is not None:
+        fr = TA.sections(fr, anc, ev)
     if truthy(it.p.get('collapse')):
         ts = 1 - clamp(nullish(it.p.get('tipLen'), 0.25), 0.01, 1)
         if all(abs(f - ts) > 0.04 for f in fr):
             fr.append(ts); fr.sort()
+
+    # fork.32: evaluate every section once, including narrow changes between the even rings.
+    rings = ringsAt(P, it, c, fr, CONVERT_NR) if ev is not None else tubeRings(P, it, c, CONVERT_NR)
+    NR = len(rings)
 
     def edgeAt(j, f):
         x = clamp(f, 0, 1) * (NR - 1); i = min(math.floor(x), NR - 2)
@@ -1077,7 +1195,7 @@ def convertTube(P, it):
         for j in range(n):
             if A[j][k] is not None:
                 continue
-            run = gluedRun(pr, j); a = newAnchor(P, edgeAt(j, f))
+            run = gluedRun(pr, j); a = newAnchor(P, rings[k][j] if ev is not None else edgeAt(j, f))   # fork.32
             a.sec = k                                               # cross-section k (lockSecs)
             for i in run:
                 A[i][k] = a

@@ -1351,6 +1351,7 @@ def _tube_key(P, t):
     """what rebuildTube reads: the modifier's settings and profiles, its curve's samples, the head's center and scale;
     4.7b: the settings its lock gets on Convert (the loops of the preview: TB.tubeRows)"""
     from ..core import tube as TB
+    from ..core import tubeanchor as TA
     c = P.items.get(t.src)
     xs = [(x.id, json.dumps(getattr(x, 'p', None), sort_keys=True, default=str), x.visible, json.dumps(getattr(x, 'mask', None), default=str))
           for x in P.of_type('xmod') if getattr(x, 'tube', None) == t.id]   # (its Extras: tubeRings reads them, 4.7)
@@ -1358,6 +1359,8 @@ def _tube_key(P, t):
              json.dumps(TB.tubeConv(P, t), sort_keys=True, default=str),   # (4.7b item 4: the loops follow the group's settings and the project's step)
              (c.sample_key if c.sample_key is not None else tuple((s.p.x, s.p.y, s.p.z) for s in c.samples)) if c is not None else None,
              len(c.samples) if c is not None else 0, P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale)
+    if TA.KEY in t.p:                                               # fork.32: anchor ids may change without a change of samples
+        whole += (TA.knots(c, t.p),)
     return _stamp(whole)
 
 
@@ -1369,7 +1372,9 @@ def _tube_rows_mesh(P, t, m):
     fs = TB.tubeRows(P, t)
     if not fs or len(fs) < 2:
         return {'pos': m.pos, 'faces': m.faces, 'n': m.n, 'colors': m.colors, 'rows': len(m.rings), 'nr': len(m.rings), 'fs': None}
-    rings = TB.rowRings(m.rings, fs); n = m.n
+    # fork.32: a sharp change at an anchor can fall between the display rings.
+    rings = TB.ringsAt(P, t, P.items[t.src], fs) if 'k' in t.p else TB.rowRings(m.rings, fs)
+    n = m.n
     faces = []
     for i in range(len(rings) - 1):
         for j in range(n):

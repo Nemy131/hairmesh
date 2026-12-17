@@ -21,6 +21,7 @@ that only pass through the other lock are first welded over the overlap (their a
 import copy
 import math
 
+from . import tubeanchor as TA
 from .convert import lockGrid, lockGroups, lockQuery
 from .curves import markAnchorsDirty, rebuildCurve
 from .edit import addItem, deleteItem, makeCurve, newAnchor
@@ -171,7 +172,7 @@ def weldBand(P, a, b, ta, tb):
     ln = ((ta[1] - ta[0]) * la + (tb[1] - tb[0]) * lb) / 2; gap = (js_div(la, len(a.anchors) - 1) + js_div(lb, len(b.anchors) - 1)) / 2
     K = js_max(1, js_round(ln / js_max(gap, 1e-9)))
     common = []
-    old = [*a.anchors, *b.anchors]
+    original = [*a.anchors, *b.anchors]
     for i in range(int(K) + 1 if K == K else 0):                    # (K NaN: `i <= K` is false at once)
         s = i / K
         p = pointOnCurve(a, ta[0] + (ta[1] - ta[0]) * s).add(pointOnCurve(b, tb[0] + (tb[1] - tb[0]) * s)).multiplyScalar(0.5)
@@ -184,13 +185,16 @@ def weldBand(P, a, b, ta, tb):
             return js_div(c.arc[min(k * 24, len(c.arc) - 1)], L)
         before = [x for k, x in enumerate(c.anchors) if fr(k) < t[0] - m]
         after = [x for k, x in enumerate(c.anchors) if fr(k) > t[1] + m]
+        TA.bake(P, c)                                               # fork.32: keep the old arc's values outside the band
+        old = list(c.anchors)
         c.anchors = [*before, *common, *after]
+        TA.carry(P, c, old)
         for iid in list(c.ovr):
             if not any(x.id == iid for x in c.anchors):
                 del c.ovr[iid]
     swap(a, ta); swap(b, tb)
     used = {id(x) for c in P.curves() for x in c.anchors}
-    for x in old:
+    for x in original:
         if id(x) not in used:
             P.anchors.pop(x.id, None)
     from .patches import fixPatches                                 # fork.14: drop patches whose corner anchors were replaced
@@ -352,7 +356,9 @@ def weldRejoins(P, cs, tol):
                     for c in P.curves():
                         x = index_of(c.anchors, h['a'])
                         if x >= 0 and c is not X:
+                            TA.bake(P, c)                           # fork.32: projecting the mids onto X changes the other curve's arc too
                             c.anchors[x] = a; c.ovr.pop(h['a'].id, None); c.dirty = True
+                            TA.rename(P, c, {h['a'].id: a.id})      # fork.32
                     if not any(index_of(c.anchors, h['a']) >= 0 for c in P.curves()):
                         P.anchors.pop(h['a'].id, None)
                     amap[h['a'].id] = a.id

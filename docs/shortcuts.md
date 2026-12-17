@@ -55,6 +55,8 @@ The Action column is the name in the list of shortcuts in the preferences.
 | G | Select, something of HairMesh selected | HairMesh Move Selection | Move the HairMesh selection — anchors, or the curves, walls and groups selected: follows the mouse on the view plane |
 | R | Select, something of HairMesh selected | HairMesh Rotate Selection | Turn the HairMesh selection about the median point of the selected anchors, or the center of the selected items: the angle about it on the screen |
 | S | Select, something of HairMesh selected | HairMesh Scale Selection | Scale the HairMesh selection about the median point of the selected anchors, or the center of the selected items: the distance to it on the screen |
+| Alt+S | Select, something of HairMesh selected | HairMesh Profile Thickness | Multiply the thickness of visible Profile modifiers at the selected anchors |
+| Ctrl+T | Select, something of HairMesh selected | HairMesh Profile Tilt | Turn the profile around the curve at the selected anchors |
 | E | Select, an end anchor of a curve selected | HairMesh Extrude Curve | Extrude the curve from the selected end anchor: a new anchor on the first or the last anchor follows the mouse as with G |
 | E | Select, a wall or its two curves selected (no anchor) | HairMesh Extrude Wall | Thicken the lock of the selected wall: its two curves are copied, the copies follow the mouse along the wall's normal and the walls that close the volume are made |
 | W | Something of HairMesh selected | HairMesh Move Gizmo | Show the Move gizmo on the selection — anchors, curves, walls or a group |
@@ -166,6 +168,21 @@ an end attached to a curve through another slide candidate. If none can slide, t
 | Digits | Type a Value |
 | Ctrl | Snap |
 | Shift | Precision |
+
+### Profile Thickness and Tilt (Alt+S, Ctrl+T)
+
+With no anchors selected, a curve, Profile modifier or Extra targets the whole lock. A group targets all its
+curves, including those in its subgroups. The header shows the factor or angle and the number of anchors.
+
+| Key | Action |
+|---|---|
+| Move | Move away from the selection center to thicken, or around it to turn. Start near the center and drag right to thicken or turn |
+| Digits / point | Type a factor (Alt+S) or degrees (Ctrl+T). Minus changes the sign of the tilt. Backspace removes the last character |
+| Ctrl | Snap in steps of 0.1 or 5°. After Ctrl+T, release Ctrl and press it again to snap |
+| Shift | Move at a tenth of the speed |
+| MMB / wheel | Navigate the view and continue from the current value |
+| LMB / Enter / Numpad Enter | Confirm |
+| RMB / Esc | Cancel |
 
 ### Gizmo handles
 

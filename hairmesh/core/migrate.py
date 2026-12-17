@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from . import groups as G
+from . import tubeanchor as TA
 from .hairmesh_io import anchor_from_dict, fit_to_hair, item_from_dict
 from .headobj import float32, parseOBJ
 from .js import js_div, js_num_str, to_precision_number, truthy
@@ -263,6 +264,14 @@ def _migrate(proj, P, name, wrap, fit):
         if t == 'surface':
             o['a'] = R(o.get('a')); o['b'] = R(o.get('b'))
         if t == 'tube':
+            p = o.get('p')
+            if isinstance(p, dict) and TA.KEY in p:
+                # fork.32: source and destination ids can overlap. Map only the curve's own anchors, without scaling.
+                table = p[TA.KEY] if isinstance(p[TA.KEY], dict) else {}
+                mapped = {str(RA(a)): table[str(a)] for a in (byId.get(o.get('src')) or {}).get('anchors', ()) if str(a) in table}
+                o['p'] = {key: v for key, v in p.items() if key != TA.KEY}
+                if mapped:
+                    o['p'] = {**o['p'], TA.KEY: mapped}
             o['src'] = R(o.get('src'))
         if t == 'xmod':
             o['tube'] = R(o.get('tube'))
