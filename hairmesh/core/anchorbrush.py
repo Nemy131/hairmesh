@@ -25,6 +25,7 @@ from .vec3 import V3, Vec3
 
 SCREEN = 'screen'
 SURFACE = 'surface'                                                 # S.brushMode (701, 9006-9007)
+SELECTED = 'SELECTED'                                               # fork.34: Select's Ctrl+Shift handle brush, not an Affect item
 NEAR_PX = 14                                                        # brushCenter3D's near(14): the curve under the cursor (6092)
 SMOOTH_SHARE = 0.15                                                 # smoothStep: w * 0.15 (6114)
 STROKE_PX = 250                                                     # the inflate's pixels per 100 % (5948)
@@ -162,13 +163,18 @@ def limitAnchors(P, limit, sel_items, sel_anchors, anchor_list):
     GROUP and ANCHORS give [] when nothing fits (they never fall back to every anchor). 'ALL' (fork.13, the owner's
     request): the selection is ignored, every anchor of `anchor_list` moves but a NURBS disc's ring anchors (as
     brushAnchors with nothing selected); `anchor_list` is what the viewport shows, so a curve a group's Auto mode hides
-    stays out"""
+    stays out. SELECTED gives only the selection's anchors, never the fallback to every anchor."""
     if limit == 'ALL':                                              # fork.13: every anchor shown, whatever is selected
         ring = _ringAnchors(P)
         return [a for a in anchor_list if a not in ring]
     if limit == 'ANCHORS':
         asel = set(sel_anchors)
         return [a for a in anchor_list if a.id in asel]
+    if limit == SELECTED:
+        if not sel_anchors and not any(it.type in ('curve', 'surface') or getattr(it, 'kind', None) == 'disc'
+                                       for it in (P.items.get(i) for i in sel_items) if it is not None):
+            return []
+        return selectionAnchors(P, sel_items, sel_anchors, anchor_list)
     if limit != 'GROUP':
         return selectionAnchors(P, sel_items, sel_anchors, anchor_list)
     groups = {}; loose = []

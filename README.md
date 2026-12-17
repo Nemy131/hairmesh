@@ -44,6 +44,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   circle while the anchors stay put. The opposite handle stays in line. Mirror and Affect work as for Anchors.
   Hold **Ctrl+Shift** to preview the tips and drag with LMB to brush handles for one stroke without
   changing the Brush row (fork.28).
+- **Select: Handle Brush** (fork.34) lets you hold **Ctrl+Shift** in Select to preview the selection's Bezier
+  handles. Drag with LMB to brush just their tips under the circle. Anchors and the selection stay in place.
+  With nothing selected, the same drag paints the selection.
 - **[Handles Follow](docs/tools.md#handles-follow)** (fork.28) keeps arcs smooth when you brush **Anchors**,
   drag in **Select**, use the **Move gizmo** or press **G**. Frozen handles turn and stretch on moved
   anchors and their neighbours. Moving a whole curve preserves its shape. An anchor usually keeps its
