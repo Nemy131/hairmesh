@@ -59,6 +59,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   In fork.31 the editor fits the available viewport space. Use **Ctrl+Wheel** to resize it, drag **Move**
   to reposition it or press **Home** to reset both. Start a box or brush stroke outside a frame without
   closing the editor. Press **Enter** or click **×** to finish.
+- **[Drag in the Outliner](docs/tools.md#drag-rows-onto-a-group)** (fork.30): drag a curve, wall, modifier or group onto
+  a group row to move it there, or onto the project row for the root level. It works in the **O** pop-up and the sidebar.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.

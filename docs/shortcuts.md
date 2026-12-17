@@ -82,6 +82,16 @@ Over the viewport and the sidebar (N):
 |---|---|---|---|
 | F2 | Any sub-tool | Rename HairMesh Item | Rename the selected item: F2 in the viewport and over the N panel while the tool is active, a double click on its name in the outliner, the name field of the outliner's bar |
 
+Over the names in the [HairMesh Outliner](tools.md#the-hairmesh-outliner-o), in the pop-up and the sidebar:
+
+| Key | When | Action | What it does |
+|---|---|---|---|
+| LMB | A name | Select HairMesh Item | Select the item: Shift adds or takes out, Ctrl on a group selects what is inside it |
+| LMB Double-Click | A name | Rename HairMesh Item | Rename the item |
+| LMB Drag | A name | Move HairMesh Items | Drop it on a group row to move it into the group, on the project row for the root level. A selected row takes the whole selection |
+| Wheel | During the drag | Scroll | Scroll the list |
+| Esc / RMB | During the drag | Cancel | Leave everything where it was |
+
 ## Sub-tools
 
 These keys switch sub-tools directly, without opening a pie. In the Q pie each sub-tool has a direction instead, and the numpad number the pie shows beside it ([Tools](tools.md#switching-sub-tools)).
