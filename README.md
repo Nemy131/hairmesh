@@ -53,6 +53,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   the Brush panel and **Handles Follow** under **Drag on Head** in the Viewport tab control the same
   option, on by default. Turn it off to keep the original handle directions and lengths.
   **F9** changes just that gizmo or G move. Rotate, Scale, Align, Position fields and Extrude are unchanged.
+- **[Profile editor](docs/tools.md#profile-editor)** (fork.29) lets you drag a box across Start, Middle and End
+  and use **G**, **R** or **S** to move, rotate or scale the selected points. Press **M** to brush or smooth
+  a single frame. The same tools work on the Profile page before you apply a modifier.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.
