@@ -120,6 +120,67 @@ def ordered_roots(P):
     return sorted(P.roots, key=rank)
 
 
+# ---- Fork (fork.30): drag a row onto a group or the project ----
+NOWHERE = object()                                                  # None already means the root level
+
+
+def can_drop(P, ids, gid):
+    """whether the items can go into the group `gid` (None: the root level): what moveItems (12476) moves — not the head
+    nor the target itself, no group inside itself — and at least one of them is not there already"""
+    ids = [i for i in ids if i != gid and i in P.items and P.items[i].type != 'head']
+    if gid is not None and any(G.isDescendant(P, gid, i) for i in ids):
+        return False
+    return any(P.items[i].parent != gid for i in ids)
+
+
+def drag_ids(P, sel_items, pressed):
+    """A selected row takes the selection in pick order, just as Cut does."""
+    if pressed not in P.items or P.items[pressed].type == 'head':
+        return []
+    if pressed not in sel_items:
+        return [pressed]
+    return [i for i in sel_items if i in P.items and P.items[i].type != 'head']
+
+
+def drag_texts(P, ids, target):
+    """The bar, longest first. Count the same walls and curves as Paste, skipping the target itself as moveItems does."""
+    if target is NOWHERE:
+        end, short = ': pick a group', 'Pick a group'
+    else:
+        zone = 'root' if target is None else 'into'
+        ids = [i for i in G.itemsToMoveTogether(P, ids, target, zone) if i != target and P.items[i].type != 'head']
+        where = 'the root level' if target is None else P.items[target].name
+        end, short = f' to {where}', f'To {where}'
+    texts = [short]
+    if ids:
+        more = f' + {len(ids) - 1} more' if len(ids) > 1 else ''
+        texts.append(f'Move {P.items[ids[0]].name}{more}{end}')
+        if more:
+            texts.append(f'Move {len(ids)} items{end}')
+    return sorted(texts, key=len, reverse=True)
+
+
+class Slots:
+    """Keep the same button for an item through redraws, filtering and folding. Reuse a dead item's only when full."""
+
+    def __init__(self, size):
+        self.items = [None] * size
+        self._slots = {}
+
+    def slot(self, iid, alive):
+        if iid in self._slots:
+            return self._slots[iid]
+        n = len(self._slots)
+        if n == len(self.items):
+            n = next((k for k, old in enumerate(self.items) if old not in alive), None)
+            if n is None:
+                return None
+            del self._slots[self.items[n]]
+        self.items[n] = iid
+        self._slots[iid] = n
+        return n
+
+
 # ---- Move Up / Move Down (ours, lot 1.3b: the original reorders by dragging a row, moveItems 12476 with 'before' /
 # 'after', 12451; here a button and a pie item move the selection one row) ----
 STEP_NONE = 'Select an item in the HairMesh Outliner'
