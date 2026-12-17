@@ -2,7 +2,7 @@
 
 ## 1.2.0+fork.31 (unofficial fork, github.com/Nemy131/hairmesh)
 
-These changes build on fork.29 and were checked only in Blender 5.3.0.
+These changes build on fork.30 and were checked only in Blender 5.3.0.
 
 - **Edit Profile** and **Edit Profiles** fit the available viewport space. **Ctrl+Wheel** resizes the frames,
   **Move** repositions the window and **Home** restores the automatic layout. Both editors remember the
@@ -14,6 +14,21 @@ These changes build on fork.29 and were checked only in Blender 5.3.0.
 - Opening the editor from the HairMesh pop-up closes the pop-up, which used to stay open over the frames.
 - Opening the editor from the sidebar now aligns clicks with the drawn points. In a split or quad view,
   the frames appear only in the view where you opened them.
+
+## 1.2.0+fork.30 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.29 and were checked only in Blender 5.3.0.
+
+- **Drag rows in the HairMesh Outliner.** Drag the name of a curve, wall, modifier or group onto a group row to
+  move it into that group, or onto the project row at the top for the root level. It works in the **O** pop-up and in
+  the sidebar (N). Dragging a selected row takes the whole selection. Any other row leaves the selection behind.
+  - While you drag, the bar over the list and the status bar say what moves and where. Rows that can take it are raised
+    and the one under the pointer is blue. The wheel scrolls. **Esc** or a right click cancels.
+  - The result is the same as **Cut** and **Paste**: walls go with their curves and the live meshes and collections
+    follow. A drop is one undo step and leaves what you cut on the clipboard.
+  - Clicks, **Shift** and **Ctrl** clicks and the double click to rename work as before. Names take four more pixels at 100% scale.
+  - A drag stays in the list it started in. Scroll with the wheel. The list doesn't scroll at its edges, and a closed
+    group opens only after the drop.
 
 ## 1.2.0+fork.29 (unofficial fork, github.com/Nemy131/hairmesh)
 
