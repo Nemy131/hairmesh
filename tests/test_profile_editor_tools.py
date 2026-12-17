@@ -3,6 +3,7 @@
 from copy import deepcopy
 import math
 from pathlib import Path
+import struct
 import sys
 import unittest
 
@@ -14,6 +15,113 @@ from hairmesh.core import profedit as PE
 
 def all_points(Ps, glue=True):
     return PE.transform_start(Ps, [(k, i) for k, pts in enumerate(Ps) for i in range(len(pts))], glue)
+
+
+class ProfileWindow(unittest.TestCase):
+    def test_intersections(self):
+        view = (100, 200, 1100, 900)
+        strips = [((80, 0, 170, 1000), 'LEFT'), ((100, 200, 140, 900), 'LEFT'),
+                  ((900, 200, 1300, 900), 'RIGHT'), ((0, 850, 1200, 890), 'TOP'),
+                  ((0, 890, 1200, 900), 'TOP'), ((0, 190, 1200, 270), 'BOTTOM')]
+        self.assertEqual(PE.free_rect(view, strips), (70, 70, 800, 650))
+        # Overlap off, a strip on the other quarter, and collapsed strips.
+        self.assertEqual(PE.free_rect(view, [((0, 0, 100, 900), 'LEFT'), ((100, 900, 500, 1050), 'RIGHT'),
+                                             ((100, 200, 101, 900), 'LEFT'), ((100, 200, 1100, 201), 'BOTTOM')]),
+                         (0, 0, 1000, 700))
+        self.assertEqual(PE.free_rect(view, [((100, 200, 330, 900), None), ((1030, 200, 1100, 900), None)]),
+                         (230, 0, 930, 700))
+        covered = PE.free_rect(view, [((0, 0, 1200, 1100), 'LEFT')])
+        self.assertIsNone(PE.window_layout(covered, 1, 1))
+
+    def test_auto(self):
+        w = PE.window_layout((10, 20, 2540, 1818), 3, 1.79)
+        self.assertAlmostEqual(w.s, (2530 * 0.9 - 28 * 1.79) / (3 * 238))
+        self.assertAlmostEqual(w.rect[0], 10 + 0.05 * 2530)
+        self.assertAlmostEqual(w.rect[1], 20 + 48 * 1.79)
+        self.assertAlmostEqual(w.boxes[1][0] - w.boxes[0][0] - w.boxes[0][2], 14 * 1.79)
+        self.assertAlmostEqual(w.close[2], w.rect[2])
+        self.assertAlmostEqual(w.close[2] - w.close[0], 20 * 1.79)
+        self.assertAlmostEqual(w.move[2] - w.move[0], 52 * 1.79)
+        self.assertAlmostEqual(w.move[1], w.boxes[-1][1])
+        panel = PE.window_layout(w.free, 1, 1.79)
+        self.assertAlmostEqual(panel.s, 1798 * 0.45 / 188)
+        self.assertEqual(panel.s, panel.auto)
+        self.assertAlmostEqual(panel.s_max, (1798 - 20 * 1.79) / 188)
+
+    def test_tiny(self):
+        w = PE.window_layout((0, 0, 360, 450), 3, 1.5)
+        self.assertLess(w.s, 0.6 * 1.5)
+        self.assertEqual(w.s_min, w.s_max)
+        self.assertAlmostEqual(w.s, (360 - 42) / 714)
+        self.assertIsNone(PE.wheel_size(w, True))
+        for free in ((0, 0, 200, 600), (0, 0, 1200, 65), (50, 0, 10, 300), (0, 0, math.inf, 500)):
+            self.assertIsNone(PE.window_layout(free, 3, 1.5))
+        for ui in (math.nan, math.inf, 0, -1):
+            self.assertIsNone(PE.window_layout(w.free, 1, ui))
+        self.assertIsNone(PE.window_layout(w.free, 0, 1))
+
+    def test_positions_and_zoom(self):
+        for n in (1, 3):
+            for ui in (1, 1.5, 1.8):
+                for size in (0.01, 1, 1.1, 5):
+                    for u, v in ((0, 0), (1, 1), (0, 1), (1, 0)):
+                        w = PE.window_layout((25, 10, 1575, 910), n, ui, (size, u, v))
+                        self.assertAlmostEqual(w.rect[2 * u], w.free[2 * u])
+                        self.assertAlmostEqual(w.rect[1 + 2 * v], w.free[1 + 2 * v])
+                        for x, y, width, height in w.boxes:
+                            self.assertGreaterEqual(min(x - 25, y - height - 10, 1575 - x - width, 910 - y), -1e-9)
+                            for fx, fy in ((0, 0), (238, 188), (-8.5, 205), (250, -10)):
+                                a, b = PE.region_to_frame((x, y, width, height),
+                                                          *PE.frame_to_region((x, y, width, height), fx, fy))
+                                self.assertAlmostEqual(a, fx)
+                                self.assertAlmostEqual(b, fy)
+
+    def test_drag_and_limits(self):
+        free = (30, 20, 1130, 920)
+        w = PE.window_layout(free, 3, 1)
+        self.assertAlmostEqual(PE.wheel_size(w, True), 1.1)
+        self.assertAlmostEqual(PE.wheel_size(w, False), 1 / 1.1)
+        moved = PE.window_layout(free, 3, 1, xy=(w.rect[0], w.rect[1]))
+        self.assertAlmostEqual(moved.uv[0], 0.5)
+        self.assertAlmostEqual(moved.uv[1], 48 / (900 - 188 * w.s - 20))
+        high = PE.window_layout(free, 3, 1, (4, -1, 0.3), (2000, 2000))
+        self.assertEqual(high.uv, (-1, 1))
+        self.assertEqual(high.s, high.s_max)
+        self.assertIsNone(PE.wheel_size(high, True))
+        self.assertAlmostEqual(PE.wheel_size(high, False) * high.auto, high.s / 1.1)
+        tall = PE.window_layout((30, 20, 1430, 920), 1, 1, (4, 0.7, 0.2), (-100, -100))
+        self.assertEqual(tall.uv, (0, 0.2))
+        low = PE.window_layout(free, 3, 1, (0.001, 1, 0))
+        self.assertEqual(low.s, 0.6)
+        self.assertIsNone(PE.wheel_size(low, False))
+        self.assertAlmostEqual(PE.wheel_size(low, True) * low.auto, 0.66)
+
+    def test_stored_in_single_precision(self):
+        free = (36.0, 0, 1280.0, 762.0)
+        for ui in (1, 1.1, 1.5, 1.79):
+            w = PE.window_layout(free, 1, ui)
+            size = struct.unpack('f', struct.pack('f', w.s_max / w.auto))[0] * (1 - 1e-7)
+            full = PE.window_layout(free, 1, ui, (size, -1, -1))
+            self.assertIsNone(PE.wheel_size(full, True))
+            moved = PE.window_layout(free, 1, ui, (size, -1, -1), (full.rect[0] + 40, full.rect[1] + 30))
+            self.assertEqual(moved.uv[1], -1)                       # the full axis stays automatic
+            self.assertGreater(moved.uv[0], 0.5)
+
+    def test_bad_settings(self):
+        for bad in (None, '1', math.nan, math.inf, -math.inf, -2):
+            self.assertEqual(PE.window_settings(bad, bad, bad), PE.AUTO_WINDOW)
+        self.assertEqual(PE.window_settings(0, 1.1, 0.6), (1, -1, 0.6))
+        self.assertEqual(PE.window_settings(1.3, 0.8, -0.1), (1.3, 0.8, -1))
+
+    def test_circle(self):
+        boxes = [(10, 110, 100, 100), (124, 110, 100, 100)]
+        self.assertEqual(PE.nearest_frame(boxes, 125, 50, 300), 1)
+        self.assertEqual(PE.nearest_frame(boxes, 117, 50, 7), 0)
+        self.assertEqual(PE.nearest_frame(boxes, 118, 50, 10), 1)
+        self.assertEqual(PE.nearest_frame(boxes, 121, 114, 5), 1)
+        self.assertIsNone(PE.nearest_frame(boxes, 121, 114, 4.99))
+        self.assertIsNone(PE.nearest_frame(boxes, 117, 50, 6))
+        self.assertIsNone(PE.nearest_frame([], 10, 10, 999))
 
 
 class ProfileTools(unittest.TestCase):
