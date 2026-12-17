@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0+fork.29 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.28 and were checked only in Blender 5.3.0.
+
+- In **Edit Profile** and **Edit Profiles**, drag from empty space to box-select points across frames.
+  **Shift** adds points and **Ctrl** subtracts them.
+- **G** moves the selection across frames. **R** and **S** rotate and scale around each frame's selection
+  centre. Glued points stay together. Use **X** or **Y** for an axis, **Ctrl** to snap, **Shift** for
+  precision or type a value.
+- **M** switches to the profile brush. Drag to move points or hold **Shift+Alt** to smooth them.
+  The editor remembers its own radius and hardness. Each changed transform or stroke takes one undo step.
+- If the editor misses a mouse release or another window takes focus, it confirms the drag so far.
+  **Ctrl+drag** separates glued points even when they're selected together.
+
 ## 1.2.0+fork.28 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.27 and were checked only in Blender 5.3.0.

@@ -422,16 +422,43 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 
 ### Profile editor
 
+#### Select
+
 | Key | Action |
 |---|---|
 | LMB | Select |
-| Shift+LMB | Extend |
-| LMB Drag | Move |
-| Shift | Snap |
-| Ctrl | Pull a Glued One Apart |
+| LMB Drag | Move / Box |
+| Shift | Extend / Snap |
+| Ctrl | Subtract / Split |
+| G / R / S | Transform |
+| M | Brush |
 | RMB | Add |
-| Double-Click | Delete |
-| X | Delete Selected |
-| Ctrl+Z | Undo |
-| Ctrl+Shift+Z | Redo |
+| Double-Click / X | Delete |
 | Enter / Esc | Exit |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
+
+#### Move, Rotate, Scale
+
+| Key | Action |
+|---|---|
+| X / Y | Axis (G / S) |
+| Ctrl | Snap |
+| Shift | Precision |
+| 0–9 / . / - / Backspace | Value |
+| LMB / Enter | Confirm |
+| RMB / Esc | Cancel |
+
+#### Brush
+
+| Key | Action |
+|---|---|
+| LMB Drag | Move |
+| Shift+Alt+LMB | Smooth |
+| Ctrl+LMB / [ / ] | Radius |
+| Shift+LMB | Hardness |
+| M / Esc | Select |
+| G / R / S | Transform |
+| RMB | Add |
+| X | Delete |
+| Enter | Exit |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
