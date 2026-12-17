@@ -426,15 +426,18 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 
 | Key | Action |
 |---|---|
-| LMB | Select |
-| LMB Drag | Move / Box |
+| LMB | Select a point or clear selection on empty space inside a frame |
+| LMB Drag | Move points or start a box inside or outside the frames |
 | Shift | Extend / Snap |
 | Ctrl | Subtract / Split |
 | G / R / S | Transform |
 | M | Brush |
-| RMB | Add |
+| RMB | Add inside a frame |
 | Double-Click / X | Delete |
-| Enter / Esc | Exit |
+| Ctrl+Wheel over the editor | Resize frames |
+| Drag Move | Reposition window (Esc or RMB cancels) |
+| Home | Restore automatic size and position |
+| Enter / Esc / × | Exit |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
 
 #### Move, Rotate, Scale
@@ -452,13 +455,16 @@ The wheel sets the columns while the Patch tool runs: zoom with Ctrl+MMB drag or
 
 | Key | Action |
 |---|---|
-| LMB Drag | Move |
-| Shift+Alt+LMB | Smooth |
-| Ctrl+LMB / [ / ] | Radius |
-| Shift+LMB | Hardness |
+| LMB Drag | Move points in the nearest frame the brush touches |
+| Shift+Alt+LMB | Smooth in that frame |
+| Ctrl+LMB / [ / ] | Radius, even outside the frames |
+| Shift+LMB | Hardness, even outside the frames |
 | M / Esc | Select |
 | G / R / S | Transform |
-| RMB | Add |
+| RMB | Add inside a frame |
 | X | Delete |
-| Enter | Exit |
+| Ctrl+Wheel over the editor | Resize frames |
+| Drag Move | Reposition window (Esc or RMB cancels) |
+| Home | Restore automatic size and position |
+| Enter / × | Exit |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |

@@ -56,6 +56,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **[Profile editor](docs/tools.md#profile-editor)** (fork.29) lets you drag a box across Start, Middle and End
   and use **G**, **R** or **S** to move, rotate or scale the selected points. Press **M** to brush or smooth
   a single frame. The same tools work on the Profile page before you apply a modifier.
+  In fork.31 the editor fits the available viewport space. Use **Ctrl+Wheel** to resize it, drag **Move**
+  to reposition it or press **Home** to reset both. Start a box or brush stroke outside a frame without
+  closing the editor. Press **Enter** or click **×** to finish.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.
