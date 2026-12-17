@@ -25,6 +25,7 @@ import math
 from math import hypot
 
 from . import model as M
+from . import tubeanchor as TA
 from .curves import bez, curveHandles, markAnchorsDirty, sampleCurve
 from .edit import addItem, autoHandles, curvesWith, deleteItem, isRingAnchor, makeCurve, newAnchor, newCurveLook, pickHead, removeAnchorFromCurve
 from .geom import polyLen
@@ -111,17 +112,31 @@ def weldInto(P, a, b):
     elif b.man and not a.man and can_edit(P, a):                    # (and the other way: a's curves keep their handles at b)
         freeze(P, a)
     for c in P.curves():
-        ch = False
+        if a not in c.anchors:
+            continue
+        # fork.32: welding within one curve loses a knot. Bake the survivors, but only a written destination wins.
+        shared = b in c.anchors
+        if shared:
+            before = {t: TA.values(t.p) for t in TA.tubesOf(P, c) if TA.KEY in t.p}
+            TA.bake(P, c)
+        for t in TA.tubesOf(P, c):
+            if TA.KEY in t.p:
+                if shared and a.id in before[t]:
+                    dest = before[t].get(b.id, (None,) * 3)
+                    value = TA.values(t.p)[b.id]
+                    t.p = TA.put(t.p, b.id, [x if y is None and x is not None else v for x, y, v in zip(before[t][a.id], dest, value)])
+                t.p = TA.renamed(TA.pruned(c, t.p), {a.id: b.id}); t.dirty = True
         for k in range(len(c.anchors)):
             if c.anchors[k] is a:
-                c.anchors[k] = b; ch = True
+                c.anchors[k] = b
                 o = c.ovr.get(a.id)
                 if o is not None:
                     if b.id not in c.ovr:
                         c.ovr[b.id] = o
                     del c.ovr[a.id]
-        if ch:
-            c.anchors = [x for k, x in enumerate(c.anchors) if k == 0 or c.anchors[k - 1] is not x]
+        c.anchors = [x for k, x in enumerate(c.anchors) if k == 0 or c.anchors[k - 1] is not x]
+        if shared:
+            TA.clean(P, c)
     P.anchors.pop(a.id, None)                                       # no curve uses a any more (the file only holds the anchors curves use)
     from .patches import fixPatches                                 # fork.14: follow anchor a -> b in patch sides
     fixPatches(P, amap={a.id: b.id})
@@ -277,6 +292,7 @@ def unweldAnchor(P, a, sel_items):
     for c in keep:
         n = newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man; made.append(n)
         c.anchors = [n if x is a else x for x in c.anchors]
+        TA.rename(P, c, {a.id: n.id})                               # fork.32
         o = c.ovr.get(a.id)
         if o is not None:
             del c.ovr[a.id]
@@ -377,11 +393,13 @@ def splitAtAnchor(P, J, silent=False):
         return []
     pieces = {}                                                     # curve id -> [first piece id, second piece id]
     for c in cut:
+        TA.bake(P, c)                                               # fork.32: both neighbours still contribute at the cut
         A = c.anchors; i = index_of(A, J); L = c.arc; tot = (L[len(L) - 1] or 1) if L else 1
         cf = clamp(L[min(i * 24, len(L) - 1)] / tot, 1e-6, 1 - 1e-6) if L else i / (len(A) - 1)
         p1 = A[:i + 1]; p2 = A[i:]; firstKeeps = len(p1) >= len(p2)
         n = makeCurve(P, c.parent); n.round = c.round; n.visible = c.visible; n.name = c.name + ' part'
         n.anchors = p2 if firstKeeps else p1; c.anchors = p1 if firstKeeps else p2
+        TA.clean(P, c)                                              # fork.32: rejoining must not resurrect the discarded half's knots
         for aid, o in list(c.ovr.items()):
             if any(x.id == aid for x in n.anchors) and not any(x.id == aid for x in c.anchors):
                 n.ovr[aid] = o; del c.ovr[aid]
@@ -423,9 +441,10 @@ def splitAtAnchor(P, J, silent=False):
                     for h in g.hits:
                         if h.get('c') == b.id:
                             h['c'] = a.id
-            for t in P.tubes():
-                if t.src == b.id:
-                    t.src = a.id
+            if any(x is not y for x, y in zip(a.anchors, b.anchors)):
+                TA.rename(P, b, {}, -1)                             # fork.32: same trunk, opposite direction
+            for t in TA.tubesOf(P, b):
+                t.src = a.id
             P.merged_into[b.id] = a.id                              # 6537: (cutCurves finds the piece that stays)
             deleteItem(P, b.id)
     _dropDuplicateWalls(P)
@@ -604,7 +623,7 @@ def optimizeAnchors(P, cs, only=None):
         for g in G:
             A0 = list(g.anchors); O0 = _cloneOvr(g.ovr); i = index_of(A0, a)
             if keep:
-                removeAnchorFromCurve(P, g, a, True)
+                removeAnchorFromCurve(P, g, a, True, trial=True)    # fork.32: trials change only anchors and handles
             else:
                 del g.anchors[i]; g.ovr.pop(a.id, None)
             r = {'g': g, 'i': i, 'A': list(g.anchors), 'O': _cloneOvr(g.ovr), 'A0': A0, 'O0': O0}
@@ -642,8 +661,11 @@ def optimizeAnchors(P, cs, only=None):
             if best is None:
                 break
             r = trial(best['G'], best['a'], best['keep'])          # apply on the current lists
+            for g in best['G']:                                     # fork.32: trial restored every old list
+                TA.bake(P, g)
             for x in r['res']:
                 x['g'].anchors = x['A']; x['g'].ovr = x['O']; x['g'].dirty = True
+                TA.clean(P, x['g'])
             removed += 1
             i = r['res'][0]['i']
             for k in range(max(0, i - 4), min(len(c.anchors) - 1, i + 3) + 1):

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.0+fork.32 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.31 and were checked only in Blender 5.3.0.
+
+- **Thickness and tilt per anchor.** Select anchors on a curve with a Profile modifier. **Alt+S** multiplies the
+  thickness there and **Ctrl+T** turns the profile around the curve. Drag or type a value. With no anchors
+  selected, a selected curve, modifier or group changes the whole lock.
+  - **Profile at the Anchor** on the anchor sheet shows the values and sets them on every selected anchor.
+    **Reset** there and **Reset All** on the modifier sheet restore the defaults.
+  - Values vary smoothly between anchors. They stay when you insert, delete, weld, split, cut or copy, and the
+    tilt mirrors with Symmetry. **Copy Modifier** carries them to another curve.
+  - **Convert to Curves & Walls** keeps them and adds sections where the profile turns, aiming for at most
+    45 degrees per section and stopping at 160 sections.
+- **Twist the Profile is an amount.** In the Curls it runs from 0 to 100% instead of on or off. **Twist Start** sets
+  where along the lock the turning begins, and **Curl Twist** on the anchor sheet sets the share at each anchor.
+  **Rotation in Spiral** offsets the angle, as before.
+- Hair that uses none of this keeps exactly the same surface. The original app and earlier forks ignore the new
+  values: they show the lock without the changes at the anchors, a partial twist as 100% and its start at the root.
+- Cancelling a right-click insertion after dragging now restores the curve immediately. Previously the dragged
+  shape stayed until the next edit and **Convert to Curves & Walls** used it.
+
 ## 1.2.0+fork.31 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.30 and were checked only in Blender 5.3.0.

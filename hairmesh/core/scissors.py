@@ -29,11 +29,13 @@ on both sides. Selection, undo (commit), toasts and regenConversion are the call
 Line numbers: every one in this module is of 1.0.2 (reference/hair-modeler.clean.html); tools/refcheck.py checks the
 ones beside a name of the original."""
 import math
+import weakref
 from math import hypot
 from functools import cmp_to_key
 from typing import Any
 
 from . import model as M
+from . import tubeanchor as TA
 from .curves import bez, curveHandles, curveSegs, fitHandles, markAnchorsDirty, rebuildCurve, sampleCurve
 from .edit import addItem, curvesWith, deleteItem, hairCurves, makeCurve, nearestOnCurve3, newAnchor, planeHit
 from .js import clamp, index_of, js_max, js_min, js_or, js_round, nullish, to_int32
@@ -58,6 +60,42 @@ def _lerp(x, y, u):
 
 # ======================= insertKeepShape (7528) =======================
 
+_cuts = weakref.WeakKeyDictionary()                                 # fork.32: tube -> cuts since the last rebuild
+
+
+class _CutProfile:
+    # A second de Casteljau split reads the original cubic's parameter, arc and knots, even on a welded neighbour.
+    def __init__(self, c, ev):
+        self.arc = c.arc; self.ev = ev
+        n = len(c.anchors); segments = n - 1 + (c.closed and n > 2)
+        self.fr = None if c.arc and len(c.arc) == segments * 24 + 1 and c.arc[-1] > 0 else TA.fractions(c)
+        self.spans = [(i, 0, 1) for i in range(n - 1)]
+
+    def split(self, k, u):
+        seg, lo, hi = self.spans[k]; v = lo + (hi - lo) * u
+        self.spans[k:k + 1] = [(seg, lo, v), (seg, v, hi)]
+        if self.fr is not None:
+            return self.ev(self.fr[seg] + (self.fr[seg + 1] - self.fr[seg]) * v)
+        arc = self.arc; x = (seg + v) * 24; i = min(int(x), len(arc) - 2)
+        return self.ev((arc[i] + (arc[i + 1] - arc[i]) * (x - i)) / arc[-1])
+
+
+def _cutValues(P, h, k, u):
+    values = []
+    for t in TA.tubesOf(P, h):
+        if TA.KEY not in t.p:
+            continue
+        cut = _cuts.get(t)
+        if cut is None or cut.arc is not h.arc or cut.table is not t.p[TA.KEY] or cut.ids != [x.id for x in h.anchors]:
+            ev = TA.evaluator(h, t.p)
+            if ev is None:
+                continue
+            cut = _CutProfile(h, ev)
+        values.append((t, cut, cut.split(k, u)))
+    TA.bake(P, h)                                                   # only after sampling: pinning a missing anchor can change the cubic
+    return values
+
+
 def insertKeepShape(P, c, seg, u):
     """port of insertKeepShape (hair-modeler.clean.html:7528): a new anchor at Bézier parameter u of segment seg of
     curve c — the shape kept: on every curve running along that segment (a welded trunk) the segment is split by de
@@ -73,11 +111,15 @@ def insertKeepShape(P, c, seg, u):
     for h in users:
         i = index_of(h.anchors, p); j = index_of(h.anchors, q); k = min(i, j)
         plans.append((h, k, curveSegs(P, h)[k], u if i < j else 1 - u, curveHandles(P, h, k), curveHandles(P, h, k + 1)))
-    for h, k, s, uu, H0, H1 in plans:
+    profiles = [_cutValues(P, h, k, uu) for h, k, _, uu, _, _ in plans]   # fork.32: before any anchor list changes
+    for (h, k, s, uu, H0, H1), values in zip(plans, profiles):
         p0, p1, p2, p3 = s
         q0 = _lerp(p0, p1, uu); q1 = _lerp(p1, p2, uu); q2 = _lerp(p2, p3, uu); r0 = _lerp(q0, q1, uu); r1 = _lerp(q1, q2, uu)
         A0 = h.anchors[k]; A1 = h.anchors[k + 1]
         h.anchors.insert(k + 1, a)
+        for t, cut, value in values:
+            t.p = TA.put(t.p, a.id, value); t.dirty = True
+            cut.ids = [x.id for x in h.anchors]; cut.table = t.p[TA.KEY]; _cuts[t] = cut
 
         def put(an, side, v, h=h):
             sm = an.smooth
@@ -271,6 +313,7 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
         a = A[k]; f = fOf(k); o = c.ovr.get(a.id)
         if len(curvesWith(P, a)) > 1:                               # welded to another curve: this one gets its own
             a1 = newAnchor(P, a.pos); a1.smooth = a.smooth; a1.man = a.man; A[k] = a1
+            TA.rename(P, c, {a.id: a1.id})                         # fork.32: only walls move to nb
             if o:
                 del c.ovr[a.id]; c.ovr[a1.id] = _cloneO(o)
             a = a1
@@ -294,6 +337,7 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
         if two:
             moved.add(h.id)
             h.anchors[j] = E2
+            TA.rename(P, h, {E.id: E2.id})                         # fork.32
             if h.closed and j == 0 and h.anchors[-1] is E:
                 h.anchors[-1] = E2
             o = h.ovr.get(E.id)
