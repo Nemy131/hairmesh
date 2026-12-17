@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0+fork.34 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.32 and were checked only in Blender 5.3.0.
+
+- In **Select**, hold **Ctrl+Shift** to see the brush circle and the Bezier handles of selected curves,
+  walls, anchors or a NURBS disc. Release the keys to hide the preview.
+- **LMB drag** brushes only their handle tips under the circle, even if you start on an anchor or another curve.
+  Anchors stay put. Radius, Hardness, Mode and Mirror work as in Brush. **Affect** is ignored and stays unchanged.
+- Release the keys mid-drag and the stroke continues until you release LMB. **Esc** ends the stroke and keeps
+  the edit. Each drag is one **HairMesh Handle Brush** undo step. Select and the selection order stay the same.
+- A click without a drag changes nothing and adds no undo step. With no anchors in the selection,
+  **Ctrl+Shift + LMB drag** still paints the selection. **Ctrl** alone and **Shift** alone work as before.
+
 ## 1.2.0+fork.31 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.30 and were checked only in Blender 5.3.0.

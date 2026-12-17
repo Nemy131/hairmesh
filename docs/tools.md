@@ -74,6 +74,10 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   - Anchors that cannot slide stay put. An anchor also stays put if its neighbour is attached to a curve
     through another slide candidate, including a branch from that candidate. Attached ends still follow their hosts.
   - The header counts the anchors that can slide. If none can, the ordinary drag continues.
+- **Hold Ctrl+Shift** to see the [brush](#brush) circle and the Bezier handles of selected curves, walls,
+  anchors or a NURBS disc (fork.34). **LMB drag** moves only the selected handle tips under the circle.
+  Anchors stay put. The brush uses Radius, Hardness, Mode and Mirror and ignores **Affect** without changing it.
+  If the selection gives no anchors, **Ctrl+Shift + LMB drag** paints the selection as **Ctrl + LMB drag** does.
 - *(Unofficial fork)* **Drag a handle dot** of a selected anchor to edit its Bezier handle. Each selected anchor
   (up to 100) shows a line and a dot towards each neighbouring anchor: white while automatic, orange once edited.
   The handle on the other side stays on one line with the dragged one, keeping its length (3ds Max's Bezier); hold
@@ -337,6 +341,7 @@ of this section is about **Anchors**.
 - **LMB drag:** the anchors under the circle follow, softer toward its rim.
 - Hold **Ctrl+Shift** to preview handles. **Ctrl+Shift + LMB drag** brushes them for one stroke (fork.28).
   You can release the keys mid-drag. The Brush row stays on **Anchors** and **Handles Follow** has no effect on this stroke.
+  **Ctrl+Shift + LMB drag** also works from [Select](#select) on the selected curves (fork.34).
 - **Shift+Alt:** smooth. **Ctrl+Shift+Alt:** inflate the lock. **Ctrl+Alt:** shrink it.
 - **Mode**: **Screen** moves everything inside the circle; **Surface** moves only the hair nearest the touched point.
 - **[** and **]** or **F** change the radius, **Shift+F** the hardness, **Ctrl + right drag** both.

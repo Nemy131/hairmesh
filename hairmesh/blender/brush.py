@@ -75,6 +75,7 @@ BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hard
               (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))
 ANCHOR_BRUSH_KEYS = ((('[', ']'), 'Radius'), (('F',), 'Radius'), (('Shift', 'F'), 'Hardness'), (('Ctrl', 'LMB Drag'), 'Radius'), (('Shift', 'LMB Drag'), 'Hardness'),
                      (('Ctrl', 'RMB Drag'), 'Both'), (('Esc',), 'Exit'))   # (fork.6: the anchor Brush's own drags, core/brush.py anchorDragKey)
+SELECT_HANDLE_KEYS = ((('Ctrl', 'Shift', 'LMB Drag'), 'Drag the Handle Tips'), (('Esc',), 'End the Stroke'), (('Ctrl', 'Shift'), 'Release: Back to Select'))
 RADIAL_KEYS = ((('Ctrl',), 'Snap'), (('Shift',), 'Precision'), (('LMB', 'Enter'), 'Keep It'), (('RMB', 'Esc'), 'Put It Back'))
 MAX_DRAG_KEYS = ((('LMB',), 'Release: Keep It'), (('RMB', 'Esc'), 'Put It Back'))   # (fork: 3ds Max's Shift+Ctrl / Shift+Alt + LMB drag)
 ADJUST_KEYS = {'radius': ((('Move',), 'Set the Radius'), *RADIAL_KEYS),
@@ -420,6 +421,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                                             ('EVEN', 'Even Loops', 'Where an Even Loops works', 5), ('SHELL', 'Proxy Shell', 'The stretch a proxy shell covers', 6)), default='WEIGHT', options={'SKIP_SAVE'})
     weight: EnumProperty(name='Paints', items=[(k, NAMES[k], '', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK', options={'SKIP_SAVE'})
     rib: EnumProperty(name='Section', items=[(k, RIB_NAMES[k], '', i) for i, k in enumerate(RIB_KIND_OF)], default='EXT', options={'SKIP_SAVE'})
+    # fork.34: Select's Ctrl+Shift handle brush, a session while the keys are held
+    temporary: BoolProperty(name='Temporary', default=False, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):
@@ -501,7 +504,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 bp.brush_anchor_mode = 'SURFACE' if P.settings.brushMode == 'surface' else 'SCREEN'
         self.subtool_start = context.scene.hairmesh.subtool
         self.ui = pick.ui_scale(context)
-        self.held = False                                           # Ctrl+Shift preview between strokes
+        self.held = self.temporary                                  # Ctrl+Shift preview between strokes
         self.stroke = None                                          # {'op', 'last', 'changed', 't0'} while LMB is down
         self.adjust = None                                          # F / Shift+F / Ctrl+RMB: {'what', ...}
         self.mouse = None                                           # the circle's centre (region pixels), None off the viewport
@@ -536,6 +539,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             return False
         if self.stroke is not None and 'target' in self.stroke['cache']:
             return self.stroke['cache']['target'] == 'HANDLES'
+        if self.temporary:
+            return True
         return bp.brush_anchor_target == 'HANDLES' or self.held
 
     def _header_handles(self, bp):
@@ -560,7 +565,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         name = {'TIP': 'Density ', 'EVEN': 'Even Loops ', 'SHELL': 'Shell ', 'ANCHOR': ''}.get(k, f'{NAMES.get(k)} ')
         if self._header_handles(props(context)):
             live.header(context.area or self.area, f'HairMesh Handle Brush ({self.values(context)})',
-                        ((('LMB',), 'Drag the Handle Tips'),) + ANCHOR_BRUSH_KEYS)
+                        SELECT_HANDLE_KEYS if self.temporary else ((('LMB',), 'Drag the Handle Tips'),) + ANCHOR_BRUSH_KEYS)
             return
         if k == 'EVEN':
             from .ops_topology import _mask_targets, even_brush_name
@@ -578,8 +583,9 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         mode = f'{"Surface" if bp.brush_anchor_mode == "SURFACE" else "Screen"}, ' if self.kind == 'ANCHOR' else ''
         if self._header_handles(bp):
             mode = 'Handles, ' + mode
-        if self.kind == 'ANCHOR' and bp.brush_anchor_limit != 'SELECTION':   # (fork.8)
-            mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, ', 'ALL': 'All, '}[bp.brush_anchor_limit]
+        if self.kind == 'ANCHOR':                                   # (fork.8)
+            limit = anchor_limit(self, bp)
+            mode += {'GROUP': 'Selected Groups, ', 'ANCHORS': 'Selected Anchors, ', 'ALL': 'All, '}.get(limit, '')
         if self.kind == 'ANCHOR' and bp.brush_mirror:                   # (fork.14)
             mode += f'Mirror {bp.brush_mirror_axis}, '
         if self.kind == 'ANCHOR' and not self._header_handles(bp) and not bp.brush_follow:
@@ -632,6 +638,15 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             # press: swallowed, that button never got it and stayed in Blender's drag toggle, the pointer passing over the
             # other values set them. Handed on)
             return self._end(context) | {'PASS_THROUGH'}
+        if self.temporary:
+            if self.stroke is None and self.adjust is None:
+                what = BR.selectHandleIdle(event.type, event.value, event.shift, event.ctrl, event.alt, event.oskey)
+                if what == 'end' or (event.type == 'LEFTMOUSE' and event.value in {'PRESS', 'DOUBLE_CLICK'}
+                                     and (over_ui(context, event) or self.over_popup(context, event))):
+                    return self._end(context) | {'PASS_THROUGH'}
+            elif event.type == pointer.DEACTIVATE and self.stroke is not None:
+                self._end_stroke(context)                           # (focus lost mid-drag: kept as Esc keeps it)
+                return self._end(context) | {'PASS_THROUGH'}
         if self.kind == 'ANCHOR' and pointer.shows('brush'):        # (fork.28; a modal with its own circle above: its header stays)
             held = event.type != pointer.DEACTIVATE and event.shift and event.ctrl and not event.alt and not event.oskey
             if held != self.held:
@@ -693,6 +708,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                     if 'lasso' in self.stroke:
                         self._lasso(context, (event.mouse_region_x, event.mouse_region_y))
                     self._end_stroke(context)
+                    if self.temporary and not BR.selectHandleKeys(event.shift, event.ctrl, event.alt, event.oskey):
+                        return self._end(context)
                     return {'RUNNING_MODAL'}
                 return {'PASS_THROUGH'}
             if v in {'PRESS', 'DOUBLE_CLICK'}:
@@ -705,25 +722,15 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 follow_active(context)                              # (Ctrl+Z may have brought another Extra back)
                 if not self.can_press(event):
                     return {'PASS_THROUGH'}                         # (Alt alone: Blender's — the original's navigation)
-                self.mouse = (event.mouse_region_x, event.mouse_region_y)
-                self._warm(context)
-                if self.stroke and 'relax_before' in self.stroke:
-                    self._restore_relax(context)  # release was lost outside the window
-                # (fork.25: a lost release keeps the handle edits in memory, saved with the next stroke as for Anchors)
-                self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
-                if self.stroke['op'] in ('lasso', 'lasso_erase'):
-                    self.stroke['lasso'] = [self.mouse]              # (8532: the lasso, painted at the release)
-                    context.area.tag_redraw()
-                    return {'RUNNING_MODAL'}
-                self._dab(context, *self.mouse, BR.FIRST_DAB)
-                context.area.tag_redraw()
-                return {'RUNNING_MODAL'}
+                return self._press(context, event)
         if self.stroke is not None:
             if t == 'ESC' and v == 'PRESS':
                 if 'relax_before' in self.stroke:
                     return self._end(context)
                 self.stroke.pop('lasso', None)                      # (a lasso dropped: nothing painted)
                 self._end_stroke(context)                           # (the stroke kept, as the original's release: one undo step)
+                if self.temporary and not BR.selectHandleKeys(event.shift, event.ctrl, event.alt, event.oskey):
+                    return self._end(context)
             return {'RUNNING_MODAL'}                                # (nothing else while the button is down)
         if v == 'PRESS' and not (event.ctrl or event.alt or event.oskey):
             if t in {'LEFT_BRACKET', 'RIGHT_BRACKET'} and not event.shift:
@@ -754,6 +761,21 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if pointer.may_open_menu(t, v):
             self._pointer(context, False)                           # (a pie or a menu may open: Blender gives the modal no event until it closes)
         return {'PASS_THROUGH'}                                     # (navigation, Shift+RMB's pie, Ctrl+Z, every other key)
+
+    def _press(self, context, event):
+        self.mouse = (event.mouse_region_x, event.mouse_region_y)
+        self._warm(context)
+        if self.stroke and 'relax_before' in self.stroke:
+            self._restore_relax(context)  # release was lost outside the window
+        # (fork.25: a lost release keeps the handle edits in memory, saved with the next stroke as for Anchors)
+        self.stroke = {'op': self.press_op(event), 'last': self.mouse, 'changed': False, 't0': time.perf_counter(), 'cache': {}}   # (cache: what a painter keeps through the stroke)
+        if self.stroke['op'] in ('lasso', 'lasso_erase'):
+            self.stroke['lasso'] = [self.mouse]                     # (8532: the lasso, painted at the release)
+            context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
+        self._dab(context, *self.mouse, BR.FIRST_DAB)
+        context.area.tag_redraw()
+        return {'RUNNING_MODAL'}
 
     def _max_drag(self, context, event, what):
         """fork: a Shift+Ctrl (radius) or Shift+Alt (hardness) left press, as 3ds Max's brushes: the circle stays where
@@ -1559,10 +1581,14 @@ def _shown_guides(P, sel):
     return {g.id for g in G.shownGuides(P, *G.shownCurves(P, sel.items, sel.anchors)[1:])}
 
 
-def _anchor_targets(P, sel, bp):
+def anchor_limit(op, bp):
+    return AB.SELECTED if getattr(op, 'temporary', False) else bp.brush_anchor_limit
+
+
+def _anchor_targets(P, sel, limit):
     hair = {c.id for c in G.shownCurves(P, sel.items, sel.anchors)[0]}
     visible = edit.anchorList(P, sel.items, sel.anchors, shown=hair)
-    return AB.limitAnchors(P, bp.brush_anchor_limit, sel.items, sel.anchors, visible), visible
+    return AB.limitAnchors(P, limit, sel.items, sel.anchors, visible), visible
 
 
 def _visibility_key(P):
@@ -1574,10 +1600,11 @@ def _visibility_key(P):
 
 def anchor_targets(op, P, sel, bp):
     """(fork.25) A brush move changes P.rev but not the selection or which curves are shown."""
-    key = (P, P.gen, tuple(sel.items), tuple(sel.anchors), bp.brush_anchor_limit, _visibility_key(P))
+    limit = anchor_limit(op, bp)
+    key = (P, P.gen, tuple(sel.items), tuple(sel.anchors), limit, _visibility_key(P))
     cached = getattr(op, '_anchor_cache', None)
     if cached is None or cached[0] != key:
-        op._anchor_cache = (key, (*_anchor_targets(P, sel, bp), AB.brushVisible(P, sel.items, sel.anchors)))
+        op._anchor_cache = (key, (*_anchor_targets(P, sel, limit), AB.brushVisible(P, sel.items, sel.anchors)))
     return op._anchor_cache[1]
 
 
@@ -1587,7 +1614,7 @@ def mirror_warnings(context, root, P, op):
     if not bp.brush_mirror or op.kind != 'ANCHOR' or op.stroke is not None:
         return []
     hm = context.scene.hairmesh
-    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, bp.brush_anchor_limit,
+    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, anchor_limit(op, bp),
            bp.brush_anchor_mode, bp.brush_mirror_axis, _visibility_key(P))
     cached = getattr(op, '_mirror_check', None)
     if cached is None or cached[0] != key:
@@ -1599,7 +1626,7 @@ def mirror_warnings(context, root, P, op):
 
 
 def handle_targets(op, P, sel, bp, anchors, shown, nearby=None, batch=None):
-    selection = (tuple(sel.items), tuple(sel.anchors), bp.brush_anchor_limit)
+    selection = (tuple(sel.items), tuple(sel.anchors), anchor_limit(op, bp))
     return op.handle_cache.get(P, anchors, shown, selection, nearby, batch)
 
 
@@ -1617,8 +1644,9 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         anchors, _visible, shown = anchor_targets(op, P, sel, bp)
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
-        if not anchors and bp.brush_anchor_limit in AB.NOTHING_TO_LIMIT:
-            live.notify(context, AB.NOTHING_TO_LIMIT[bp.brush_anchor_limit])
+        limit = anchor_limit(op, bp)
+        if not anchors and limit in AB.NOTHING_TO_LIMIT:
+            live.notify(context, AB.NOTHING_TO_LIMIT[limit])
         mirror = AB.mirrorMap(P, bp.brush_mirror_axis.lower()) if bp.brush_mirror else None   # (fork.14: Mirror)
         cache['mode'] = mode
         if cache['target'] == 'HANDLES':
@@ -2363,6 +2391,72 @@ def follow_target(op, region_ptr, lock_drawing=False):
             and region_ptr is not None and region_ptr != getattr(op, 'region_ptr', None))
 
 
+def select_handle_ready(context, event):
+    try:
+        from . import tool
+        if not BR.selectHandleKeys(event.shift, event.ctrl, event.alt, event.oskey):
+            return False
+        hm = context.scene.hairmesh
+        if hm.subtool != 'SELECT' or context.mode != 'OBJECT' or not tool.is_active(context) or not owner.visible(context):
+            return False
+        if context.area is None or context.area.type != 'VIEW_3D' or context.region is None or context.region.type != 'WINDOW':
+            return False
+        if over_ui(context, event) or STATE.get('op') is not None:
+            return False
+        # stop() leaves the old brush in the modal list until its next event.
+        if any(o.bl_idname.startswith('HAIRMESH_OT_') and o.bl_idname != 'HAIRMESH_OT_brush'
+               for w in context.window_manager.windows for o in w.modal_operators):
+            return False
+        root = session.find_root(context)
+        if root is None:
+            return False
+        P = session.get_project(root)
+        sel = select.load(hm).prune(P)
+        return bool(_anchor_targets(P, sel, AB.SELECTED)[0])
+    except Exception:
+        errorlog.record('brush: select handle ready')
+        return False
+
+
+def start_select_handle(context, event, press=False):
+    if not select_handle_ready(context, event):
+        return False
+    bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind='ANCHOR', temporary=True)
+    op = STATE.get('op')
+    if op is None or not op.temporary:
+        return False
+    op.mouse = (event.mouse_region_x, event.mouse_region_y)
+    op._pointer(context, True)
+    if press:
+        op._press(context, event)
+    op.header(context)
+    context.area.tag_redraw()
+    return True
+
+
+class HAIRMESH_OT_select_handle_brush(bpy.types.Operator):
+    """Hold Ctrl+Shift in Select with curves selected: the brush circle and the handle preview of the selected curves; Ctrl+Shift + LMB drag brushes only their handle tips"""
+    bl_idname = 'hairmesh.select_handle_brush'
+    bl_label = 'HairMesh Select: Handle Brush Keys'
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        try:
+            return (context.scene.hairmesh.subtool == 'SELECT' and STATE.get('op') is None
+                    and context.region is not None and context.region.type == 'WINDOW')
+        except Exception:
+            return False
+
+    def invoke(self, context, event):
+        try:
+            start_select_handle(context, event)
+        except Exception:
+            errorlog.record('brush: select handle keys')
+            traceback.print_exc()
+        return {'PASS_THROUGH'}
+
+
 class HAIRMESH_OT_brush_follow(bpy.types.Operator):
     """Move the running brush to the 3D View under the cursor (another quarter of a quad view, another 3D View, a Floating Viewport window)"""
     bl_idname = 'hairmesh.brush_follow'
@@ -2388,13 +2482,17 @@ class HAIRMESH_OT_brush_follow(bpy.types.Operator):
         if not follow_target(op, region.as_pointer(), lock_drawing):
             return {'PASS_THROUGH'}
         kind = op.kind; bp = props(context)
+        temporary = getattr(op, 'temporary', False)
         try:
             stop(context)
-            bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind=kind, weight=bp.brush_weight_kind, rib=bp.brush_rib_kind)
-            new = STATE.get('op')
-            if new is not None:
-                new.mouse = (event.mouse_region_x, event.mouse_region_y)
-                new._pointer(context, True)
+            if temporary:
+                start_select_handle(context, event)
+            else:
+                bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind=kind, weight=bp.brush_weight_kind, rib=bp.brush_rib_kind)
+                new = STATE.get('op')
+                if new is not None:
+                    new.mouse = (event.mouse_region_x, event.mouse_region_y)
+                    new._pointer(context, True)
         except Exception:                                           # (every move of the mouse: logged, the move goes on)
             errorlog.record('brush: follow the cursor')
             traceback.print_exc()
@@ -2403,7 +2501,7 @@ class HAIRMESH_OT_brush_follow(bpy.types.Operator):
         return {'PASS_THROUGH'}
 
 
-CLASSES = (HairMeshBrushProps, HAIRMESH_OT_brush, HAIRMESH_OT_brush_follow)
+CLASSES = (HairMeshBrushProps, HAIRMESH_OT_brush, HAIRMESH_OT_select_handle_brush, HAIRMESH_OT_brush_follow)
 
 
 @bpy.app.handlers.persistent
