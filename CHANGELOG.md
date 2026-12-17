@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0+fork.31 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.29 and were checked only in Blender 5.3.0.
+
+- **Edit Profile** and **Edit Profiles** fit the available viewport space. **Ctrl+Wheel** resizes the frames,
+  **Move** repositions the window and **Home** restores the automatic layout. Both editors remember the
+  same relative size and position without adding undo steps.
+- Clicking outside the frames keeps the editor open and preserves the selection. Drag from outside to
+  box-select points. Use **Enter** or **×** to close the editor, or **Esc** in Select.
+- Start a brush stroke outside a frame when the circle reaches it. The nearest frame keeps the stroke.
+  Adjust the brush radius and hardness anywhere in the viewport away from the window buttons.
+- Opening the editor from the HairMesh pop-up closes the pop-up, which used to stay open over the frames.
+- Opening the editor from the sidebar now aligns clicks with the drawn points. In a split or quad view,
+  the frames appear only in the view where you opened them.
+
 ## 1.2.0+fork.29 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.28 and were checked only in Blender 5.3.0.

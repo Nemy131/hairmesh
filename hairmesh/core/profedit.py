@@ -12,6 +12,7 @@ same place on that edge and into the ones before it glued to its neighbour (inse
 all three."""
 import math
 from math import hypot
+from typing import NamedTuple
 
 from .brush import brushWeight
 from .js import clamp, js_round
@@ -21,6 +22,123 @@ FRAME_W, FRAME_H = 238, 188                                         # (6825)
 PICK_PX = 9                                                         # nearest(): within 9 px (6858)
 GLUE_PX = 8                                                         # the neighbours of a moved run within 8 px take it over (6886)
 TOO_FEW = 'A profile needs at least 3 points'                       # (6903)
+
+
+# ---- fork.31: the editor window (region pixels, y up) ----
+
+GAP_PX, MARGIN_PX, ROW_PX = 14, 48, 20
+AUTO_WINDOW = (1.0, -1.0, -1.0)                                   # size, u, v (automatic on each axis separately)
+
+
+def free_rect(window, regions):
+    """Window coordinates in, WINDOW-relative bounds out. Only the overlapping part of each strip counts."""
+    x, y, right, top = window
+    l, b, r, t = window
+    for (x0, y0, x1, y1), side in regions:
+        if x1 - x0 <= 1 or y1 - y0 <= 1:
+            continue
+        x0, y0, x1, y1 = max(x, x0), max(y, y0), min(right, x1), min(top, y1)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        if side not in {'LEFT', 'RIGHT', 'TOP', 'BOTTOM'}:
+            if x1 - x0 < y1 - y0:
+                side = 'LEFT' if x0 - x <= right - x1 else 'RIGHT'
+            else:
+                side = 'BOTTOM' if y0 - y <= top - y1 else 'TOP'
+        if side == 'LEFT':
+            l = max(l, x1)
+        elif side == 'RIGHT':
+            r = min(r, x0)
+        elif side == 'BOTTOM':
+            b = max(b, y1)
+        else:
+            t = min(t, y0)
+    return l - x, b - y, r - x, t - y
+
+
+def window_settings(size, u, v):
+    def valid(a):
+        return isinstance(a, (float, int)) and math.isfinite(a)
+    return (size if valid(size) and size > 0 else 1.0,
+            u if valid(u) and 0 <= u <= 1 else -1.0,
+            v if valid(v) and 0 <= v <= 1 else -1.0)
+
+
+class WindowLayout(NamedTuple):
+    free: tuple
+    auto: float
+    s_min: float
+    s_max: float
+    s: float
+    uv: tuple
+    rect: tuple                                                     # (left, bottom, right, top), as are move and close
+    move: tuple
+    close: tuple
+    boxes: tuple                                                    # each frame (left, top, width, height)
+
+
+def window_layout(free, n, ui, settings=AUTO_WINDOW, xy=None):
+    """Only the frames zoom. During a drag xy requests a new bottom left, retaining u/v on a full axis."""
+    if n <= 0 or not math.isfinite(ui) or ui <= 0 or not all(map(math.isfinite, free)):
+        return None
+    x0, y0, x1, y1 = free
+    width, height = x1 - x0, y1 - y0
+    gap, row = GAP_PX * ui, ROW_PX * ui
+    gaps = (n - 1) * gap
+    auto = min((0.9 * width - gaps) / (n * FRAME_W), 0.45 * height / FRAME_H)
+    hi = min((width - gaps) / (n * FRAME_W), (height - row) / FRAME_H)
+    lo = min(0.6 * ui, hi)
+    size, u, v = window_settings(*settings)
+    s = clamp(auto * size, lo, hi)
+    if auto <= 0 or not math.isfinite(s) or s < 0.2 * ui:
+        return None
+    w, h = FRAME_W * s, FRAME_H * s
+    dx, dy = max(0, width - n * w - gaps), max(0, height - h - row)
+    if xy is not None:                                              # (under half a pixel is a full axis: the size is stored in single precision)
+        if dx > 0.5:
+            u = clamp((xy[0] - x0) / dx, 0, 1)
+        if dy > 0.5:
+            v = clamp((xy[1] - y0) / dy, 0, 1)
+    x = x0 + (dx / 2 if u < 0 else dx * u)
+    y = y0 + (min(MARGIN_PX * ui, dy) if v < 0 else dy * v)
+    right, top = min(x1, x + n * w + gaps), min(y1, y + h + row)
+    boxes = tuple((x + k * (w + gap), y + h, w, h) for k in range(n))
+    close = (right - row, y + h, right, top)
+    move = (max(x, right - row - 54 * ui), y + h, right - row - 2 * ui, top)
+    return WindowLayout(free, auto, lo, hi, s, (u, v), (x, y, right, top), move, close, boxes)
+
+
+def wheel_size(layout, up):
+    s = clamp(layout.s * 1.1 ** (1 if up else -1), layout.s_min, layout.s_max)
+    return None if math.isclose(s, layout.s, rel_tol=1e-6) else s / layout.auto
+
+
+def contains(rect, x, y):
+    return rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
+
+
+def region_to_frame(box, mx, my):
+    x, top, w, _h = box
+    s = w / FRAME_W
+    return (mx - x) / s, (top - my) / s
+
+
+def frame_to_region(box, fx, fy):
+    x, top, w, _h = box
+    s = w / FRAME_W
+    return x + fx * s, top - fy * s
+
+
+def nearest_frame(boxes, mx, my, radius=0):
+    """Distance to the rectangle, including its corners. Keep the first frame on a tie."""
+    best = None
+    for k, (x, top, w, h) in enumerate(boxes):
+        d = hypot(max(x - mx, 0, mx - x - w), max(top - h - my, 0, my - top))
+        if d == 0:
+            return k
+        if d <= radius and (best is None or d < radius - 1e-9):
+            best, radius = k, d
+    return best
 
 
 def scale(W=FRAME_W, H=FRAME_H):
