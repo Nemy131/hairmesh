@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0+fork.30 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.29 and were checked only in Blender 5.3.0.
+
+- **Drag rows in the HairMesh Outliner.** Drag the name of a curve, wall, modifier or group onto a group row to
+  move it into that group, or onto the project row at the top for the root level. It works in the **O** pop-up and in
+  the sidebar (N). Dragging a selected row takes the whole selection. Any other row goes alone.
+  - While you drag, the bar over the list and the status bar say what moves and where. Rows that can take it are raised
+    and the one under the pointer is blue. The wheel scrolls. **Esc** or a right click cancels.
+  - The result is the same as **Cut** and **Paste**: walls go with their curves and the live meshes and collections
+    follow. A drop is one undo step and leaves what you cut on the clipboard.
+  - Clicks, **Shift** and **Ctrl** clicks and the double click to rename work as before. Names take four more pixels.
+  - A drag stays in the list it started in. Scroll with the wheel. The list doesn't scroll at its edges, and a closed
+    group opens only after the drop.
+
 ## 1.2.0+fork.29 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.28 and were checked only in Blender 5.3.0.
