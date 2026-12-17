@@ -86,6 +86,9 @@ TOOL_ITEMS = (
     ('hairmesh.grab_anchors', {'type': 'G', 'value': 'PRESS'}, {}),                          # G: HairMesh Move Selection (else Blender's G)
     ('hairmesh.rotate_anchors', {'type': 'R', 'value': 'PRESS'}, {}),                        # R: HairMesh Rotate Selection (else Blender's R)
     ('hairmesh.scale_anchors', {'type': 'S', 'value': 'PRESS'}, {}),                         # S: HairMesh Scale Selection (else Blender's S)
+    # Blender's own keys for a curve's radius and tilt in Edit Mode, contextual here as G / R / S.
+    ('hairmesh.anchor_thickness', {'type': 'S', 'value': 'PRESS', 'alt': True}, {}),
+    ('hairmesh.anchor_tilt', {'type': 'T', 'value': 'PRESS', 'ctrl': True}, {}),
     # lot 1.2b (ours): E extrudes the curve from the selected end anchors (the G modal moves the new anchors); the key is
     # ours with the tool in Select and a project, whatever is selected (a selection that cannot grow says why). The Move
     # gizmo, on E since 3.8b, went to W (Move in Maya, Unity and Unreal; next to E)

@@ -11,6 +11,7 @@ import sys
 from typing import Any
 
 from . import model as M
+from . import tubeanchor as TA
 from .headobj import box_frame, fit_to_box, head_geometry, head_look
 from .js import js_max, js_min, js_or, to_fixed, to_precision_number, truthy
 from .vec3 import Vec3
@@ -156,7 +157,15 @@ def project_from_dict(P, name='project', strip=STRIP_KEYS, load=True):
                 g.parent = G.id; G.children.append(g.id)
         from .groups import panelsRendered
         panelsRendered(proj, None)                                  # (loadProject ends rendering the outliner, 8261: orderRoots, and renderConvList -> syncConvUI fills the first ticked group's conv, 9097)
+    for t in proj.tubes():                                          # fork.32: a tube may precede its curve, also in undo text
+        t.p = _tube_params(proj, t)
     return proj
+
+
+def _tube_params(proj, t):
+    # fork.32: ids of deleted anchors can be handed out again after a reload.
+    c = proj.items.get(t.src)
+    return TA.pruned(c, t.p) if c is not None and c.type == 'curve' else t.p
 
 
 def anchor_from_dict(r):
@@ -581,7 +590,7 @@ def snapshot(proj, mesh_data=True):
             if it.smoothN:
                 o['smoothN'] = True                                 # 1.0.2 (1321)
         elif t == 'tube':
-            o.update(src=it.src, profile=[list(q) for q in it.profile], p=dict(it.p))
+            o.update(src=it.src, profile=[list(q) for q in it.profile], p=dict(_tube_params(proj, it)))  # fork.32
             if it.profs is not None:
                 o['profs'] = [[list(q) for q in P] for P in it.profs]   # 1.0.1 (1209), after p
         elif t == 'xmod':

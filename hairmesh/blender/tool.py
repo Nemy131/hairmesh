@@ -2341,10 +2341,14 @@ def anchor_rows(context, P, anchors):
         more.remove(snap)
     if more:
         rows.append(block('anchor_weld', 'Weld / Split / Curves', 'DECORATE_KEYFRAME', button_rows(context, more, ROOM - BOX_PAD)))
-    from . import ops_rib
-    rb = ops_rib.anchor_block(context, P, select.load(hm).prune(P))  # (1.1f: Flat Lock at the Anchor)
+    from . import ops_rib, ops_tubeanchor
+    sel = select.load(hm).prune(P)
+    rb = ops_rib.anchor_block(context, P, sel)                      # (1.1f: Flat Lock at the Anchor)
     if rb is not None:
         rows.append(rb)
+    profile = ops_tubeanchor.anchor_block(context, P, sel)
+    if profile is not None:
+        rows.append(profile)
     rows.append(gizmo_block('anchor_transform', context, hm, True, anchors=anchors, snap=snap))
     return align_fields(rows)
 

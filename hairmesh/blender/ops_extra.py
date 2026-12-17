@@ -52,6 +52,14 @@ def _x():
     return selected_xmod(bpy.context)
 
 
+def _changed(root, P, x, p):
+    x.p = p                                                         # (a new dict: the undo snapshots share p, 7057)
+    t = P.items.get(x.tube)
+    if t is not None:
+        t.dirty = True                                              # (upd, 10393)
+    deferred.changed(bpy.context, root)                             # (the modifier's surface follows by its key: live.tube_previews)
+
+
 def _set(key, conv=lambda v: v):
     def setter(self, v):
         root, P, x = _x()
@@ -60,11 +68,7 @@ def _set(key, conv=lambda v: v):
         v = conv(v)
         if field_same(x.p.get(key), v):
             return
-        x.p = {**x.p, key: v}                                       # (a new dict: the undo snapshots share p, 7057)
-        t = P.items.get(x.tube)
-        if t is not None:
-            t.dirty = True                                          # (upd, 10393)
-        deferred.changed(bpy.context, root)                         # (the modifier's surface follows by its key: live.tube_previews; no lock reads it)
+        _changed(root, P, x, {**x.p, key: v})
     return setter
 
 
@@ -92,6 +96,22 @@ def _deg(key):
     return IntProperty(name='', min=-180, max=180, get=_get(key, 0, lambda v: int(round(v))), set=_set(key, int))
 
 
+def _curl_percent(name, description, index, put):
+    def getter(self):
+        _r, _P, x = _x()
+        return 100.0 * TB.curlTwist(x.p)[index] if x is not None else 0.0
+
+    def setter(self, v):
+        root, P, x = _x()
+        v = f32(v / 100)
+        if x is None or field_same(TB.curlTwist(x.p)[index], v):
+            return
+        _changed(root, P, x, put(x.p, v))
+
+    return FloatProperty(name=name, description=description, subtype='PERCENTAGE', min=0.0, max=100.0, precision=0,
+                         get=getter, set=setter)
+
+
 class HairMeshXmodProps(PropertyGroup):
     """The sheet of a selected Extra (xmodProps 10389): on the WindowManager, views on the model; the modifier's surface
     and the undo step follow when the slider stops (deferred.py). Lengths and counts are fields; fractions sliders."""
@@ -117,8 +137,12 @@ class HairMeshXmodProps(PropertyGroup):
     x_d2: FloatProperty(name='3/4', description='Turns over the third quarter of the lock', min=0.0, max=4.0, step=5, get=_get('d2', 1.0, float), set=_set('d2', f32))
     x_d3: FloatProperty(name='4/4', description='Turns over the last quarter of the lock (the tip)', min=0.0, max=4.0, step=5, get=_get('d3', 1.0, float), set=_set('d3', f32))
     x_thick: FloatProperty(name='Thickness', description='Lock thickness inside the curl (×)', min=0.1, max=3.0, step=1, get=_get('thick', 1.0, float), set=_set('thick', f32))
-    x_spin: IntProperty(name='Rotation in Spiral', description='Turns the cross-section inside the spiral (degrees)', min=-180, max=180, get=_get('spin', 0, lambda v: int(round(v))), set=_set('spin', int))
-    x_follow: BoolProperty(name='Twist the Profile', description='The cross-section turns with the spiral (a twisted lock); off: it keeps its direction', get=_get('follow', False, bool), set=_set('follow', bool))
+    x_follow_amt: _curl_percent('Twist the Profile', 'How much the cross-section turns with the spiral: 0% keeps its direction, 100% turns with every coil (a twisted lock)',
+                                0, TB.withCurlTwist)
+    x_follow_from: _curl_percent('Twist Start', 'Where along the lock the cross-section starts to turn with the spiral (0%: the root); the spiral itself stays',
+                                 1, TB.withCurlStart)
+    x_spin: IntProperty(name='Rotation in Spiral', description='Turns the cross-section inside the spiral by this angle all along (the offset of the twist; the spiral stays, a Mask weakens it with the Curls)',
+                        min=-180, max=180, get=_get('spin', 0, lambda v: int(round(v))), set=_set('spin', int))
     x_smooth: FloatProperty(name='Smooth the Path', description='The spiral winds around a smoothed path, so on the bends of a curved lock the coils do not cut into each other (the lock shape gets softer)', min=0.0, max=1.0, subtype='FACTOR', get=_get('smooth', 0.0, float), set=_set('smooth', f32))
     x_shrink: FloatProperty(name='Shrink on Bends', description='Where the lock bends tighter than the coil, the coil radius smoothly gets smaller (moves the path: the lock may turn)', min=0.0, max=1.0, subtype='FACTOR', get=_get('shrink', 0.0, float), set=_set('shrink', f32))
     x_thin: FloatProperty(name='Thin Where Crowded', description='Where coils or bends of the lock come closer than its thickness, the lock gets thinner there so the surfaces do not cut into each other (only the thickness changes)', min=0.0, max=1.0, subtype='FACTOR', get=_get('thin', 0.0, float), set=_set('thin', f32))
@@ -495,7 +519,10 @@ def xmod_rows(context, P, x, room, brush=True):
         rows += [block('xmod_coil', 'Coil Radius', 'FORCE_VORTEX', [*([field(n, ('prop', measure(P, f'x_r{i}'), ''))] for i, n in enumerate(('Root', '1/3', '2/3', 'Tip'))),
                                                                     [GAP], [field('Start Angle', ('prop', 'x_phase', ''))]], True),
                  block('xmod_turns', 'Density (Turns)', 'MOD_SCREW', [[field(n, ('prop', f'x_d{i}', ''))] for i, n in enumerate(('1/4', '2/4', '3/4', '4/4'))], False),
-                 block('xmod_shape', 'Shape', 'MOD_THICKNESS', [[field('Thickness', ('prop', 'x_thick', ''))], [field('Rotation in Spiral', ('prop', 'x_spin', ''))], [('prop', 'x_follow', 'Twist the Profile')]], False),
+                 block('xmod_shape', 'Shape', 'MOD_THICKNESS', [[field('Thickness', ('prop', 'x_thick', ''))],
+                                                               [field('Twist the Profile', ('prop', 'x_follow_amt', ''))],
+                                                               [field('Twist Start', ('prop', 'x_follow_from', '', {'active': TB.curlTwist(x.p)[0] > 0}))],
+                                                               [field('Rotation in Spiral', ('prop', 'x_spin', ''))]], False),
                  block('xmod_clip', 'Anti-clipping', 'MOD_PHYSICS', [[field('Smooth the Path', ('prop', 'x_smooth', ''))], [field('Shrink on Bends', ('prop', 'x_shrink', ''))],
                                                                      [field('Thin Where Crowded', ('prop', 'x_thin', ''))]], False)]
     return align_fields(rows)
