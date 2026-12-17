@@ -444,6 +444,19 @@ The sheet of a Profile modifier has:
   the modifier and its source curve;
 - **Delete Modifier**, and in the pie **Its Curve**, which selects the source curve.
 
+**Thickness and tilt per anchor**. In Select, pick anchors on a curve with a Profile modifier. **Alt+S** multiplies
+each anchor's thickness and **Ctrl+T** adds to its tilt. Thickness scales the radius and tilt adds to the rotation,
+including the effects of Extras. On the anchor sheet, **Profile at the Anchor** shows the last selected anchor's
+values. Enter a value to set it on all selected anchors, or use the icons beside **Thickness** and **Tilt** to
+start a drag. With Curls, **Curl Twist** sets the local share of the twist. **Reset** restores the selected anchors
+to 1×, 0° and 100%. The modifier sheet shows how many anchors have changes and offers **Reset All**.
+
+Values follow the anchors and vary smoothly between them. An anchor inserted later takes the value at that point
+and keeps it when you change or delete its neighbours. **Copy Modifier** carries the values over by
+distance along the curve as a fraction of its length. **Convert to Curves & Walls** adds sections where the tilt
+turns, aiming for at most 45° per section. It stops adding sections for tilt at 160 in total, so larger turns
+can remain.
+
 ### Profile editor
 
 Open it with the **Edit Profile** icon on the Profile page, or **Edit Profiles** on the sheet of a Profile modifier. It
@@ -506,6 +519,11 @@ the points you're moving, the editor keeps that change and drops your move.
 On the Extra page, the **+** icons add **Mask**, **Thickness**, **Twist**, **Noise** or **Curls** to the selected
 modifier. The list below works like Blender's modifier stack: click a row to make that Extra active, use the eye to
 switch it off, the X to delete it (**Delete Extra**). The **+** icons are **Add Extra**.
+
+Under **Curls > Shape**, **Thickness** scales the lock inside the spiral. **Twist the Profile** sets how much the
+cross-section turns with each coil (0% keeps its direction, 100% follows every turn). **Twist Start** sets where
+turning begins (0% at the root). **Rotation in Spiral** offsets the angle along the lock without moving the spiral.
+A **Mask** that weakens the Curls also weakens **Rotation in Spiral**.
 
 The sheet of a Mask has **Affects Only**, a list of the Extras the mask works on: **Add to the List** adds one, the X
 beside a name takes it out, and an empty list means all of them. **Clear** sets the whole mask to 0, **Fill** to 100%,

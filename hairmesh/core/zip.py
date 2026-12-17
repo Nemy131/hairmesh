@@ -15,6 +15,7 @@ returns the toast's text."""
 from dataclasses import dataclass
 
 from . import model as M
+from . import tubeanchor as TA
 from .curves import markAnchorsDirty, sampleCurve
 from .edit import curvesWith, newAnchor
 from .js import clamp, index_of, truthy
@@ -114,7 +115,10 @@ def zipApply(P, J, side, target):
             if a not in keep:
                 dropped[a] = True; p.c.ovr.pop(a.id, None)
         A = p.c.anchors; i = index_of(A, J)
+        TA.bake(P, p.c)                                             # fork.32: keep the old arc's values on the surviving anchors
+        old = list(A)
         p.c.anchors = [*A[0:i], *trunk] if p.fwd else [*trunk[::-1], *A[i + 1:]]
+        TA.carry(P, p.c, old)
         if p is tp:
             continue
         # handles along the run: the target's frozen ones (turned when the curve runs the other way), else automatic

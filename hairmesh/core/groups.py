@@ -11,6 +11,7 @@ numbers refer to hair-modeler.clean.html, 1.0.1."""
 import re
 
 from . import model as M
+from . import tubeanchor as TA
 from .curves import markAnchorsDirty
 from .edit import addItem, newAnchor
 from .hairmesh_io import defaultStep
@@ -480,7 +481,7 @@ def detachGroup(P, g):
                 outA.add(a)
     mapping = {}                                                    # old anchor -> its new copy (a Map keyed by the Anchor)
     for c in inside:
-        ch = False
+        changed = {}                                                # fork.32: only the ids on this curve
         new_anchors = []
         for a in c.anchors:
             if a not in outA:
@@ -488,9 +489,10 @@ def detachGroup(P, g):
             if a not in mapping:
                 n = newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man
                 mapping[a] = n
-            ch = True; new_anchors.append(mapping[a])
+            changed[a.id] = mapping[a].id; new_anchors.append(mapping[a])
         c.anchors = new_anchors
-        if ch:
+        if changed:
+            TA.rename(P, c, changed)
             for a, n in mapping.items():
                 if a.id in c.ovr:
                     c.ovr[n.id] = c.ovr.pop(a.id)                   # ovr.set(n.id, ...); ovr.delete(a.id): the entry moves to the end

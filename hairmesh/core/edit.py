@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import model as M
+from . import tubeanchor as TA
 from .curves import bez, curveHandles, curveSegs, fitHandles, markAnchorsDirty
 from .headobj import fit_to_box, float32, head_geometry, head_look
 from .js import at, clamp, index_of, js_max, js_min, js_round, truthy
@@ -872,7 +873,7 @@ def curvesOnSegment(P, c, seg):
 
 # ---- deleting (4761-4802) ----
 
-def removeAnchorFromCurve(P, c, a, keep):
+def removeAnchorFromCurve(P, c, a, keep, *, trial=False):
     # port of removeAnchorFromCurve (hair-modeler.clean.html:7222). `keep`: the shape stays, the neighbours' handles
     # are frozen (c.ovr) to the cubic that best fits the two segments the anchor was in
     i = index_of(c.anchors, a)
@@ -920,7 +921,11 @@ def removeAnchorFromCurve(P, c, a, keep):
             freeze(1, 'out')
         else:
             freeze(n - 2, 'in')
+    if not trial:                                                   # fork.32: the old arc still fits, even for the first of several deletions
+        TA.bake(P, c)
     del c.anchors[i]; c.ovr.pop(a.id, None)
+    if not trial:
+        TA.clean(P, c)
 
 
 def deleteAnchors(P, lst, keep, drawing=None):
@@ -1018,6 +1023,8 @@ def reverseCurves(P, cs):
                 it.dirty = True
         if it.type == 'tube' and it.src in ids:
             tubes.add(it.id); it.dirty = True
+            if TA.KEY in it.p and not truthy(P.items[it.src].path):  # fork.32: syncPathCurves restores a path's direction
+                it.p = TA.renamed(TA.pruned(P.items[it.src], it.p), {}, -1)
     for it in P.items.values():
         if it.type == 'xmod' and it.mask and it.tube in tubes:
             it.mask.reverse()
