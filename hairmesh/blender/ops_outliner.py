@@ -34,7 +34,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty
 from ..core import conversion, edit, groups as G, outliner as OL, scene as SC
 from ..core.effects import modeActs
 from ..core.selection import Selection
-from . import brush as BRU, fit, icons, live, ops_groups, owner, pick, prefs, select, session
+from . import brush as BRU, fit, icons, live, ops_groups, outliner_drag, owner, pick, prefs, select, session
 from .ops_groups import WITH_WALLS_DESC, sync_collections
 
 OUTLINER_ID = 'HAIRMESH_PT_outliner'
@@ -142,6 +142,16 @@ def _redraw_all(context):
 
 # ---------------- operators ----------------
 
+def double_click(context, item, extend, contents):
+    """Fork (fork.30): the name toggle and the plain operator share the last plain click."""
+    global _last_click
+    if extend or contents:
+        _last_click = None
+        return False
+    dbl, _last_click = OL.double_click(item, time.monotonic(), _last_click, context.preferences.inputs.mouse_double_click_time / 1000.0)
+    return dbl
+
+
 class HAIRMESH_OT_select_item(bpy.types.Operator):
     """Select this item (the outliner's click: Shift adds or takes out; Ctrl on a group selects everything inside it; a double click renames)"""
     bl_idname = 'hairmesh.select_item'
@@ -158,14 +168,9 @@ class HAIRMESH_OT_select_item(bpy.types.Operator):
         return _poll(context)
 
     def invoke(self, context, event):
-        global _last_click
         self.extend = self.extend or event.shift
         self.contents = self.contents or event.ctrl
-        if not self.extend and not self.contents:                   # 1d: the second plain click on the same row within the double-click time
-            dbl, _last_click = OL.double_click(self.item, time.monotonic(), _last_click, context.preferences.inputs.mouse_double_click_time / 1000.0)
-            self.rename = self.rename or dbl
-        else:
-            _last_click = None
+        self.rename = double_click(context, self.item, self.extend, self.contents) or self.rename
         return self.execute(context)
 
     def execute(self, context):
@@ -641,6 +646,37 @@ class HAIRMESH_OT_outliner_cut(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def _paste_into(op, context, ids, group, with_walls):
+    """Fork (fork.30): Paste takes and clears the clipboard. A drop brings its own ids."""
+    root, P, sel = select.current(context)
+    paste = ids is None
+    if paste:
+        ids = [i for i in clipboard(context) if i in P.items]
+        if not ids:
+            op.report({'INFO'}, 'Nothing cut')
+            return {'CANCELLED'}
+    elif not can_drop(P, ids, group if group >= 0 else None):
+        return {'CANCELLED'}
+    got = ops_groups.move_into(op, P, ids, group, with_walls)
+    if got is None:
+        return {'CANCELLED'}
+    gid, moved = got
+    if paste:
+        _set_wm_ids(context.window_manager, 'hairmesh_clipboard', [])
+    elif not moved:
+        return {'CANCELLED'}
+    forget_open_state(context, gid)                                 # the model opened the target group (moveItems, 8578): the outliner shows it
+    g = select.selected_group(P, sel)
+    G.panelsRendered(P, g.id if g is not None else None)
+    session.save_project(root, P)
+    sync_collections(context, root, P)
+    live.touch(root, G.movedCurveIds(P, moved))                     # S.surfDirty: the moved curves' locks take the new group's conv (bit-identical)
+    live.update(context, root)
+    _redraw_all(context)
+    op.report({'INFO'}, f'{len(moved)} item{"" if len(moved) == 1 else "s"} moved to {P.items[gid].name if gid is not None else "the root level"}')
+    return {'FINISHED'}
+
+
 class HAIRMESH_OT_outliner_paste(bpy.types.Operator):
     """Move the cut items into this group (-1: the root level); curves and the walls between them go together"""
     bl_idname = 'hairmesh.outliner_paste'
@@ -655,26 +691,31 @@ class HAIRMESH_OT_outliner_paste(bpy.types.Operator):
         return _poll(context)
 
     def execute(self, context):
-        root, P, sel = select.current(context)
-        ids = [i for i in clipboard(context) if i in P.items]
-        if not ids:
-            self.report({'INFO'}, 'Nothing cut')
+        return _paste_into(self, context, None, self.group, self.with_walls)
+
+
+class HAIRMESH_OT_outliner_drop(bpy.types.Operator):
+    """Move the dragged items into this group (-1: the root level)"""
+    bl_idname = 'hairmesh.outliner_drop'
+    bl_label = 'Move HairMesh Items'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    items: StringProperty(name='Items', default='[]', options={'HIDDEN', 'SKIP_SAVE'})
+    group: IntProperty(name='Group', default=-1)
+    with_walls: BoolProperty(name='Curves and Walls Together', description=WITH_WALLS_DESC, default=True)
+
+    @classmethod
+    def poll(cls, context):
+        return _poll(context)
+
+    def execute(self, context):
+        try:
+            ids = json.loads(self.items)
+        except ValueError:
             return {'CANCELLED'}
-        got = ops_groups.move_into(self, P, ids, self.group, self.with_walls)
-        if got is None:
+        if not isinstance(ids, list) or not all(type(i) is int for i in ids):
             return {'CANCELLED'}
-        gid, moved = got
-        _set_wm_ids(context.window_manager, 'hairmesh_clipboard', [])
-        forget_open_state(context, gid)                             # the model opened the target group (moveItems, 8578): the outliner shows it
-        g = select.selected_group(P, sel)
-        G.panelsRendered(P, g.id if g is not None else None)
-        session.save_project(root, P)
-        sync_collections(context, root, P)
-        live.touch(root, G.movedCurveIds(P, moved))                 # S.surfDirty: the moved curves' locks take the new group's conv (bit-identical)
-        live.update(context, root)
-        _redraw_all(context)
-        self.report({'INFO'}, f'{len(moved)} item{"" if len(moved) == 1 else "s"} moved to {P.items[gid].name if gid is not None else "the root level"}')
-        return {'FINISHED'}
+        return _paste_into(self, context, list(dict.fromkeys(ids)), self.group, self.with_walls)
 
 
 class HAIRMESH_OT_rename_item(bpy.types.Operator):
@@ -733,6 +774,7 @@ class HAIRMESH_OT_rename_item(bpy.types.Operator):
 # pop-up widens for the longest name shown (up to MAX_UNITS_X), and a name still too long goes on in lines under it.
 
 OL_PAD = 0.6                                                        # the pop-up's margins around the rows, in UI units
+TOGGLE_PAD = 0.2                                                    # fork.30: a name toggle takes four more pixels at scale 1
 
 
 def _col(side, units, align='RIGHT'):
@@ -766,7 +808,7 @@ def color_from_need(row):
 
 def name_need(row):
     """the units the name button takes (left-aligned: sized by its text, fit.natural_button)"""
-    return fit.natural_button(name_text(row), True)
+    return fit.natural_button(name_text(row), True) + TOGGLE_PAD
 
 
 def lead_units(row):
@@ -858,13 +900,15 @@ def name_lines(row, room, more_room=None):
     indentation: the switches stay on the first line)"""
     more_room = max(room, more_room or room)
     text = name_text(row)
-    if fit.natural_button(text, True) <= room:
+    need = name_need(row)
+    if need <= room:
         out = [(text, 'name')]
-        used = fit.natural_button(text, True)
+        used = need
     else:
-        first = fit.wrap(text, max(TEXT_MIN, room - fit.BTN_PAD - fit.BTN_ICON))[0]
+        pad = fit.BTN_PAD + fit.BTN_ICON + TOGGLE_PAD
+        first = fit.wrap(text, max(TEXT_MIN, room - pad))[0]
         rest = text[len(first):].strip()
-        out = [(first, 'name')] + [(ln, 'more') for ln in (fit.wrap(rest, max(TEXT_MIN, more_room - fit.BTN_PAD - fit.BTN_ICON)) if rest else [])]
+        out = [(first, 'name')] + [(ln, 'more') for ln in (fit.wrap(rest, max(TEXT_MIN, more_room - pad)) if rest else [])]
         used = room
     if row.type == 'group' and row.group and row.group.get('color_from'):
         ct = color_from_text(row)
@@ -901,15 +945,20 @@ def single_lines(row, info, lead, width):
     return len(lines) - sum(1 for _t, k in lines if k == 'inline') + (1 if stacked else 0)
 
 
-def _name_button(layout, row, hm, text=None):
+def _name_button(layout, row, wm, info, text, more=False):
     """the name, left-aligned: the selection button (pressed when selected, embossed when related or holding the
     selection; a group holding the selection carries the blue collection icon: childsel), dimmed when hidden by the
     eye, by the group mode, or pending (a mesh not converted yet)"""
     r = layout.row(align=True)
     r.alignment = 'LEFT'
     r.active = not (row.hidden or row.mode_hidden or row.pending)
-    icon = OL.HOLDS_ICON if row.holds and row.type == 'group' else row.icon
-    op = r.operator('hairmesh.select_item', text=name_text(row) if text is None else text, icon=icon, emboss=row.selected or row.related or row.holds, depress=row.selected)
+    icon = 'BLANK1' if more else OL.HOLDS_ICON if row.holds and row.type == 'group' else row.icon
+    emboss = not more and (row.selected or row.related or row.holds)
+    d = info.get('drag')
+    if d is None or d.pressed != row.id:                            # fork.30: let Blender forget the toggle waiting for a drag
+        if outliner_drag.pick_button(r, wm, row.id, info['project'].items, text=text, icon=icon, emboss=emboss):
+            return r
+    op = r.operator('hairmesh.select_item', text=text, icon=icon, emboss=emboss, depress=row.selected and not more)
     op.item = row.id
     return r
 
@@ -966,13 +1015,7 @@ def _power(side, row, info):
     op.item = row.id
 
 
-def can_drop(P, ids, gid):
-    """whether the items can go into the group `gid` (None: the root level): what moveItems (12476) moves — not the head
-    nor the target itself, no group inside itself — and at least one of them is not there already"""
-    ids = [i for i in ids if i != gid and i in P.items and P.items[i].type != 'head']
-    if gid is not None and any(G.isDescendant(P, gid, i) for i in ids):
-        return False
-    return any(P.items[i].parent != gid for i in ids)
+can_drop = OL.can_drop                                              # fork.30: the same targets for the drop column and a drag
 
 
 def _drop(side, context, row, sel_items, info):
@@ -1036,6 +1079,77 @@ def _item_columns(side, row, info):
     _eye(side, row)
 
 
+def _draw_drag_row(wm, row, info, lead, width, lines, rows, cells, stacked):
+    """Fork (fork.30): fill the ordinary row's cells. Every part of a raised row is the same destination."""
+    d = info['drag']
+    gid = row.id if row.kind != 'root' else None
+    ok = (row.kind == 'root' or row.type == 'group') and can_drop(info['project'], d.ids, gid)
+    inline = lines[1][0] if len(lines) > 1 and lines[1][1] == 'inline' else None
+    name_icon = OL.HOLDS_ICON if row.holds and row.type == 'group' else row.icon
+
+    def filler(cell):
+        if ok:
+            outliner_drag.drop_button(cell, wm, d, gid, text=' ')   # an empty button stays one icon wide
+        else:
+            cell.label(text='')
+
+    first_color = True
+    for r, cell, (text, kind) in zip(rows, cells, (line for line in lines if line[1] != 'inline')):
+        first = kind == 'name'
+        icon = name_icon if first else 'LINKED' if kind == 'color' and first_color else 'BLANK1'
+        first_color = first_color and kind != 'color'
+        r.active = ok or row.id in info['moving']
+        indent, name = cell[:2]
+        if indent is not None:
+            if not first:
+                filler(indent)
+            elif row.type == 'group':
+                pad, slot = fit.split_cols(indent, [lead - COL, COL])
+                if pad is not None:
+                    filler(pad)
+                arrow = 'DISCLOSURE_TRI_DOWN' if row.expanded else 'DISCLOSURE_TRI_RIGHT'
+                if ok:
+                    outliner_drag.drop_button(slot, wm, d, gid, icon=arrow)
+                else:
+                    slot.active = False
+                    slot.label(text='', icon=arrow)
+            else:
+                _lead(indent, row, lead)
+
+        if not ok:
+            name.alignment = 'LEFT'
+        nb = name.row(align=True); nb.alignment = 'LEFT'
+        if not ok:
+            if row.kind == 'item' and kind != 'color':
+                op = nb.operator('hairmesh.select_item', text=text, icon=icon, emboss=False)
+                op.item = row.id
+            elif row.kind == 'root' and first:
+                nb.operator('hairmesh.select_group', text=text, icon=icon, emboss=False).group = -1
+            else:
+                nb.label(text=text, icon=icon)
+            if first and inline:
+                nb.label(text=inline, icon='LINKED')
+            continue
+
+        room = width - lead - (side_units(row, info) if first and not stacked else 0)
+        if kind == 'color' and room < fit.natural_button(text, True) + TOGGLE_PAD:
+            icon = 'NONE'                                           # a wrapped label had smaller margins than a toggle
+        used = fit.natural_button(text, icon != 'NONE') + TOGGLE_PAD
+        link = None
+        if first and inline:
+            link = 'LINKED' if room >= used + fit.natural_button(inline, True) + TOGGLE_PAD else 'NONE'
+            used += fit.natural_button(inline, link != 'NONE') + TOGGLE_PAD
+        fills = room - used < fit.natural_button(' ', False) + TOGGLE_PAD   # no room for a filler: it would squeeze the name into "…"
+        if fills and link is None:
+            nb.alignment = 'EXPAND'
+        outliner_drag.drop_button(nb, wm, d, gid, text, icon)
+        if link is not None:                                        # (beside the name's row it takes what is left; in it the two would share evenly)
+            outliner_drag.drop_button(name if fills else nb, wm, d, gid, inline, link)
+        if not fills:
+            filler(name)
+    filler(rows[-1] if stacked else cells[0][2])
+
+
 def _draw_single(layout, context, row, hm, sel_items, info, lead, width, right_cell=False):
     """one row (or one cell of a curve | wall pair) on its own physical rows, in fixed widths (fit.split_cols): the
     indentation and the slot, the name button with "Color from" after it when it fits, the switches — on the first
@@ -1049,6 +1163,9 @@ def _draw_single(layout, context, row, hm, sel_items, info, lead, width, right_c
     rows = [layout.row(align=True) for _ in range(n)]
     widths = [lead, width - lead] if stacked else [lead, width - lead - R, R]
     cells = [fit.split_cols(rows[0], widths)] + [fit.split_cols(r, [lead, width - lead]) for r in rows[1:1 + len(rest)]]   # (the lines under the first span the switches' place too)
+    if info.get('drag') is not None and info['drag'].on:
+        _draw_drag_row(context.window_manager, row, info, lead, width, lines, rows, cells, stacked)
+        return
     lead_lay, name_lay = cells[0][0], cells[0][1]
     if lead_lay is not None:
         if right_cell:
@@ -1062,7 +1179,7 @@ def _draw_single(layout, context, row, hm, sel_items, info, lead, width, right_c
     elif row.kind == 'head':                                        # the head is never part of the HairMesh selection (outliner.select drops it): its name selects nothing
         nb = _plain_name(name_lay, row, lines[0][0])
     else:
-        nb = _name_button(name_lay, row, hm, lines[0][0])
+        nb = _name_button(name_lay, row, context.window_manager, info, lines[0][0])
     if inline:                                                      # ours (part 2 of 21/10/2026): why its colour does not show
         c = nb.row(align=True); c.active = False
         c.alignment = 'LEFT'                                        # (sized by its text: a row of the default alignment counts ten units and squeezed the name)
@@ -1086,9 +1203,7 @@ def _draw_single(layout, context, row, hm, sel_items, info, lead, width, right_c
             cell[0].label(text='')
         n2 = cell[1]; n2.alignment = 'LEFT'
         if kind == 'more' and row.kind not in ('root', 'head'):     # the rest of the name: still the name (it selects, it dims with it; the head's is a label, _plain_name)
-            r = n2.row(align=True); r.alignment = 'LEFT'
-            r.active = not (row.hidden or row.mode_hidden or row.pending)
-            op = r.operator('hairmesh.select_item', text=ln, icon='BLANK1', emboss=False); op.item = row.id
+            _name_button(n2, row, context.window_manager, info, ln, more=True)
         else:
             r = n2.row(align=True); r.alignment = 'LEFT'; r.active = kind == 'more' and not (row.kind == 'head' and row.hidden)
             r.label(text=ln, icon='LINKED' if kind == 'color' and first_color else 'BLANK1')
@@ -1154,14 +1269,49 @@ def draw_outliner(layout, context, units_x=None, width=None):
     W = max(W, 4.0)
     info['compact'] = W < COMPACT_UNITS                             # (the review of part 3 of the lot ux7: the dock at the sidebar's default width, about 9.5 units)
     hm = context.scene.hairmesh
+    d = info['drag'] = outliner_drag.begin_draw(context, bool(units_x), sel.items)
+    _draw_bar(layout, context, hm, P, sel, units_x, W, d)
+    if P is None:
+        layout.label(text='No HairMesh project', icon='INFO')
+        return
+    info['units_x'] = units_x or W
+    info['row_units'] = W
+    info['project'] = P
+    if d is not None and d.on:
+        info['moving'] = set(d.ids)
+        if d.hover is not OL.NOWHERE:
+            info['moving'].update(G.itemsToMoveTogether(P, d.ids, d.hover, 'root' if d.hover is None else 'into'))
+    col = layout.column(align=True)
+    for row in rows:
+        draw_row(col, context, row, hm, sel.items, info)
+    layout.prop(context.window_manager, 'hairmesh_outliner_filter', text='', icon='VIEWZOOM')
+    for ln in fit.wrap(footer_text(P, info), max(TEXT_MIN, W - fit.LABEL_PAD)):   # (the summary under the filter, wrapped: part 3 of the lot ux7)
+        f = layout.row(); f.active = False
+        f.label(text=ln)
+    if d is not None:
+        d.clean = True                                              # fork.30: the pressed toggle is gone from this surface
+        d.drawn = d.on
+
+
+def _draw_bar(layout, context, hm, P, sel, units_x, W, d):
     it = select.last_item(P, sel) if P is not None else None
     B = bar_units(bool(units_x))
     room = W - B                                                    # the name field's share of the bar
-    if it is not None and fit.button_need(it.name, True) + 1.0 > room:
-        if fit.button_need(it.name, True) + 1.0 <= W:               # a narrow dock: the field on a row of its own
+    need = fit.button_need(it.name, True) + 1.0 if it is not None else 0.0
+    separate = it is not None and need > room
+    wrapped = fit.wrap(it.name, max(TEXT_MIN, W - fit.ICON - fit.LABEL_PAD)) if separate and need > W else []
+    if d is not None and d.on:                                      # fork.30: reserve the field's lines above the buttons
+        text = next((t for t in d.texts if fit.label_need(t, False) <= W), 'Move')
+        layout.label(text=text)
+        if separate:
+            for _ in range(len(wrapped) or 1):
+                layout.label(text='')
+        return
+    if separate:
+        if not wrapped:                                             # a narrow dock: the field on a row of its own
             layout.prop(hm, 'item_name', text='', icon=OL.item_icon(it))
         else:                                                       # a name its field would cut: said whole (a double click on its row renames)
-            for i, ln in enumerate(fit.wrap(it.name, max(TEXT_MIN, W - fit.ICON - fit.LABEL_PAD))):
+            for i, ln in enumerate(wrapped):
                 layout.label(text=ln, icon=OL.item_icon(it) if i == 0 else 'BLANK1')
         field, b = None, layout.row(align=True)
     elif room >= 1.0:
@@ -1194,19 +1344,6 @@ def draw_outliner(layout, context, units_x=None, width=None):
     op = _bar_op(b, 'hairmesh.outliner_paste', 'PASTEDOWN', bool(clipboard(context))); op.group = g.id if g is not None else -1
     b.separator(factor=0.5)
     _bar_op(b, 'hairmesh.delete_selected', 'X', picked).keep_shape = False
-    if P is None:
-        layout.label(text='No HairMesh project', icon='INFO')
-        return
-    info['units_x'] = units_x or W
-    info['row_units'] = W
-    info['project'] = P
-    col = layout.column(align=True)
-    for row in rows:
-        draw_row(col, context, row, hm, sel.items, info)
-    layout.prop(context.window_manager, 'hairmesh_outliner_filter', text='', icon='VIEWZOOM')
-    for ln in fit.wrap(footer_text(P, info), max(TEXT_MIN, W - fit.LABEL_PAD)):   # (the summary under the filter, wrapped: part 3 of the lot ux7)
-        f = layout.row(); f.active = False
-        f.label(text=ln)
 
 
 class HAIRMESH_PT_outliner(bpy.types.Panel):
@@ -1242,10 +1379,12 @@ class HAIRMESH_PT_outliner_dock(bpy.types.Panel):
 
 
 _CLASSES = (HAIRMESH_OT_hide_selected, HAIRMESH_OT_hide_unselected, HAIRMESH_OT_reveal_hidden, HAIRMESH_OT_select_item, HAIRMESH_OT_outliner_expand, HAIRMESH_OT_outliner_reveal, HAIRMESH_OT_toggle_visible, HAIRMESH_OT_toggle_guide_power,
-            HAIRMESH_OT_cycle_guides_mode, HAIRMESH_OT_outliner_move, HAIRMESH_OT_outliner_cut, HAIRMESH_OT_outliner_paste, HAIRMESH_OT_rename_item, HAIRMESH_PT_outliner, HAIRMESH_PT_outliner_dock)
+            HAIRMESH_OT_cycle_guides_mode, HAIRMESH_OT_outliner_move, HAIRMESH_OT_outliner_cut, HAIRMESH_OT_outliner_paste, HAIRMESH_OT_outliner_drop,
+            HAIRMESH_OT_rename_item, HAIRMESH_PT_outliner, HAIRMESH_PT_outliner_dock)
 
 
 def register():
+    outliner_drag.register()
     bpy.types.WindowManager.hairmesh_outliner_open = StringProperty(name='Open Groups', description="JSON {group id: open} of the groups the user opened or closed in this session (the file's `expanded` otherwise)", default='{}')
     bpy.types.WindowManager.hairmesh_outliner_filter = StringProperty(name='Filter', description='Only the items whose name or type ("wall", "curve", "density", "free"...) contains this', default='', options={'TEXTEDIT_UPDATE'})
     bpy.types.WindowManager.hairmesh_clipboard = StringProperty(name='Clipboard', description='JSON ids of the cut items', default='[]')
@@ -1254,6 +1393,7 @@ def register():
 
 
 def unregister():
+    outliner_drag.unregister()
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
     for k in ('hairmesh_outliner_open', 'hairmesh_outliner_filter', 'hairmesh_clipboard'):
