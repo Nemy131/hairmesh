@@ -1366,7 +1366,7 @@ def brush_outside(target):
     brush['radius'] = 12
     p = frame(3, -3)
     yield from down(p)
-    check(target + ' touches only corner', active() == ['stroke'] and not op().stroke['weights'])
+    check(target + ' touches only corner', not active())
     yield from move(offset(p, 17, -10))
     yield from up(p)
     check(target + ' untouched points cost no edit', unchanged() == before)
@@ -1423,7 +1423,7 @@ def resize_during_edit(tid):
     yield from click(point(2))
     yield from click(point(3), shift=True)
     for tool in (*TRANSFORMS, 'box', 'drag', 'stroke', 'adjust'):
-        a = frame(5, 5) if tool == 'box' else point(2)
+        a = frame(5, 5) if tool == 'box' else point(1 if tool == 'drag' else 2)   # (the drag starts on an unselected point)
         b = frame(233, 183) if tool == 'box' else offset(a, -18, 10)
         if tool == 'stroke':
             yield from key('M', a)
@@ -1435,6 +1435,8 @@ def resize_during_edit(tid):
             yield from down(a, ctrl=tool == 'adjust')
         yield from move(b)
         check(tool + ' active before resize', active() == ['xf' if tool in TRANSFORMS else tool])
+        if tool == 'drag':
+            check('the press selected the dragged point', op().sel == [(0, 1)] and before[2] != op().sel)
         region = view3d()[1]
         width = region.width
         space = view3d()[0].spaces.active
@@ -1848,18 +1850,17 @@ def test():
     overlap = overlap_pref().use_region_overlap
     visible = view3d()[0].spaces.active.show_region_ui
     window, brush = prefs.profile_window(), dict(editor().BRUSH)
+    dirty = bpy.context.preferences.is_dirty
     try:
         if os.environ.get('HM_UI_SCALE'):
             view.ui_scale = float(os.environ['HM_UI_SCALE'])
         # The suite's isolated preferences are already dirty: start clean, or the check proves nothing.
-        dirty = bpy.context.preferences.is_dirty
         prefs.save_profile_window((1.25, -1.0, -1.0))
         bpy.context.preferences.is_dirty = False
         prefs.save_profile_window((1.25, -1.0, -1.0))
         check('unchanged window leaves the preferences clean', not bpy.context.preferences.is_dirty)
         prefs.save_profile_window(editor().PE.AUTO_WINDOW)
         check('window preferences changed', bpy.context.preferences.is_dirty and prefs.profile_window() == editor().PE.AUTO_WINDOW)
-        bpy.context.preferences.is_dirty |= dirty
         yield from redraw(10)
         yield from suite()
     finally:
@@ -1868,6 +1869,7 @@ def test():
         view.ui_scale, view.ui_line_width = scale, width
         overlap_pref().use_region_overlap = overlap
         view3d()[0].spaces.active.show_region_ui = visible
+        bpy.context.preferences.is_dirty = dirty
 
 
 run(test)
