@@ -1898,7 +1898,7 @@ def _warm():
 
 @persistent
 def _on_load(*_args):
-    from . import draw, meshes, ops_edges, ops_outliner, pick, profile_editor
+    from . import draw, meshes, ops_edges, ops_outliner, outliner_drag, pick, profile_editor
     _reset_caches()
     _painting.clear(); _paint_stale.clear()
     session.forget()
@@ -1907,6 +1907,7 @@ def _on_load(*_args):
     profile_editor.STATE['op'] = None                               # (a modal the load ended never runs its own end; the draw handlers read this)
     ops_edges._arrays.clear()
     ops_outliner.LAST_INVOKE.clear()
+    outliner_drag.reset()                                           # fork.30: the pressed row belonged to the previous file
     modal_keys.clear(bpy.context)                                   # (a modal the load ended: the status bar is the whole app's)
     settle_ribs_on_load()
 

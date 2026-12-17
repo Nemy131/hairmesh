@@ -105,7 +105,8 @@ is at the top of the HairMesh tab of the sidebar (N).
 - **Curves mode:** **Auto** (curves and anchors show only while you work inside the group), **Show**, or **Hide**.
 - **Color:** the swatch of a group colors its curves and meshes.
 - **Conversion:** the tick of a group.
-- **Move:** **Cut** and **Paste**, the arrow icon that appears on a group row the selection can move into, or **Move to
+- **Move:** drag the name onto a group row, or onto the project row for the root level
+  ([Tools](tools.md#drag-rows-onto-a-group)). Or use **Cut** and **Paste**, the arrow icon that appears on a group row the selection can move into, or **Move to
   Group** in the menus. **P** puts the selection
   into the group selected last; **Shift+P** takes it out to the root level.
 - **Rename:** **F2**, a double-click on the name, or the name field of the bar.
