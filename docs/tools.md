@@ -945,3 +945,24 @@ conversion ticks. It is where you select a group. See [Workflow](workflow.md#gro
   holding guides, is in the list), the conversion tick, the arrow that moves the selection into the group (it becomes
   **Paste** while something is cut) and the eye.
 - The eye of a wall hides that wall alone in the live mesh. The eye of the head hides the head object too.
+
+### Drag rows onto a group
+
+![Dragging a modifier onto the group Twintail in the pop-up](img/outliner-drag.png)
+
+Drag the name of a curve, wall, modifier or group onto a group row to move it into that group. The project row at the
+top takes it to the root level. This works the same in the **O** pop-up and in the sidebar (N) (fork.30).
+
+- Dragging a selected row moves the whole selection. Dragging any other row moves that item and leaves the
+  selection as it is.
+- While you drag, the bar over the list and the status bar say what moves and where. Raised rows can take it and the one
+  under the pointer is blue. Dimmed rows can't: the group the items are already in, a group inside itself, the head and
+  everything that isn't a group.
+- Turn the wheel to scroll a long list. **Esc**, a right click or letting go anywhere else cancels.
+- The result is the same as **Cut** and **Paste**, as one undo step. For example, drag a modifier into a group with
+  **Symmetry** on to mirror it with the rest of that group. Curves and the walls between them go together.
+- A small shake during a click still counts as a click. With Blender's default mouse settings the drag
+  starts after a little less than half a row.
+- The drag stays in the list it started in: you can't carry a row from the pop-up to the sidebar. The list doesn't
+  scroll by itself at its edges. A closed group takes the drop and then opens. In a project with more than 8,192 items
+  the rows past that number only take clicks.
