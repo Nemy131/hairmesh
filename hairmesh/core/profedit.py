@@ -13,6 +13,7 @@ all three."""
 import math
 from math import hypot
 
+from .brush import brushWeight
 from .js import clamp, js_round
 from .tube import gluedRun
 
@@ -156,12 +157,14 @@ def drag_group(pts, sel, k, i, ctrl, glue=True):
     group = press(pts, i, ctrl, glue)
     if (k, i) not in sel:
         return group, []
+    # Ctrl must split the run even when a box selected all of it.
+    excluded = gluedRun(pts, i) if ctrl and glue else group
     others = []
     for kk, j in sel:
-        if kk != k or j in group or j in others or not 0 <= j < len(pts):
+        if kk != k or j in excluded or j in others or not 0 <= j < len(pts):
             continue
         for m in press(pts, j, ctrl, glue):
-            if m not in group and m not in others:
+            if m not in excluded and m not in others:
                 others.append(m)
     return group, others
 
@@ -191,3 +194,237 @@ def move_many(pts, i, group, others, start, sx, sy, shift, ctrl, glue=True, W=FR
             b = start[j]
             pts[j] = [clamp(b[0] + cx, -1.2, 1.2), clamp(b[1] + cy, -1.1, 1.1)]   # (the clamp: a rounding past the edge)
     return q
+
+
+# ---- fork.29: box, G / R / S and Brush ----
+
+BX, BY = 1.2, 1.1
+
+
+def runs(pts, glue):
+    seen = set(); groups = []
+    for i in range(len(pts)):
+        if i not in seen:
+            group = [j for j in gluedRun(pts, i) if j not in seen] if glue else [i]
+            groups.append(group); seen.update(group)
+    return groups
+
+
+def box_points(pts, x0, y0, x1, y1):
+    left, right = sorted((x0, x1)); top, bottom = sorted((y0, y1))
+    return [i for i, (x, y) in enumerate(map(to_screen, pts)) if left <= x <= right and top <= y <= bottom]
+
+
+def box_select(before, picked, how):
+    if how == 'sub':
+        gone = set(picked)
+        return list(dict.fromkeys(p for p in before if p not in gone))
+    return list(dict.fromkeys([*before, *picked] if how == 'add' else picked))
+
+
+def transform_start(Ps, sel, glue):
+    tf = {}; selected = set(sel)
+    for k, pts in enumerate(Ps):
+        groups = [g for g in runs(pts, glue) if any((k, i) in selected for i in g)
+                  and all(math.isfinite(v) for i in g for v in pts[i])]
+        if groups:
+            start = {i: list(pts[i]) for g in groups for i in g}
+            centre = tuple(sum(start[g[0]][a] for g in groups) / len(groups) for a in (0, 1))
+            tf[k] = {'runs': groups, 'start': start, 'centre': centre}
+    return tf
+
+
+def turns(tf):
+    return any(len(t['runs']) > 1 for t in tf.values())
+
+
+def restore(Ps, tf):
+    for k, t in tf.items():
+        for i, q in t['start'].items():
+            Ps[k][i] = list(q)
+
+
+def changed_points(Ps, tf, eps=0):
+    """Indices changed since the press. Compare against the start even if another editor changed the model."""
+    for k, t in tf.items():
+        for i, q in t['start'].items():
+            if not all(x == y or abs(x - y) <= eps or (math.isnan(x) and math.isnan(y))
+                       for x, y in zip(Ps[k][i], q)):
+                yield k, i
+
+
+def unchanged(Ps, tf, eps=1e-9):
+    return next(changed_points(Ps, tf, eps), None) is None
+
+
+def _points(tf):
+    for k, t in tf.items():
+        for g in t['runs']:
+            yield k, g, t['start'][g[0]], t['centre']
+
+
+def _put(pts, group, start, q):
+    # Only correct round-off. An imported coordinate beyond the edge may stay there.
+    p = [clamp(v, -b, b) if abs(s) <= b else v for s, v, b in zip(start, q, (BX, BY))]
+    for i in group:
+        pts[i] = list(p)
+
+
+def _offset(points, dx, dy):
+    # Intersect the allowed offsets, including zero even for points already outside.
+    for (x, y), w in points:
+        dx = clamp(dx, min(0, (-BX - x) / w), max(0, (BX - x) / w))
+        dy = clamp(dy, min(0, (-BY - y) / w), max(0, (BY - y) / w))
+    return dx, dy
+
+
+def translate(Ps, tf, dx, dy):
+    dx, dy = _offset(((q, 1) for _, _, q, _ in _points(tf)), dx, dy)
+    if dx == dy == 0:
+        restore(Ps, tf)
+    else:
+        for k, g, q, _ in _points(tf):
+            _put(Ps[k], g, q, (q[0] + dx, q[1] + dy))
+    return dx, dy
+
+
+def pointer_scale(m, c, d0):
+    # Match the start distance even within a pixel of the pivot.
+    return max(math.dist(m, c), 1) / d0
+
+
+def scale_by(Ps, tf, f, axis):
+    axes = (0, 1) if axis is None else (0,) if axis == 'X' else (1,)
+    lo, hi = -math.inf, math.inf
+    for _, _, q, c in _points(tf):
+        for a in axes:
+            d = q[a] - c[a]; b = (BX, BY)[a]
+            if d:
+                l, h = sorted(((-b - c[a]) / d, (b - c[a]) / d))
+                lo = max(lo, min(1, l)); hi = min(hi, max(1, h))
+    f = clamp(f, lo, hi)
+    if abs(f) < 0.01:
+        f = -0.01 if f < 0 and lo <= -0.01 else 0.01
+    if f == 1:
+        restore(Ps, tf)
+    else:
+        for k, g, q, c in _points(tf):
+            p = list(q)
+            for a in axes:
+                p[a] = c[a] + (q[a] - c[a]) * f
+            _put(Ps[k], g, q, p)
+    return f
+
+
+def _angles(points, ang, step):
+    yield ang
+    sign = 1 if ang > 0 else -1
+    if step > 0:
+        for i in range(1, math.ceil(abs(ang) / step)):
+            yield ang - sign * i * step
+        yield 0.0
+        return
+    # Going back at most one revolution, a fitting arc starts at an edge or a full turn.
+    base = math.floor(abs(ang) / math.tau) * math.tau
+    end = abs(ang) - base
+    candidates = {0.0}
+    for (cx, cy), dx, dy, bounds in points:
+        r = hypot(dx, dy)
+        if not r:
+            continue
+        phase = math.atan2(dy, dx)
+        for origin, centre, limits in zip((0, math.pi / 2), (cx, cy), bounds):
+            for edge in limits:
+                v = (edge - centre) / r
+                if -1 <= v <= 1:
+                    a = math.acos(v)
+                    for theta in (origin + a, origin - a):
+                        offset = (sign * (theta - phase)) % math.tau
+                        if offset <= end:
+                            candidates.add(offset)
+    for offset in sorted(candidates, reverse=True):
+        yield sign * (base + offset)
+
+
+def rotate(Ps, tf, ang, step=0.0):
+    groups = list(_points(tf))
+    points = []
+    for _, _, q, c in groups:
+        bounds = [(min(-b, s), max(b, s)) for s, b in zip(q, (BX, BY))]
+        points.append((c, q[0] - c[0], q[1] - c[1], bounds))
+    for a in _angles(points, ang, step):
+        if a == round(a / math.tau) * math.tau:
+            restore(Ps, tf)
+            return a
+        cs, sn = math.cos(a), math.sin(a)
+        result = []
+        for (cx, cy), dx, dy, bounds in points:
+            p = (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs)
+            if any(v < l - 1e-9 or v > h + 1e-9 for v, (l, h) in zip(p, bounds)):
+                break
+            result.append(p)
+        else:
+            for (k, g, q, _), p in zip(groups, result):
+                _put(Ps[k], g, q, p)
+            return a
+
+
+def brush_weights(pts, sx, sy, R, hard):
+    weights = {}
+    for i, q in enumerate(pts):
+        if not all(map(math.isfinite, q)):
+            continue
+        x, y = to_screen(q)
+        w = brushWeight(hypot(x - sx, y - sy), R, hard)
+        if w > 0:
+            weights[i] = w
+    return weights
+
+
+def brush_move(pts, start, weights, dx, dy, glue):
+    groups = [(g, start[g[0]], weights[g[0]]) for g in runs(start, glue) if weights.get(g[0], 0) > 0]
+    dx, dy = _offset(((q, w) for _, q, w in groups), dx, dy)
+    for g, q, w in groups:
+        if dx == dy == 0:
+            for i in g:
+                pts[i] = list(start[i])
+        else:
+            _put(pts, g, q, (q[0] + w * dx, q[1] + w * dy))
+
+
+def brush_smooth(pts, sx, sy, R, hard, amt, glue):
+    groups = runs(pts, glue)
+    if len(groups) < 3:
+        return False
+    weights = brush_weights(pts, sx, sy, R, hard)
+    before = [pts[g[0]] for g in groups]                            # _put replaces points, so neighbours stay frozen
+    moved = False
+    for j, g in enumerate(groups):
+        f = amt * weights.get(g[0], 0)
+        if f:
+            a, q, b = before[j - 1], before[j], before[(j + 1) % len(groups)]
+            p = [v + f * ((l + h) / 2 - v) for l, v, h in zip(a, q, b)]
+            if p != q and all(map(math.isfinite, p)):
+                _put(pts, g, q, p)
+                moved = True
+    return moved
+
+
+def type_key(typed, ch):
+    if ch == 'BACK':
+        return typed[:-1]
+    if ch == '-':
+        return typed[1:] if typed.startswith('-') else '-' + typed
+    return typed if ch == '.' and '.' in typed else typed + ch
+
+
+def typed_value(typed):
+    try:
+        v = float(typed)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def snap_to(v, step):
+    return round(v / step) * step if step > 0 else v
