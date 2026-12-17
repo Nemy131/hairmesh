@@ -61,6 +61,9 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   closing the editor. Press **Enter** or click **×** to finish.
 - **[Drag in the Outliner](docs/tools.md#drag-rows-onto-a-group)** (fork.30): drag a curve, wall, modifier or group onto
   a group row to move it there, or onto the project row for the root level. It works in the **O** pop-up and the sidebar.
+- **[Thickness and tilt per anchor](docs/tools.md#profile-page-and-sheet)** (fork.32): select anchors on a curve with a Profile
+  modifier, then use **Alt+S** for the thickness and **Ctrl+T** for the tilt. The anchor sheet shows the values.
+  **Twist the Profile** in the Curls is an amount now, with its own start along the lock and a share per anchor.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.

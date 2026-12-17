@@ -429,7 +429,7 @@ class HAIRMESH_OT_copy_modifier(bpy.types.Operator):
         return _tube_poll(cls, context)
 
     def execute(self, context):
-        _root, _P, t = selected_tube(context)
+        _root, P, t = selected_tube(context)
         if self.profile_only:
             clip, msg = MOD.copyProfile(t)
             if clip is None:
@@ -437,7 +437,7 @@ class HAIRMESH_OT_copy_modifier(bpy.types.Operator):
                 return {'CANCELLED'}
             PROFILE_CLIP[0] = clip
         else:
-            CLIP[0], msg = MOD.copyModifier(t)
+            CLIP[0], msg = MOD.copyModifier(t, P.items.get(t.src))
         self.report({'INFO'}, msg)
         select.redraw(context)
         return {'FINISHED'}
@@ -576,6 +576,7 @@ def tube_rows(context, P, t, room):
     """the sheet of a Profile modifier (tubeProps 10493): its curve, the three parts (radius, rotation; the profile
     editor is 4.6b), Collapse the tip and its length, Convert, Auto radius, Copy / Paste"""
     from .props import measure
+    from .ops_tubeanchor import modifier_rows
     from .tool import GAP, align_fields, block, button_rows, buttons, field, group_label, why_item
     c = P.items.get(t.src)
     from .tool import named_on
@@ -594,6 +595,7 @@ def tube_rows(context, P, t, room):
              [('prop', 'tube_collapse', 'Collapse the Tip')]]
     if t.p.get('collapse'):
         rows.append([field('Tip Length', ('prop', 'tube_tip_len', ''))])
+    rows += modifier_rows(context, P, t)
     # (item 8 of the lot: the rest as icons, their names in the tooltips and the list menu; lot 1.2b: Convert at the
     # width of its text, the icons apart from it, Copy and Paste a family)
     rows += [[GAP], [buttons(context, ('op', 'hairmesh.convert_tube', 'Convert to Curves & Walls', 'OUTLINER_OB_SURFACE', {}),

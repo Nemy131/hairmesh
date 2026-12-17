@@ -11,6 +11,7 @@ tests/test_symmetry_parity.py count on both. The toast, the undo step (commit) a
 objects (setItemObj, renderOutliner) are the caller's."""
 from . import attach as AT
 from . import model as M
+from . import tubeanchor as TA
 from .conversion import new_token
 from .convert import curveOnPlane, mirrorPt, symOf, wallOnPlane
 from .curves import markAnchorsDirty
@@ -348,9 +349,9 @@ def _applyOne(P, g, later, pending, made=None):
     for s in [i for i in lst if i.type == 'surface' and not wallOnPlane(P, i, ax)]:
         addItem(P, 'surface', par(s), {'name': s.name + ' mirror', 'visible': s.visible, 'a': imap.get(s.a, s.a), 'b': imap.get(s.b, s.b), 'p': dict(s.p), 'dirty': True})
     pts = [i for i in lst if i.type == 'patch']
+    aid_map = {aid: n.id for aid, n in amap.items()}
     if pts:                                                         # fork.14: mirror patches onto the mirrored curves
         from .patches import validPatch
-        aid_map = {aid: n.id for aid, n in amap.items()}
         for pt in pts:
             if pt.sides and all(curveOnPlane(P, P.items.get(sd['c']), ax) for sd in pt.sides):
                 continue
@@ -375,7 +376,8 @@ def _applyOne(P, g, later, pending, made=None):
     def flipProf(Pr):
         return [[-q[0], q[1]] for q in Pr][::-1]
     for t in [i for i in lst if i.type == 'tube' and (i.src in imap or i.src in flat)]:
-        p = dict(t.p)
+        p = dict(TA.pruned(P.items.get(t.src), t.p))                # fork.32: an outside mirror can reuse a stale id
+        p = TA.renamed(p, {} if t.src in flat else aid_map, -1)     # fork.32: shared anchors keep their ids
         for k in ('rot0', 'rot1', 'rot2'):
             if p.get(k):
                 p[k] = -p[k]

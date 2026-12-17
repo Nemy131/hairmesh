@@ -23,6 +23,7 @@ import re
 from math import hypot
 
 from . import curves as CM, edit
+from . import tubeanchor as TA
 from .crown import crownCurves, crownStep
 from .geom import pointOnCurve, resample
 from .js import clamp, js_max, js_or
@@ -360,6 +361,7 @@ def detachFromConnector(P, sel, a):
     n = edit.newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man
     for c in users:
         c.anchors = [n if x is a else x for x in c.anchors]
+        TA.rename(P, c, {a.id: n.id})                               # fork.32
         o = c.ovr.pop(a.id, None)
         if o is not None:
             c.ovr[n.id] = type(o)(in_=o.in_.clone() if o.in_ else None, out=o.out.clone() if o.out else None)
@@ -455,6 +457,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
             a.pos.x = cx
         if a.id not in mid:
             mid.append(a.id)
+    TA.bake(P, low)                                                 # fork.32: the lower connector loses the replaced side
     for a in part.anchors:                                          # the parting line lies on the plane
         toMid(a)
     # the lower connector: the master side, the middle, the master side mirrored — in the connector's order
@@ -521,6 +524,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
     for a in foreign:
         if id(a) not in reused:
             insertIntoConnector(P, low, a); CM.rebuildCurve(P, low)
+    TA.clean(P, low)                                                # fork.32: only now are all the foreign anchors back
     CM.markAnchorsDirty(P, [*part.anchors, *low.anchors])
     for c in P.curves():
         if c.parent == k.parent:
@@ -737,6 +741,28 @@ def recordSym(P):
         k.sym_last.update((a.id, a.pos.clone()) for a in _unpaired(P, k, sy))   # (lot 1.1.2: the anchors with no pair too)
 
 
+def syncPaths(P):
+    paths = {c.id: c for c in P.curves() if c.path}
+    for c in paths.values():
+        run = CM.pathAnchors(P, c.path)
+        if run and (len(run) != len(c.anchors) or any(a is not b for a, b in zip(run, c.anchors))):
+            break
+    else:
+        return []
+    # A path of a path may lose anchors only after its source has synced.
+    saved = [(t, t.p, t.dirty) for t in P.tubes() if t.src in paths]
+    for c in {paths[t.src] for t, p, dirty in saved if TA.KEY in p}:
+        TA.bake(P, c)
+    changed = CM.syncPathCurves(P)
+    for c in changed:
+        TA.clean(P, c)
+    ids = {c.id for c in changed}
+    for t, p, dirty in saved:
+        if t.src not in ids:
+            t.p, t.dirty = p, dirty
+    return changed
+
+
 def frameSync(P, edges=None, on_moved=None):
     """The crown part of the original's frame (14804-14809): crownSymSync, syncPathCurves (1.0.2), the dirty curves
     rebuilt, updateAttachments, the dirty curves rebuilt — D4.8: run at the end of every operator that changes the
@@ -744,7 +770,7 @@ def frameSync(P, edges=None, on_moved=None):
     caller touches them, where the original sets S.surfDirty). Without a crown or an attached anchor nothing else could
     move: nothing more is done (the dirty curves wait for the next rebuild). Returns (the anchors moved, the toasts)."""
     if not P.crowns() and not any(a.att is not None for a in P.anchors.values()):
-        ch = CM.syncPathCurves(P)                                   # (edge curves stay on the curves they run along)
+        ch = syncPaths(P)                                           # fork.32 (edge curves stay on the curves they run along)
         if edges is not None:
             edges.extend(ch)
         return [], []
@@ -752,7 +778,7 @@ def frameSync(P, edges=None, on_moved=None):
     moved = crownSymSync(P, said)
     if moved and on_moved is not None:                              # fork.28: attachments need the turned handles
         on_moved(moved)
-    ch = CM.syncPathCurves(P)
+    ch = syncPaths(P)                                                # fork.32
     if edges is not None:
         edges.extend(ch)
     CM.rebuild_dirty(P)

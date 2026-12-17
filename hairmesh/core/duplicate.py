@@ -9,6 +9,7 @@ toasts, undo steps (commit) and display objects are the caller's."""
 from typing import Any
 
 from . import model as M
+from . import tubeanchor as TA
 from .edit import addItem, makeCurve, newAnchor
 from .groups import convTargets, curvesIn, outlinerOrder
 from .guides import discBasis, discRings
@@ -310,8 +311,12 @@ def duplicateSelection(P, sel_items, sel_anchors):
             n.mask = {imap.get(int(cid), cid): list(W) for cid, W in o.mask.items()}
     for s in new_surfs:
         s.a = imap.get(s.a, s.a); s.b = imap.get(s.b, s.b)
+    id_of = {aid: n.id for aid, n in amap.items()}
     for t in new_tubes:
+        src = t.src
         t.src = imap.get(t.src, t.src)
+        if t.src != src:                                            # fork.32: a modifier copied alone keeps the original ids
+            t.p = TA.renamed(TA.pruned(P.items.get(src), t.p), id_of)
     for g in new_guides:
         for h in g.hits:
             h['c'] = imap.get(h.get('c'), h.get('c'))
@@ -330,7 +335,6 @@ def duplicateSelection(P, sel_items, sel_anchors):
         t = P.items.get(x.tube)
         if t is not None:
             t.dirty = True
-    id_of = {aid: n.id for aid, n in amap.items()}
     if new_patches:                                                 # fork.14: remap copied patch sides and drop any invalid copy
         from .edit import deleteItem
         from .patches import validPatch
