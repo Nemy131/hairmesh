@@ -110,6 +110,9 @@ def _wire(P, pairs, matrix):
         preview.p = dict(t.p)
         fr = TA.fractions(c)
         ts = sorted(set(fr).union(i / 47 for i in range(48)))
+        ev = TA.evaluator(c, preview.p)
+        if ev is not None and ev.tilts:
+            ts = TA.sections(ts, ts, ev)                            # (only adds rings: every place is kept)
         rings = TB.ringsAt(P, preview, c, ts, 48)
         n = len(rings[0])
         corners = min(n, 12)

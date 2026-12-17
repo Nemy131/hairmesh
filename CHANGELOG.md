@@ -18,6 +18,8 @@ These changes build on fork.31 and were checked only in Blender 5.3.0.
   **Rotation in Spiral** offsets the angle, as before.
 - Hair that uses none of this keeps exactly the same surface. The original app and earlier forks ignore the new
   values: they show the lock without the changes at the anchors, a partial twist as 100% and its start at the root.
+- Cancelling a right-click insertion after dragging now restores the curve immediately. Previously the dragged
+  shape stayed until the next edit and **Convert to Curves & Walls** used it.
 
 ## 1.2.0+fork.31 (unofficial fork, github.com/Nemy131/hairmesh)
 

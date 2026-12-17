@@ -11,7 +11,7 @@ draw them: `extra`), and asks which part of the model the row tables depend on (
 across an undo (live.row_tables, 16/10/2026)."""
 import json
 
-from .curves import rebuildCurve, syncPathCurves
+from .curves import rebuildCurve
 from .guides import rebuildGuide
 from .js import truthy
 from .model import CONV_KEYS
@@ -26,7 +26,8 @@ def settle(P, extra=(), cam_dir=None):
     1.0.2: first the edge curves follow the curves they run along (syncPathCurves, 16623: before the rebuild); the flat
     locks' ribbons last (core/rib.frameRibs, 14823); `cam_dir` is camDir() for a ribbon without its own view (a file's
     `rib`)."""
-    syncPathCurves(P)
+    from .crowntool import syncPaths
+    syncPaths(P)
     n_curves = 0; seen = set(extra); changed = []
     for c in P.curves():
         if c.dirty:

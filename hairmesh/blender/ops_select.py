@@ -472,6 +472,7 @@ class _AnchorDragMixin:
         CT.syncRestore(P, self.sync0)
         gone = False
         if d.inserted:
+            CM.markAnchorsDirty(P, d.list)  # While the inserted anchor still belongs to its curves.
             a = d.list[0]
             for c in edit.curvesWith(P, a):
                 edit.removeAnchorFromCurve(P, c, a, False, trial=True)   # fork.32: a cancelled insertion writes no values
