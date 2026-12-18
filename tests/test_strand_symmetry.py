@@ -173,6 +173,30 @@ class Apply(unittest.TestCase):
         for i, p in at0.items():
             self.assertLess(mirrorPt(P, p, 'y').distanceTo(s1.at[i]), TOL)
 
+    def test_large_offsets(self):
+        # Offsets above the input limit (a scaled project) keep their sign rule: nothing on the way re-applies that limit.
+        import tube_baseline
+        from hairmesh.core.vec3 import V3
+        for pts, axis in (([(1, 0, 0), (2, 0, 0)], 'y'), ([(0.3, 2.0, 0.1), (0.9, 0.2, 0.4)], 'x')):
+            with self.subTest(axis=axis):
+                P, c, t = lock('two')
+                ctr = P.S.center
+                for a, q in zip(c.anchors, pts):
+                    a.pos.copy(V3(ctr.x + q[0], ctr.y + q[1], ctr.z + q[2]))
+                c.dirty = True
+                curves.rebuild_dirty(P)
+                t.p = SUB.scaled(SUB.placed(SUB.made(P, t, 2), {1: (600000.0, 300000.0, 0.0)}), 2)
+                self.assertEqual(SUB.rows(t.p)[0][2:4], (1200000.0, 600000.0))
+                at0 = {i: p.clone() for i, p in tube.strand(P, t, c).at.items()}
+                g = P.groups()[0]
+                g.sym = {'on': True, 'axis': axis}
+                symmetry.applySymmetry(P, g)
+                curves.rebuild_dirty(P)
+                n = next(x for x in P.tubes() if x.name == t.name + ' mirror')
+                s1 = tube.strand(P, n, P.items[n.src])
+                for i, p in at0.items():
+                    self.assertLess(mirrorPt(P, p, axis).distanceTo(s1.at[i]), 1e-6 * max(1.0, p.length()))
+
     def test_off_and_unreadable(self):
         P, c, t = lock('bend', extras=CASES['curl'])
         edited(P, t, off=True)

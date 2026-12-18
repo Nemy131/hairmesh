@@ -245,11 +245,15 @@ def without(p):
     return {k: v for k, v in p.items() if k != KEY} if has(p) else p
 
 
-def mirrored(p):
-    # Apply Symmetry's copy: the reflected B axis needs the opposite sign. Unknown data stays as it is.
+def mirrored(p, turned=False):
+    # Apply Symmetry's copy: the reflected B axis needs the opposite sign; where the copy's start normal is the reflected
+    # one reversed (turned), N takes the sign instead. Unknown data stays as it is. The values are read ones, so they are
+    # written as they are (no input limit).
     data = _read(p)
     if not data:
         return {**p, KEY: copy.deepcopy(p[KEY])} if KEY in p else p
+    if turned:
+        return _write(p, ((r[0], r[1], -r[2] + 0.0, r[3], r[4]) for r in data[0]))
     return _write(p, ((*r[:3], -r[3] + 0.0, r[4]) for r in data[0]))
 
 
