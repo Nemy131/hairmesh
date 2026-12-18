@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""fork.36: run with tests/run_live.ps1 -Test tests/bl_live_strand_transform_test.py."""
+"""fork.36: run with tests/run_live.ps1 -Test tests/bl_live_strand_transform_test.py, HM_UI_SCALE=1 or 1.5."""
 import math
 import os
 import sys
@@ -11,6 +11,23 @@ from mathutils import Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hm_live import check, commit, ev, m, ov, press, redo, redraw, run, saved, state, undo, view3d, wait
+
+
+def ui():
+    return bpy.context.preferences.system.ui_scale
+
+
+def set_scale():
+    # HM_UI_SCALE=1 or 1.5 (or 150): system.ui_scale includes the display's DPI, the writable control is on view.
+    target = float(os.environ.get('HM_UI_SCALE', '1').rstrip('%'))
+    if target >= 100:
+        target /= 100
+    for _ in range(5):
+        if abs(ui() - target) < .001:
+            break
+        bpy.context.preferences.view.ui_scale *= target / ui()
+        yield from redraw(10)
+    check('System UI scale', abs(ui() - target) < .001, ui())
 
 
 def fixture():
@@ -150,18 +167,22 @@ def refused(tid, op, message, **kw):
     before = snapshot(tid)
     p0 = state()[1].items[tid].p
     reports = []
-    cls = getattr(m('blender.ops_transform'), 'HAIRMESH_OT_' + op)
+    strands = m('blender.strands')
+    real = strands.say
 
-    def capture(self, level, text):
+    # bpy resolves Operator.report before a patched class attribute: the strand refusals go through strands.say.
+    def capture(op, text, level='INFO'):
         reports.append((level, text))
+        real(op, text, level)
 
-    with ov(), patch.object(cls, 'report', capture, create=True):
+    with ov(), patch.object(strands, 'say', capture):
         r = getattr(bpy.ops.hairmesh, op)(**kw)
-    check(op + ' cancelled with INFO', r == {'CANCELLED'} and ({'INFO'}, message) in reports, (r, reports))
+    check(op + ' cancelled with INFO', r == {'CANCELLED'} and reports == [('INFO', message)], (r, reports))
     check(op + ' unchanged', snapshot(tid) == before and state()[1].items[tid].p is p0)
 
 
 def test():
+    yield from set_scale()
     tid, ids, aid = yield from fixture()
     yield from select_strand(tid, ids)
     original = snapshot(tid)[0]

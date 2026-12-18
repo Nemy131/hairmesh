@@ -16,10 +16,17 @@ These changes build on fork.35 and were checked only in Blender 5.3.0.
     anchor is not removed: it goes back to 0).
   - The sheet offers **Anchors** (resamples to a new count), **Use the Adjustments** (off shows the lock without
     them), **Reset Selected**, **Reset All** and **Remove Strand Curve**.
-  - An adjustment affects only the section between its neighbour anchors, and the root does not move. Adjustments
+  - An adjustment reaches as far as the neighbour anchors on each side while those are unmoved (up to one anchor
+    further once a neighbour has an adjustment of its own), and the root does not move. Adjustments
     stay in place when you cut, join, reverse or extend the main curve. **Convert to Curves & Walls** uses the
     adjusted shape, and **Apply Symmetry** gives the copy a mirrored strand curve as well.
-- Limits: the Brush does not move strand anchors yet (next version). **Shift+D** cannot duplicate strand anchors.
+- **Cutting a curve right after an anchor was inserted keeps guide hits in place.** The cut read its position from
+  the curve's length before the insertion, so a cut at a quarter of a two-anchor curve counted as its end and a
+  guide hit could land on the wrong piece. This also changes where such hits sit on curves without a strand curve.
+- A Mask whose **Affects Only** names an Extra that was deleted while hidden now updates the lock at once.
+- Limits: the Brush does not move strand anchors yet (next version). While a strand curve is shown, **RMB** on its
+  line adds a strand anchor; on a lock without Curls or Noise that line lies on the main curve, so deselect first (**Alt+A**)
+  to insert a main anchor there. **Shift+D** cannot duplicate strand anchors.
   **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors. Changing the turns of
   the Curls can put an adjustment on another coil.
 
