@@ -329,6 +329,19 @@ def _conv_read(conv):
     return {k: v for k, v in conv.items() if k not in _GONE_KEYS} or None
 
 
+def _bend_in(v):
+    """fork.37: Bend Angle of a converted edge (`bd` in the file): degrees in [0, 90]; non-number / overflow / NaN / inf / <= 0 -> 0."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return 0.0
+    try:
+        x = float(v)
+    except OverflowError:
+        return 0.0
+    if not math.isfinite(x) or x <= 0:
+        return 0.0
+    return 90.0 if x > 90 else x
+
+
 def _item_from_dict(o, proj):
     t = o['type']
     c = _common(o)
@@ -348,7 +361,7 @@ def _item_from_dict(o, proj):
             ovr[int(k)] = M.HandleOverride(in_=_v3(v['in']) if v.get('in') else None, out=_v3(v['out']) if v.get('out') else None)
         return M.Curve(**c, anchors=anchors, ovr=ovr, closed=bool(o.get('closed')), ring=o.get('ring'), round=o.get('round'), fair=o.get('fair'),
                        asm=o.get('asm'), asrc=[_v3(a) for a in o['asrc']] if o.get('asrc') else None, junc=bool(o.get('junc')), conn=o.get('conn'),
-                       para=bool(o.get('para')),
+                       para=bool(o.get('para')), bend=_bend_in(o.get('bd')),  # fork.37
                        rib=_copy(o['rib']) if truthy(o.get('rib')) else None,  # 1.0.2 (restore, 1359: JS truth, {} kept)
                        path=[list(x) for x in o['path']] if truthy(o.get('path')) else None,   # ([] kept, 1360)
                        mirOf=(o['mo'][0], o['mo'][1]) if o.get('mo') else None)   # (ours, lot 1.4c: the curve this one is the Apply Symmetry mirror of)
@@ -573,6 +586,8 @@ def snapshot(proj, mesh_data=True):
                 o['mo'] = [it.mirOf[0], it.mirOf[1]]                # (ours, lot 1.4c)
             if it.para:
                 o['para'] = True                                    # 1.0.1 (1204)
+            if it.bend > 0:
+                o['bd'] = it.bend                                   # fork.37: Bend Angle of a converted edge (degrees)
             if truthy(it.rib):
                 o['rib'] = js_json_copy(it.rib)                     # 1.0.2 (1316): a flat lock (core/rib.py; NaN weights write null)
             if truthy(it.path):

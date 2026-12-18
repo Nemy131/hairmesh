@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
+
+- **Existing projects:** Bend Angle defaults to 15° on all Profile modifiers,
+  including those saved in older versions. Opening an existing project may
+  change the preview of curved strands and the result of their next Convert
+  to Curves & Walls. Set **Bend Angle** to **0°** below **Loop Step** in the
+  modifier panel to restore the previous behavior. Already converted meshes
+  are unchanged.
+
+These changes build on fork.36 and were checked only in Blender 5.3.0.
+
+- **Bend Angle.** Automatically adds loops where a Profile modifier's strand bends sharply, targeting roughly this
+  many degrees of centre-line turn between neighbouring loops while leaving gentler stretches close to **Loop Step**.
+  - Set **Bend Angle** (0° to 90°, default **15°**, **0°** = off) directly below **Loop Step** on the Profile
+    modifier sheet. Setting **0°** keeps the exact fork.36 output.
+  - **Preview matches Convert.** A shared plan computes the preview loops, wall faces, winding, painted Extra
+    weights and Disc Guide hits from the same conversion and row tables used by **Convert to Curves & Walls**,
+    including closed curves, collapsed tips, asymmetric or glued profiles, Curls, Noise and Masks.
+  - **Budget and fallback.** Locks keep within a 385-loop cap (and 160 anchor sections on Convert). On Convert,
+    original anchors, closure, Collapse, anchor Tilt and Strand Curve points are kept first; Curls, Noise, Tilt and
+    Bend sections are added only within the remaining 160-section budget. If mandatory gap checks cannot fit in the
+    budget (for instance, very small steps on long curled strands), the lock falls back cleanly to the exact off (0°)
+    result and stores `0` on the converted edges.
+  - **Scope and interactions.** Applies only to Profile strands (including closed curves) — not wall-built locks,
+    Crowns or Patch walls, nor after Convert to locks welded along a shared segment with another lock or opened by
+    deleting a wall. It is also off for strands in a group (or below a group) that has non-Relax **Even Loops**, and
+    for strands near or welded to a converted **Proxy Shell**'s painted locks (the preview uses a conservative check
+    and shows the 0° result; Convert itself checks the real **Proxy Shell** / **Even Loops** cover and converts with
+    0° when the new lock is covered). With **Guides**, higher Priority weakens the curvature effect; with **Density**,
+    values above 1 take whichever spacing is denser and values below 1 coarsen together (legacy Tip Density is
+    evaluated after Tip migration).
+  - **Editing and performance.** On edges converted with Bend Angle > 0, Unweld, Detach (group and connector) and
+    Split Ends preserve only section markers (`sec`) on new anchors (for a shared anchor, only when every edge using
+    it has Bend Angle > 0), and new branch curves from Split Ends do not inherit Bend Angle. Split at Anchor and wall
+    cuts carry `para` and Bend Angle; Join and same-piece merges keep it only when both sides match (0 otherwise);
+    Duplicate and **Apply Symmetry** copy it. Plans are cached by input fingerprint, `resampleParallel` uses binary
+    search, and heavy strands skip mid-drag pause rebuilds and update once on release.
+
+Known limitations:
+
+- Near Even Loops or a Proxy Shell, the preview may still differ from the converted result, as in earlier versions;
+  Bend Angle is not applied to strands those sets cover.
+
 ## 1.2.0+fork.36 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.35 and were checked only in Blender 5.3.0.

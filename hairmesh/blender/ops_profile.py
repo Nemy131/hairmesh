@@ -170,6 +170,12 @@ def _get(key, default, conv=lambda v: v):
     return getter
 
 
+def _get_bend(self):
+    """fork.37: Bend Angle in degrees (unset / invalid -> BEND_DEFAULT, 0 -> off)."""
+    _r, _P, t = _tube()
+    return float(TB.bendOf(t.p)) if t is not None else float(TB.BEND_DEFAULT)
+
+
 def _set_step(v):
     """the modifier's own loop step (lot 4.7b item 4): a value of its own, or 0 — the key goes (it inherits again)"""
     root, P, t = _tube()
@@ -204,6 +210,10 @@ class HairMeshTubeProps(PropertyGroup):
                                 get=_get('tipLen', 0.25, float), set=_set('tipLen', f32))
     tube_step: FloatProperty(name='Loop Step', description="This modifier's own loop step: the loops of its lock after Convert, and of its preview now. 0: its group's step (the lock gets it on Convert)",
                              min=0.0, soft_max=10000.0, precision=2, get=_get('step', 0.0, float), set=lambda self, v: _set_step(v))
+    tube_bend: FloatProperty(name='Bend Angle',
+                             description='Adds loops where the curve bends sharply: about this many degrees between two loops. 0: off',
+                             min=0.0, max=90.0, default=15.0, precision=1, step=100,
+                             get=_get_bend, set=_set('bend', f32))   # fork.37: degrees (no subtype); 0 stored explicitly
 
 
 add_unit_twins(HairMeshTubeProps, 'tube_r0', 'tube_r1', 'tube_r2', 'tube_step')
@@ -591,7 +601,10 @@ def tube_rows(context, P, t, room):
     inh = TB.tubeStep(P, TB_inherit(t)) if not own else None
     why = (f"Its own: only this modifier's lock (a group of its own on Convert). 0 inherits {_inherit_from(P, t)}." if own
            else f'Inherits {_inherit_from(P, t)}: {inh:.4g}. The preview shows the loops Convert will make.')
+    bend_why = ('Target curve bend between neighboring loops (degrees). Defaults to 15° when unset; 0 turns it off. '
+                'Applies only to Profile strands, not wall-built locks.')
     rows += [[GAP], [field('Loop Step', ('prop', measure(P, 'tube_step'), ''), (1.0, [why_item(why)]))],   # (lot 4.7b item 4, ours: the loops it will have; the preview shows them)
+             [field('Bend Angle', ('prop', 'tube_bend', ''), (1.0, [why_item(bend_why)]))],                 # fork.37: curvature-based loop density
              [('prop', 'tube_collapse', 'Collapse the Tip')]]
     if t.p.get('collapse'):
         rows.append([field('Tip Length', ('prop', 'tube_tip_len', ''))])
