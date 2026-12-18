@@ -18,7 +18,7 @@ from .curves import markAnchorsDirty
 from .duplicate import makeGuide
 from .edit import addItem, curvesWith, makeCurve, newAnchor
 from .js import index_of
-from .tube import extrasOf
+from .tube import extrasOf, mirroredExtra, onlyList
 
 
 def symmetryMessage(mg):
@@ -226,7 +226,7 @@ def _applyOne(P, g, later, pending, made=None):
       reversed, confirmed (pending false), with no source walls;
     - every Profile modifier of a mirrored curve (12526): "<name> mirror" on the mirrored curve, the profile mirrored
       across the lock (x negated, the order reversed so it keeps its winding; the three profiles of `profs` too), rot0 /
-      rot1 / rot2 negated, its extras (xmod) copied with the twist's `deg` negated, the masks copied;
+      rot1 / rot2 negated, twist, noise and curls mirrored, masks retargeted to the copied extras (fork.35);
     - crowns, caps, fill holes, density items: not copied.
     Then the group's symmetry is switched off (g.sym = {...sym, on: false}) and every curve is dirty.
 
@@ -372,9 +372,10 @@ def _applyOne(P, g, later, pending, made=None):
         n = makeGuide(P, gd.parent, [{'c': imap.get(h.get('c'), h.get('c')), 't': h.get('t')} for h in gd.hits], dict(gd.p))
         n.name = gd.name + ' mirror'; n.visible = gd.visible
     # profile modifiers on the mirrored curves: the profile is mirrored across the lock (x -> -x, the order reversed so it
-    # keeps its winding), the rotations and the twist turn the other way; the extras go with them (12526)
+    # keeps its winding), the rotations and extras mirrored too (12526)
     def flipProf(Pr):
         return [[-q[0], q[1]] for q in Pr][::-1]
+    xmap = {}; masks = []
     for t in [i for i in lst if i.type == 'tube' and (i.src in imap or i.src in flat)]:
         p = dict(TA.pruned(P.items.get(t.src), t.p))                # fork.32: an outside mirror can reuse a stale id
         p = TA.renamed(p, {} if t.src in flat else aid_map, -1)     # fork.32: shared anchors keep their ids
@@ -385,10 +386,13 @@ def _applyOne(P, g, later, pending, made=None):
         if t.profs:
             n.profs = [flipProf(Pr) for Pr in t.profs]; n.profile = n.profs[0]
         for x in extrasOf(P, t):
-            xp = dict(x.p)
-            if x.kind == 'twist' and xp.get('deg'):
-                xp['deg'] = -xp['deg']
-            addItem(P, 'xmod', par(x), {'name': x.name + ' mirror', 'visible': x.visible, 'tube': n.id, 'kind': x.kind, 'p': xp, 'mask': list(x.mask) if x.mask else None})
+            xp = mirroredExtra(x.kind, x.p)
+            nx = addItem(P, 'xmod', par(x), {'name': x.name + ' mirror', 'visible': x.visible, 'tube': n.id, 'kind': x.kind, 'p': xp, 'mask': list(x.mask) if x.mask else None})
+            xmap[x.id] = nx.id
+            if x.kind == 'mask' and xp.get('only') is not None:
+                masks.append(nx)
+    for m in masks:                                                 # fork.35: a mask can precede its targets
+        m.p['only'] = [xmap.get(i, i) for i in onlyList(P, m)]
     for m in [i for i in lst if i.type == 'mesh' and not i.symBaked]:
         data = M.MeshData(pos=[mirrorPt(P, p, ax) for p in m.data.pos], faces=[list(reversed(f)) for f in m.data.faces])
         addItem(P, 'mesh', par(m), {'name': m.name + ' mirror', 'pending': False, 'srcSurfs': [], 'data': data, 'token': new_token()})
