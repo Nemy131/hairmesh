@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""fork.37: Bend Angle curvature-based loop density, plan/Convert parity, caching, persistence and edits.
+"""fork.40: Bend Angle curvature-based loop density, plan/Convert parity, caching, persistence and edits.
 
 Run without bpy using Blender's bundled Python:
     python -X utf8 tests/test_bend_density.py
@@ -11,14 +11,14 @@ from pathlib import Path
 import random
 import sys
 import unittest
-from unittest.mock import patch                                     # fork.37:
+from unittest.mock import patch                                     # fork.40:
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 
 import bend_baseline
-import test_symmetry_extras                                         # fork.37:
+import test_symmetry_extras                                         # fork.40:
 from tube_baseline import SHAPES
 from hairmesh.core import (anchorbrush, crowntool, curves, duplicate, edit, groups, hairmesh_io as IO,
                            model, modifier, raycast, rows, scene, scissors, sections, selection, surfaces,
@@ -33,7 +33,7 @@ SCREEN_PTS = [(-1500, 420), (-900, 200), (0, 158), (780, 327), (1327, 1020), (11
 ASYM_PROFILE = [[-1.0, -0.35], [0.4, -0.5], [1.0, 0.1], [0.2, 0.7], [-0.8, 0.2]]
 GLUED_PROFILE = [[-1.0, -0.35], [1.0, -0.35], [1.0, -0.35], [0.5, 0.4], [-0.5, 0.4]]
 _UNSET = object()
-SYM_NOISE_TOL = 1e-9                                                # fork.37: BEND_EPS level — a discrete flip shows up at >= 1e-6, round-off amplification stays far below
+SYM_NOISE_TOL = 1e-9                                                # fork.40: BEND_EPS level — a discrete flip shows up at >= 1e-6, round-off amplification stays far below
 
 
 def xyz(q):
@@ -91,7 +91,7 @@ def convert_and_rows(P, t):
         g.dirty = True
     settle(Q)
     ctx = rows.buildRowTables(Q)
-    if ctx.STALE_CURVES:                                            # fork.37: Fix 1 — match live.row_tables Tip migration pass
+    if ctx.STALE_CURVES:                                            # fork.40: Fix 1 — match live.row_tables Tip migration pass
         ctx = rows.buildRowTables(Q, changed=sorted(scene.spread_changed(Q, sorted(ctx.STALE_CURVES))), ctx=ctx)
     surfs = [s for s in Q.surfaces() if s.id not in old_surfs]
     return Q, made, surfs, ctx
@@ -121,7 +121,7 @@ def max_row_gap(ctx, made):
 
 
 def legacy_resample_parallel(cs, n, sec):
-    """Pre-fork.37 resampleParallel using linear scan in where(), for bit-exact bisect parity."""
+    """Pre-fork.40 resampleParallel using linear scan in where(), for bit-exact bisect parity."""
     per = []
     for c in cs:
         out = []
@@ -447,7 +447,7 @@ class BendAngleCore(unittest.TestCase):
                          1.2 + 0.15 * math.sin(k * 2 * math.pi / 6), 0.2) for k in range(6)]
         partial_mask = [0.0] * (tube.MASK_N // 2) + [1.0] * (tube.MASK_N - tube.MASK_N // 2)
 
-        def edited_screen(how, collapse):                           # fork.37: Fix 10
+        def edited_screen(how, collapse):                           # fork.40: Fix 10
             P, g, c, t = screen_lock(bend=15.0, collapse=collapse)
             bend_baseline.edited(P, c, t, how)
             return P, g, c, t
@@ -466,10 +466,10 @@ class BendAngleCore(unittest.TestCase):
             ('partial_mask_painted', lambda: screen_lock(
                 bend=15.0,
                 extras=(('mask', {}, partial_mask), ('noise', {'freq': 3}, False), ('thick', {}, True))), True),
-            ('tilt_open', lambda: edited_screen('tilt', False), False),       # fork.37: Fix 10
-            ('tilt_collapse', lambda: edited_screen('tilt', True), False),    # fork.37: Fix 10
-            ('moved_open', lambda: edited_screen('moved', False), False),     # fork.37: Fix 10
-            ('moved_collapse', lambda: edited_screen('moved', True), False),  # fork.37: Fix 10
+            ('tilt_open', lambda: edited_screen('tilt', False), False),       # fork.40: Fix 10
+            ('tilt_collapse', lambda: edited_screen('tilt', True), False),    # fork.40: Fix 10
+            ('moved_open', lambda: edited_screen('moved', False), False),     # fork.40: Fix 10
+            ('moved_collapse', lambda: edited_screen('moved', True), False),  # fork.40: Fix 10
         ]
         for name, make_fn, painted in cases:
             with self.subTest(case=name):
@@ -505,7 +505,7 @@ class BendAngleCore(unittest.TestCase):
             k_vis = tube.planKey(P, t)
             c_vis = tube.PLAN_STATS['computed']
             gd.visible = False
-            self.assertEqual(tube.planKey(P, t), k_vis)             # fork.37: Fix 13 — hiding a disc keeps planKey
+            self.assertEqual(tube.planKey(P, t), k_vis)             # fork.40: Fix 13 — hiding a disc keeps planKey
             tube.tubePlan(P, t)
             self.assertEqual(tube.PLAN_STATS['computed'], c_vis)
             self._assert_plan_matches_convert(P, t)
@@ -1015,7 +1015,7 @@ class BendAngleCore(unittest.TestCase):
                     self.assertEqual(len(ctx.T[e.id].rows), len(ctx.T[f.id].rows))
                 self.assertLessEqual(worst / lock_len, 1e-12 if name == 'curl_bend15' else 1e-6)
 
-        for st in (0.0123, 0.02):                                   # fork.37: Fix 5 — strict equal-step symmetry
+        for st in (0.0123, 0.02):                                   # fork.40: Fix 5 — strict equal-step symmetry
             with self.subTest(case='screen_bend15', mode='converted_equal_step', step=st):
                 P, g, _c, t = screen_lock(bend=15.0, dx=0.5, dz=0.1, collapse=False)
                 g.sym = {'on': True, 'axis': 'x'}
@@ -1048,7 +1048,7 @@ class BendAngleCore(unittest.TestCase):
             with self.subTest(dens=dens, radius=radius):
                 P, g, _c, t = screen_lock(bend=15.0, step=0.00566)
                 k = edit.addItem(P, 'tip', g.id)
-                k.p = {'dens': dens, 'radius': radius}              # fork.37: legacy Tip Density (no 'v' key)
+                k.p = {'dens': dens, 'radius': radius}              # fork.40: legacy Tip Density (no 'v' key)
                 plan = self._assert_plan_matches_convert(P, t)
                 _Q, made, _s, ctx = convert_and_rows(P, t)
                 self.assertEqual(made[0].bend, plan.bend)
@@ -1105,7 +1105,7 @@ class BendAngleCore(unittest.TestCase):
             t2.p.update(r0=r, r1=r, r2=r, rRef=r, tipLen=0.35, collapse=False, bend=15.0)
             return c2, t2
 
-        def assert_covered_convert_matches_zero(P, t_mod):          # fork.37: covered Convert matches bend=0 Convert exactly
+        def assert_covered_convert_matches_zero(P, t_mod):          # fork.40: covered Convert matches bend=0 Convert exactly
             Q15 = copy.deepcopy(P)
             m15, _ = tube.convertTube(Q15, Q15.items[t_mod.id])
             self.assertIsNotNone(m15)
@@ -1138,7 +1138,7 @@ class BendAngleCore(unittest.TestCase):
                 self.assertIsNotNone(plan)
                 self.assertEqual(plan.state, 'off')
                 self.assertEqual(plan.bend, 0.0)
-                assert_covered_convert_matches_zero(P, t2)          # fork.37:
+                assert_covered_convert_matches_zero(P, t2)          # fork.40:
 
                 key_shown = tube.planKey(P, t2)
                 k.visible = False
@@ -1146,7 +1146,7 @@ class BendAngleCore(unittest.TestCase):
                 plan_h = self._assert_plan_matches_convert(P, t2)
                 self.assertEqual(plan_h.state, 'on')
                 _Qh, mh, _sh, _ctxh = convert_and_rows(P, t2)
-                self.assertTrue(all(e.bend == 15.0 for e in mh))    # fork.37:
+                self.assertTrue(all(e.bend == 15.0 for e in mh))    # fork.40:
 
                 if kind == 'even':
                     with self.subTest(kind='even_relax'):
@@ -1156,9 +1156,9 @@ class BendAngleCore(unittest.TestCase):
                         self.assertIsNotNone(plan_r)
                         self.assertEqual(plan_r.state, 'on')
                         _Qr, mr, _sr, _ctxr = convert_and_rows(P, t2)
-                        self.assertTrue(all(e.bend == 15.0 for e in mr))   # fork.37:
+                        self.assertTrue(all(e.bend == 15.0 for e in mr))   # fork.40:
 
-        # fork.37: Even Loops in an unrelated root group does not cover strands in g.
+        # fork.40: Even Loops in an unrelated root group does not cover strands in g.
         with self.subTest(kind='even_other_group'):
             P, g, made, r = make_base()
             g2 = edit.addItem(P, 'group', None)
@@ -1168,10 +1168,10 @@ class BendAngleCore(unittest.TestCase):
             plan = self._assert_plan_matches_convert(P, t2)
             self.assertEqual(plan.state, 'on')
             _Q, m2, _s, ctx = convert_and_rows(P, t2)
-            self.assertTrue(all(e.bend == 15.0 for e in m2))        # fork.37:
+            self.assertTrue(all(e.bend == 15.0 for e in m2))        # fork.40:
             self.assertTrue(all(ctx.BEND_STATE.get(e.id) == 'on' for e in m2))
 
-        # fork.37: Even Loops in an ancestor group covers strands in descendant group g.
+        # fork.40: Even Loops in an ancestor group covers strands in descendant group g.
         with self.subTest(kind='even_ancestor_group'):
             P, g, made, r = make_base()
             g2 = edit.addItem(P, 'group', None)
@@ -1189,9 +1189,9 @@ class BendAngleCore(unittest.TestCase):
             self.assertIsNotNone(plan_anc)
             self.assertEqual(plan_anc.state, 'off')
             self.assertEqual(plan_anc.bend, 0.0)
-            assert_covered_convert_matches_zero(P, t2)              # fork.37:
+            assert_covered_convert_matches_zero(P, t2)              # fork.40:
 
-        # fork.37: baked Proxy Shell leaves distant strands in the same group enabled.
+        # fork.40: baked Proxy Shell leaves distant strands in the same group enabled.
         with self.subTest(kind='shell_distant'):
             P, g, made, r = make_base()
             (k,), _ = topology.addShells(P, [g.id])
@@ -1201,10 +1201,10 @@ class BendAngleCore(unittest.TestCase):
             plan3 = self._assert_plan_matches_convert(P, t3)
             self.assertEqual(plan3.state, 'on')
             _Q, m3, _s, ctx3 = convert_and_rows(P, t3)
-            self.assertTrue(all(e.bend == 15.0 for e in m3))        # fork.37:
+            self.assertTrue(all(e.bend == 15.0 for e in m3))        # fork.40:
             self.assertTrue(all(ctx3.BEND_STATE.get(e.id) == 'on' for e in m3))
 
-        # fork.37: distant strand sharing an anchor with a shell's painted edge turns Bend Angle off.
+        # fork.40: distant strand sharing an anchor with a shell's painted edge turns Bend Angle off.
         with self.subTest(kind='shell_welded'):
             P, g, made, r = make_base()
             (k,), _ = topology.addShells(P, [g.id])
@@ -1221,7 +1221,7 @@ class BendAngleCore(unittest.TestCase):
             self.assertIsNotNone(plan_w)
             self.assertEqual(plan_w.state, 'off')
             self.assertEqual(plan_w.bend, 0.0)
-            assert_covered_convert_matches_zero(P, t3)              # fork.37:
+            assert_covered_convert_matches_zero(P, t3)              # fork.40:
 
     def test_n_rref_less_modifier_off_equals_bend0(self):
         """Fix 6: legacy modifier without `rRef` falling back to 'off' matches bend=0 bit-for-bit."""
@@ -1329,7 +1329,7 @@ class BendAngleCore(unittest.TestCase):
 
     def test_q_plan_key_ignores_unrelated_edits(self):
         """Fix 3 (round 2): planKey ignores edits to unrelated curves and invalidates when a painted shell curve moves."""
-        with self.subTest(case='with_shell_and_even'):               # fork.37: baked shell + even + unrelated curve u
+        with self.subTest(case='with_shell_and_even'):               # fork.40: baked shell + even + unrelated curve u
             P, g, _c, t = screen_lock(bend=15.0, collapse=False)
             made, _ = tube.convertTube(P, t)
             curves.rebuild_dirty(P); settle(P)
@@ -1378,7 +1378,7 @@ class BendAngleCore(unittest.TestCase):
             curves.rebuild_dirty(P)
             self.assertNotEqual(tube.planKey(P, t2), k1)
 
-        with self.subTest(case='no_shell'):                         # fork.37: no shells/evens -> moving u keeps planKey
+        with self.subTest(case='no_shell'):                         # fork.40: no shells/evens -> moving u keeps planKey
             P0, _g0, _c0, t0 = screen_lock(bend=15.0, collapse=False)
             gu0 = edit.addItem(P0, 'group', None)
             u0 = edit.makeCurve(P0, gu0.id)
@@ -1391,7 +1391,7 @@ class BendAngleCore(unittest.TestCase):
             self.assertEqual(tube.planKey(P0, t0), k0)
 
     def test_r_pick_optional_symmetry(self):
-        """E-1 (fork.37): quantized tie-breaking in _pickOptional keeps mirrored tubePlan counts and shares equal."""
+        """E-1 (fork.40): quantized tie-breaking in _pickOptional keeps mirrored tubePlan counts and shares equal."""
         pts = [(0.2 * i, 1.0, 0.1) for i in range(6)]
         P, g, _c, t = make_lock(pts, profile='Quad', bend=15.0, step=0.1,
                                 extras=[('noise', {'freq': 8}, False)] * 4, rot1=31, collapse=False)
@@ -1420,7 +1420,7 @@ class BendAngleCore(unittest.TestCase):
                                  [pool_m.index(v) for v in rb if v not in M_b])
 
     def test_s_close_must_points_keep_tilt(self):
-        """E-2 (fork.37): close required anchors (5e-6 apart) survive _bendFr's tol merge and keep Tilt on Convert."""
+        """E-2 (fork.40): close required anchors (5e-6 apart) survive _bendFr's tol merge and keep Tilt on Convert."""
         xs = [0.0, 0.3, 0.300005, 0.300009, 0.6, 1.0]
         pts = [(x, 1.0, 0.1) for x in xs]
 
@@ -1460,7 +1460,7 @@ class BendAngleCore(unittest.TestCase):
         self.assertEqual(band15, band0)
 
     def test_t_symmetry_center_offset(self):
-        """E-3 / C (fork.37): atan2 turn angles and float-converged bisection keep off-center symmetry <= 1e-12."""
+        """E-3 / C (fork.40): atan2 turn angles and float-converged bisection keep off-center symmetry <= 1e-12."""
         for name in ('none', 'paint', 'legacy'):
             tol = 1e-12
             P, g, _c, t = make_lock(SHAPES['bend'], profile='Quad', bend=15.0, step=0.1,
@@ -1500,7 +1500,7 @@ class BendAngleCore(unittest.TestCase):
                 self.assertLessEqual(worst / lock_len, tol)
 
     def test_u_shell_cover_memo(self):
-        """E-4 (fork.37): per-shell cover memo avoids repeated O(m^2) work and invalidates on shell/even edits."""
+        """E-4 (fork.40): per-shell cover memo avoids repeated O(m^2) work and invalidates on shell/even edits."""
         P, g, _c, t = screen_lock(bend=15.0, collapse=False)
         r = t.p['r0']
         made, _ = tube.convertTube(P, t)
@@ -1592,7 +1592,7 @@ class BendAngleCore(unittest.TestCase):
         self.assertEqual(tube.planKey(P, t_near), k_ev_none)
 
     def test_v_split_ends_collapse_tip_sec(self):
-        """E-5 (fork.37): splitEnds copies tip `sec` onto E2 only when c and every moved tip user have bend > 0."""
+        """E-5 (fork.40): splitEnds copies tip `sec` onto E2 only when c and every moved tip user have bend > 0."""
         scale_px = 10000.0
         view = anchorbrush.BrushView(
             screen=lambda p: (p.x * scale_px, p.y * scale_px, 0.5),

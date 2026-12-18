@@ -35,7 +35,7 @@ without changing the curve's shape.
 
 **Cut.** The Scissors (**3** or **K**) cut curves along a stroke, or cut a wall in two along a new curve.
 
-**Brush.** The Brush (**M**) moves, smooths, inflates or shrinks the anchors under a circle.
+**Brush.** The Brush (**Alt+1**) moves, smooths, inflates or shrinks the anchors under a circle.
 
 ## Walls
 

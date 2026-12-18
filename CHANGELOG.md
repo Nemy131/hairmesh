@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
+## 1.2.0+fork.40 (unofficial fork, github.com/Nemy131/hairmesh)
 
 - **Existing projects:** Bend Angle defaults to 15° on all Profile modifiers,
   including those saved in older versions. Opening an existing project may
@@ -9,12 +9,12 @@
   modifier panel to restore the previous behavior. Already converted meshes
   are unchanged.
 
-These changes build on fork.36 and were checked only in Blender 5.3.0.
+These changes build on fork.37 and were checked only in Blender 5.3.0.
 
 - **Bend Angle.** Automatically adds loops where a Profile modifier's strand bends sharply, targeting roughly this
   many degrees of centre-line turn between neighbouring loops while leaving gentler stretches close to **Loop Step**.
   - Set **Bend Angle** (0° to 90°, default **15°**, **0°** = off) directly below **Loop Step** on the Profile
-    modifier sheet. Setting **0°** keeps the exact fork.36 output.
+    modifier sheet. Setting **0°** keeps the exact fork.37 output.
   - **Preview matches Convert.** A shared plan computes the preview loops, wall faces, winding, painted Extra
     weights and Disc Guide hits from the same conversion and row tables used by **Convert to Curves & Walls**,
     including closed curves, collapsed tips, asymmetric or glued profiles, Curls, Noise and Masks.
@@ -37,11 +37,25 @@ These changes build on fork.36 and were checked only in Blender 5.3.0.
     cuts carry `para` and Bend Angle; Join and same-piece merges keep it only when both sides match (0 otherwise);
     Duplicate and **Apply Symmetry** copy it. Plans are cached by input fingerprint, `resampleParallel` uses binary
     search, and heavy strands skip mid-drag pause rebuilds and update once on release.
+  - **Symmetric halves match.** The half of an **Apply Symmetry** pair on the negative side of the mirror plane takes
+    the loop decisions of the other half (frame count, sections, loop counts, dropped and inserted loops), in the
+    preview and after Convert, so both halves always get the same loops. When the positive half is converted first,
+    the negative half keeps its sections (`bendShare` on the modifier). A half edited so it is no longer the mirror
+    image decides on its own again.
 
 Known limitations:
 
 - Near Even Loops or a Proxy Shell, the preview may still differ from the converted result, as in earlier versions;
   Bend Angle is not applied to strands those sets cover.
+- When only the negative half of a symmetric pair is converted and the positive half is still a modifier, the
+  converted half decides its loops on its own until the positive half is converted too (then both match).
+
+## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **Brush key.** The Brush sub-tool (the anchor brush) is now on **Alt+1** instead of **M**, so **M** is Blender's
+  again while the tool is active. The Profile Editor's own **M** (Select / Brush inside the editor) is unchanged.
 
 ## 1.2.0+fork.36 (unofficial fork, github.com/Nemy131/hairmesh)
 
@@ -71,10 +85,10 @@ These changes build on fork.35 and were checked only in Blender 5.3.0.
   line adds a strand anchor; on a lock without Curls or Noise that line lies on the main curve, so deselect first (**Alt+A**)
   to insert a main anchor there. **Shift+D** cannot duplicate strand anchors.
   **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors. Changing the turns of
-  the Curls can put an adjustment on another coil. The root keeps its direction, so a move larger than the lock's
-  width on the anchor next to it pinches the lock there. With about 24 strand anchors or more, one anchor moved far
-  between unmoved neighbours is followed coarsely. Convert keeps a section at every main anchor and every moved
-  strand anchor, which can pass the usual 160 sections on a lock with very many of both.
+  the Curls can put an adjustment on another coil. The root keeps its direction, so a large sideways move of a strand
+  anchor near it can pinch the lock there. With about 24 strand anchors or more, one anchor moved far between unmoved
+  neighbours is followed coarsely. Convert reserves sections for the main anchors and the adjusted stretches, which
+  can pass the usual 160 sections on a lock with very many of both.
 
 ## 1.2.0+fork.35 (unofficial fork, github.com/Nemy131/hairmesh)
 

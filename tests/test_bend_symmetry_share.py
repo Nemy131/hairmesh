@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""fork.37 (P1-C): Apply Symmetry's two halves of a Bend Angle Profile modifier take the same discrete decisions.
+"""fork.40 (P1-C): Apply Symmetry's two halves of a Bend Angle Profile modifier take the same discrete decisions.
 
 The half on the negative side of the symmetry plane plays the decisions of the half on the positive side: the frame
 count and sections (tube.bendDecisions, kept in p['bendShare'] once the partner is converted) and the row decisions of

@@ -314,14 +314,14 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
         if len(curvesWith(P, a)) > 1:                               # welded to another curve: this one gets its own
             a1 = newAnchor(P, a.pos); a1.smooth = a.smooth; a1.man = a.man; A[k] = a1
             if c.bend > 0:
-                a1.sec = a.sec                                      # fork.37: keep cross-section on bend-enabled converted edges
+                a1.sec = a.sec                                      # fork.40: keep cross-section on bend-enabled converted edges
             TA.rename(P, c, {a.id: a1.id})                         # fork.32: only walls move to nb
             if o:
                 del c.ovr[a.id]; c.ovr[a1.id] = _cloneO(o)
             a = a1
         a2 = newAnchor(P, a.pos.clone().addScaledVector(w, rw * f)); a2.smooth = a.smooth; a2.man = a.man; nA.append(a2)
         if c.bend > 0:
-            a2.sec = a.sec                                          # fork.37
+            a2.sec = a.sec                                          # fork.40
         if o:
             nb.ovr[a2.id] = _cloneO(o)
         a.pos.addScaledVector(w, -rw * f)
@@ -348,7 +348,7 @@ def splitEnds(P, ch, m, view, splitR, scale, px=1.0):
             if o:
                 del h.ovr[E.id]; h.ovr[E2.id] = o
         touched[h] = None
-    if c.bend > 0 and all(P.items[hid].bend > 0 for hid in moved):  # fork.37: copy sec only when every curve using E2 has bend > 0
+    if c.bend > 0 and all(P.items[hid].bend > 0 for hid in moved):  # fork.40: copy sec only when every curve using E2 has bend > 0
         E2.sec = E.sec
     E.pos.addScaledVector(w, -rw)
     nb.anchors = nA
@@ -1141,7 +1141,7 @@ def cutWall(P, cut):
         P.anchors.setdefault(a.id, a)                               # (the cut's own anchors: registered now)
     c.para = F['para']
     if F['para'] and F['A'].bend > 0 and F['A'].bend == F['B'].bend:
-        c.bend = F['A'].bend                                        # fork.37: keep bend when cutting a bend-enabled wall
+        c.bend = F['A'].bend                                        # fork.40: keep bend when cutting a bend-enabled wall
     c.name = f'{F["A"].name} cut'; c.dirty = True
     if c.parent == F['A'].parent:
         arr = P.childrenOf(c.parent); arr.remove(c.id); arr.insert(index_of(arr, F['A'].id) + 1, c.id)

@@ -348,7 +348,7 @@ def unpack(c, p, packed) -> dict:
 def sections(fr, keep, ev, deg=45.0, cap=160, stable=False) -> list[float]:
     """Keep the original sections and split by total tilt. When the cap limits additions, deg is no longer guaranteed."""
     keep = set(keep); gap = (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0
-    if stable:                                                      # fork.37: tolerant gap / ceil and full-precision bisection on Bend > 0
+    if stable:                                                      # fork.40: tolerant gap / ceil and full-precision bisection on Bend > 0
         base = sorted(keep.union(t for t in fr if t in (0, 1) or all(bGe(abs(t - u), gap, 1.0) for u in keep)))
     else:
         base = sorted(keep.union(t for t in fr if t in (0, 1) or all(abs(t - u) >= gap for u in keep)))
