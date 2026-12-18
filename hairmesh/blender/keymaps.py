@@ -124,7 +124,13 @@ TOOL_ITEMS = (
 # 4.0 (D4.2): the keys 4 / 5 of Guides / Crown, each only once its step makes it work (props.READY_STEPS), and 6, the
 # D on its Modifiers tab (the owner's decision: Modifiers is a tab, not a sub-tool): like 1 / 2 / 3 they cover Blender's
 # "show / hide collection" while the tool is active
-TOOL_ITEMS = TOOL_ITEMS + tuple((f'hairmesh.subtool_{t[0].lower()}', {'type': t[6], 'value': 'PRESS'}, {'pass_through': False})
+def subtool_event(key):
+    """a SUBTOOL_PLAN key type as a keymap event: 'ONE', or with modifiers 'ALT+ONE' (fork.37: the Brush's Alt+1)"""
+    *mods, kind = key.split('+')
+    return {'type': kind, 'value': 'PRESS', **{m.lower(): True for m in mods}}
+
+
+TOOL_ITEMS = TOOL_ITEMS + tuple((f'hairmesh.subtool_{t[0].lower()}', subtool_event(t[6]), {'pass_through': False})
                                 for t in _ready_subtools() if t[5] != '3') + (('hairmesh.open_modifiers', {'type': 'SIX', 'value': 'PRESS'}, {}),)
 # A double click is a press to the sub-tools that take every press (4.9b). Blender tries the DOUBLE_CLICK over all the keymaps
 # of the region, and the same event as a PRESS only when nobody took it, so a PRESS item here loses that second press to a

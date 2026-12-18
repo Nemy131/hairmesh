@@ -16,13 +16,13 @@ from .coords import LENGTH_PRECISION, LENGTH_UNITS, f32, field_same, length_text
 # ones exist anywhere (the header row, the Q pie, the D, the N panel, the keymap): nothing is ever shown that does
 # nothing. A step that makes one work adds it to READY_STEPS. The numbers are in saved files: they never change.
 SUBTOOL_PLAN = (
-    # (key, label, description, icon, enum number, step, key type, Q pie slot)
+    # (key, label, description, icon, enum number, step, key type ('ALT+ONE': with modifiers, keymaps.subtool_event), Q pie slot)
     ('SELECT', 'Select', 'Select: select and move anchors and curves (1); double click a curve: its anchors; Esc comes back here', 'RESTRICT_SELECT_OFF', 0, '3', 'ONE', 0),
     ('DRAW', 'Draw', 'Draw: draw a curve on the head — each click places an anchor, Enter finishes (2)', 'GREASEPENCIL', 1, '3', 'TWO', 1),
     ('SCISSORS', 'Scissors', 'Scissors: drag a line across curves to cut them, or cut a wall in two (3 or K)', 'SCULPTMODE_HLT', 2, '3', 'THREE', 2),
     ('GUIDES', 'Guides', 'Guides: guide lines — drag a line across curves, place a NURBS disc or draw one with the pencil; the loops follow them (4)', 'IPO_LINEAR', 3, '4.2', 'FOUR', 4),
     ('CROWN', 'Crown', 'Crown: place the whorl on the head, the parting, the connector and the crown curves (5)', 'FORCE_VORTEX', 4, '4.3', 'FIVE', 5),
-    ('BRUSH', 'Brush', 'Brush: move, smooth, inflate or shrink the anchors under a circle (M)', 'BRUSH_DATA', 7, '4.9m', 'M', None),
+    ('BRUSH', 'Brush', 'Brush: move, smooth, inflate or shrink the anchors under a circle (Alt+1)', 'BRUSH_DATA', 7, '4.9m', 'ALT+ONE', None),   # (fork.37, the owner's request: Alt+1, M before)
     ('EDGES', 'Edges', 'Edges: pick edges of a converted mesh and turn the path into curves (V)', 'EDGESEL', 6, '4.9v', 'V', None),
 )
 READY_STEPS = frozenset({'3', '4.2', '4.3', '4.9m', '4.9v'})        # (4.2: Guides; 4.3: Crown; 4.9m: the anchor brush; 4.9v: Edges)
