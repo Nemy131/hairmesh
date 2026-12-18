@@ -480,7 +480,7 @@ def detachGroup(P, g):
             for a in c.anchors:
                 outA.add(a)
     mapping = {}                                                    # old anchor -> its new copy (a Map keyed by the Anchor)
-    keep_sec = {}                                                   # fork.37: old anchor -> whether all detached curves using it have bend > 0
+    keep_sec = {}                                                   # fork.40: old anchor -> whether all detached curves using it have bend > 0
     for c in inside:
         changed = {}                                                # fork.32: only the ids on this curve
         new_anchors = []
@@ -502,7 +502,7 @@ def detachGroup(P, g):
                     c.ovr[n.id] = c.ovr.pop(a.id)                   # ovr.set(n.id, ...); ovr.delete(a.id): the entry moves to the end
     for a, n in mapping.items():
         if keep_sec[a]:
-            n.sec = a.sec                                           # fork.37: keep cross-section only when all detached edges use Bend Angle
+            n.sec = a.sec                                           # fork.40: keep cross-section only when all detached edges use Bend Angle
     att = 0
     for c in inside:
         for a in c.anchors:

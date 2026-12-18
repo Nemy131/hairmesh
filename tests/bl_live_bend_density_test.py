@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""fork.37: Bend Angle live Blender 5.3.0 UI test (sheet, preview/Convert parity, caching/drag policy, undo/reopen).
+"""fork.40: Bend Angle live Blender 5.3.0 UI test (sheet, preview/Convert parity, caching/drag policy, undo/reopen).
 
 Run via tests/run_live.ps1 with HM_UI_SCALE=1 or 1.5.
 Set HM_SHOTS=<folder> to capture bend_sheet_<scale>.png, bend_off_<scale>.png, bend_on_<scale>.png.
@@ -293,7 +293,7 @@ def performance(f):
     t0 = time.perf_counter()
     commit(root, P, items=[f.tid], push=False)
     dt_heavy = time.perf_counter() - t0
-    if live.tube_costs(P).get(t_heavy_id, 0.0) <= live.EXPENSIVE:   # fork.37:
+    if live.tube_costs(P).get(t_heavy_id, 0.0) <= live.EXPENSIVE:   # fork.40:
         # On a very fast CPU, tighten step and increase curl turns so the measured cost genuinely exceeds 0.3 s.
         root, P = state()
         t_h = P.items[t_heavy_id]
@@ -301,11 +301,11 @@ def performance(f):
         c_x = next(x for x in TB.extrasOf(P, t_h) if x.kind == 'curl')
         c_x.p.update(d0=8, d1=8, d2=8, d3=8)
         t_h.dirty = True
-        live.tube_costs(P).pop(t_heavy_id, None)                    # fork.37:
+        live.tube_costs(P).pop(t_heavy_id, None)                    # fork.40:
         t0 = time.perf_counter()
         commit(root, P, items=[f.tid], push=False)
         dt_heavy = time.perf_counter() - t0
-    cost_heavy = live.tube_costs(P).get(t_heavy_id, 0.0)            # fork.37:
+    cost_heavy = live.tube_costs(P).get(t_heavy_id, 0.0)            # fork.40:
     print(f'[LIVE] TIME heavy_first_build {dt_heavy * 1000:.1f} ms (tube_cost={cost_heavy * 1000:.1f} ms)', flush=True)
     check('Heavy strand measured cost exceeds EXPENSIVE (0.3 s)', cost_heavy > live.EXPENSIVE, cost_heavy)
 
@@ -351,7 +351,7 @@ def performance(f):
     # Remove the temporary heavy group so Convert checks only the screen strand.
     root, P = state()
     edit.deleteItem(P, g_heavy_id)
-    live.tube_costs(P).pop(t_heavy_id, None)                        # fork.37:
+    live.tube_costs(P).pop(t_heavy_id, None)                        # fork.40:
     commit(root, P, items=[f.tid], push=True)
     yield from redraw()
 
@@ -388,12 +388,12 @@ def cost_scope_and_fallback(f):
     finally:
         t.dirty = was_dirty
         session._state.pop(rootB.name, None)
-        P2._memo.pop('tube_cost', None)                             # fork.37:
+        P2._memo.pop('tube_cost', None)                             # fork.40:
     check('Other root tube preview does not pollute this root estimate',
           est_before > 0 and abs(est_after - est_before) < 1e-12,
           (est_before, est_after, est_after - est_before))
 
-    # fork.37: same root name on a different Project instance must not reuse P's tube_cost.
+    # fork.40: same root name on a different Project instance must not reuse P's tube_cost.
     P3 = copy.deepcopy(P)
     P3._memo.clear()
     rootX = SimpleNamespace(name=root.name)
@@ -423,11 +423,11 @@ def cost_scope_and_fallback(f):
     # c) Item 14: bend 0 modifier does not record preview cost and preserves dirty=True on cache hit (fork.36 parity).
     orig_p = dict(t.p)
     try:
-        live.tube_costs(P).pop(f.tid, None)                         # fork.37:
+        live.tube_costs(P).pop(f.tid, None)                         # fork.40:
         t.p = {**orig_p, 'bend': 0}
         st.setdefault('tube_prev', {}).pop(f.tid, None)
         live.tube_previews(root, P)
-        no_cost = f.tid not in live.tube_costs(P)                   # fork.37:
+        no_cost = f.tid not in live.tube_costs(P)                   # fork.40:
         check('Bend 0 preview does not record tube cost', no_cost, live.tube_costs(P))
 
         t.dirty = True

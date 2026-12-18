@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Baseline of Bend Angle 0 (fork.37): with `bend` = 0 on the modifier every output must stay bit for bit what fork.36
+"""Baseline of Bend Angle 0 (fork.40): with `bend` = 0 on the modifier every output must stay bit for bit what fork.36
 (origin/main 2768368) made — the rings, the preview's loops, the converted curves, the row tables after Convert, the
 saved file and the file read back and saved again. Written by running this file on a copy of fork.36 (where the `bend`
 key is not read at all). The unit test (test_bend_density) compares every float bit for bit (float.hex).

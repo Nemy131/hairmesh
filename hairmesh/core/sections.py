@@ -94,7 +94,7 @@ def curveSecAt(c, sec, p):
 # (Plain resample by arc length slides the edges of a curl apart: the outer edge of a turn is far longer than the inner.)
 def resampleParallel(cs, n, sec, places=None):
     """port of resampleParallel (hair-modeler.clean.html:1637). `sec`: lockSecs(cs) (anchor id -> section).
-    fork.37: optional `places` list receives each sample's section-space coordinate `s`.
+    fork.40: optional `places` list receives each sample's section-space coordinate `s`.
 
     The original groups the samples into a sparse array by segment (`out[s.seg]`); forEach and the sum of the
     segment lengths skip its holes, map keeps them: a hole is None here, with the same skips."""
@@ -128,7 +128,7 @@ def resampleParallel(cs, n, sec, places=None):
         per.append((segs, C, [sec.get(a.id) for a in c.anchors]))
 
     def where(q, s):
-        S = q[2]; k = max(min(bisect_left(S, s, 1) - 1, len(S) - 2), 0)   # fork.37: first k with S[k + 1] >= s, as the walk found it
+        S = q[2]; k = max(min(bisect_left(S, s, 1) - 1, len(S) - 2), 0)   # fork.40: first k with S[k + 1] >= s, as the walk found it
         return k, clamp((s - S[k]) / js_or(S[k + 1] - S[k], 1), 0, 1)
 
     def length(q, s):
@@ -167,11 +167,11 @@ def resampleParallel(cs, n, sec, places=None):
     return out
 
 
-BEND_EPS = 1e-9                                                     # fork.37: tolerance of every discrete decision on the Bend Angle (> 0) path
+BEND_EPS = 1e-9                                                     # fork.40: tolerance of every discrete decision on the Bend Angle (> 0) path
 
 
 def bTol(*v) -> float:
-    """fork.37: tolerance BEND_EPS * max(1.0, |v|...) for discrete decisions on the Bend Angle (> 0) path."""
+    """fork.40: tolerance BEND_EPS * max(1.0, |v|...) for discrete decisions on the Bend Angle (> 0) path."""
     m = 1.0
     for x in v:
         if x is not None and math.isfinite(x):
@@ -188,27 +188,27 @@ def _bScaleTol(a, b, s) -> float:
 
 
 def bLt(a, b, s=None) -> bool:
-    """fork.37: a is less than b beyond tolerance (a < b - tol)."""
+    """fork.40: a is less than b beyond tolerance (a < b - tol)."""
     return a < b - _bScaleTol(a, b, s)
 
 
 def bLe(a, b, s=None) -> bool:
-    """fork.37: a is less than or equal within tolerance (a <= b + tol)."""
+    """fork.40: a is less than or equal within tolerance (a <= b + tol)."""
     return a <= b + _bScaleTol(a, b, s)
 
 
 def bGt(a, b, s=None) -> bool:
-    """fork.37: a is greater than b beyond tolerance (bLt(b, a, s))."""
+    """fork.40: a is greater than b beyond tolerance (bLt(b, a, s))."""
     return bLt(b, a, s)
 
 
 def bGe(a, b, s=None) -> bool:
-    """fork.37: a is greater than or equal within tolerance (bLe(b, a, s))."""
+    """fork.40: a is greater than or equal within tolerance (bLe(b, a, s))."""
     return bLe(b, a, s)
 
 
 def bCeil(x):
-    """fork.37: nearest integer when |x - round(x)| <= bTol(x), else math.ceil(x)."""
+    """fork.40: nearest integer when |x - round(x)| <= bTol(x), else math.ceil(x)."""
     if not math.isfinite(x):
         return x
     n = round(x)
@@ -216,7 +216,7 @@ def bCeil(x):
 
 
 def bFloor(x):
-    """fork.37: nearest integer when |x - round(x)| <= bTol(x), else math.floor(x)."""
+    """fork.40: nearest integer when |x - round(x)| <= bTol(x), else math.floor(x)."""
     if not math.isfinite(x):
         return x
     n = round(x)
@@ -224,7 +224,7 @@ def bFloor(x):
 
 
 def bRound(x):
-    """fork.37: JS Math.round (half up) snapping ties within bTol of a half-integer to the upper integer."""
+    """fork.40: JS Math.round (half up) snapping ties within bTol of a half-integer to the upper integer."""
     if not math.isfinite(x):
         return x
     return bFloor(x + 0.5)
@@ -258,12 +258,12 @@ def _bArg(items, score, tie, sign, s):
 
 
 def bArgBest(items, score, tie=(), s=None):
-    """fork.37: item maximizing tolerant `score` (callable or sequence of callables), breaking ties by max exact
+    """fork.40: item maximizing tolerant `score` (callable or sequence of callables), breaking ties by max exact
     `tie` (callable or tuple of callables), then first in iteration order. Returns None for empty `items`."""
     return _bArg(items, score, tie, 1, s)
 
 
 def bArgLeast(items, score, tie=(), s=None):
-    """fork.37: item minimizing tolerant `score` (callable or sequence of callables), breaking ties by min exact
+    """fork.40: item minimizing tolerant `score` (callable or sequence of callables), breaking ties by min exact
     `tie` (callable or tuple of callables), then first in iteration order. Returns None for empty `items`."""
     return _bArg(items, score, tie, -1, s)

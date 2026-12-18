@@ -658,6 +658,39 @@ class Convert(unittest.TestCase):
                 center.multiplyScalar(1 / len(edges))
                 self.assertLess(center.distanceTo(want_center), 1e-6)
 
+    def test_convert_keeps_distinct_sections_within_tol(self):
+        # fork.36 [M13]: near-coincident arc shares whose evaluated sections differ stay distinct.
+        with patch.dict(SHAPES, turn=[(1, 0, 0), (1, 0.3, 0), (1, 0, 0)]):
+            P, c, t = lock('turn', collapse=False)
+        t.p = SUB.placed(SUB.made(P, t, 2), {1: (0, 0, 0.1)})
+        anc_mid = c.arc[24] / c.arc[-1]
+        self.assertNotEqual(anc_mid, 0.5)
+        self.assertLess(abs(anc_mid - 0.5), 1e-9)
+        want = [tube.ringsAt(P, t, c, [x], tube.CONVERT_NR)[0] for x in (anc_mid, 0.5)]
+        edges, _ = tube.convertTube(P, t)
+        self.assertEqual(len(edges), len(want[0]))
+        for j, edge in enumerate(edges):
+            self.assertEqual(len(edge.anchors), 10)
+            self.assertEqual([a.sec for a in edge.anchors], list(range(len(edge.anchors))))
+            for ring in want:
+                nearest = min(a.pos.distanceTo(ring[j]) for a in edge.anchors)
+                self.assertLess(nearest, 1e-6)
+
+    def test_convert_keeps_7f429f6_sections_when_no_merge(self):
+        # fork.36 [S17]: without near-duplicate must merges or cap overflow, keep original fr/gap filtering.
+        with patch.dict(SHAPES, u=[(1, 1, 0), (1, 0.95, 0), (1, 0, 0)]):
+            P, c, t = lock('u', collapse=False)
+        t.p = SUB.placed(SUB.made(P, t, 2), {1: (0.1, 0, 0)})
+        want = [0.0, 0.050000000000000044, 0.25, 0.28750000000000003, 0.5, 0.75, 1.0]
+        with patch.object(tube, 'ringsAt', wraps=tube.ringsAt) as rings_at:
+            edges, _ = tube.convertTube(P, t)
+        rings_at.assert_called_once()
+        self.assertEqual(list(rings_at.call_args.args[3]), want)
+        self.assertGreater(len(edges), 0)
+        for edge in edges:
+            self.assertEqual(len(edge.anchors), len(want))
+            self.assertEqual([a.sec for a in edge.anchors], list(range(len(want))))
+
 
 if __name__ == '__main__':
     unittest.main()

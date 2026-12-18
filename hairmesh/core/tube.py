@@ -62,20 +62,20 @@ from .walls import makeSurface
 TUBE_NR = 96                                                        # rings of the modifier's display (6672)
 CONVERT_NR = 200                                                    # rings Convert reads the edges from (6761)
 DEG2RAD = math.pi / 180                                             # THREE.MathUtils.DEG2RAD (Math.PI / 180)
-BEND_DEFAULT = 15.0                                                 # fork.37: default Bend Angle (degrees; missing key)
-BEND_MAX = 90.0                                                     # fork.37: maximum Bend Angle (degrees)
-BEND_SEC_ANGLES = (20, 25, 30, 35, 40, 45)                          # fork.37: candidate section-split turn thresholds (degrees)
-BEND_SEC_RATIO = 3                                                  # fork.37: max neighbouring section width ratio
-SEC_CAP = 160                                                       # fork.37: section budget for bendSections
-_PLAN_CACHE_MAX = 64                                                # fork.37: max cached TubePlan entries
-_PLAN_CACHE = {}                                                    # fork.37: LRU cache keyed by planKey(P, it)
-_DEC_CACHE = {}                                                     # fork.37: bendDecisions keyed by planKey(P, it) (LRU)
-PLAN_STATS = {'computed': 0, 'hits': 0}                             # fork.37: tubePlan cache counters
-_COVER_SHELL_VER = itertools.count(1)                               # fork.37: monotonic version for cover-shell memo entries
+BEND_DEFAULT = 15.0                                                 # fork.40: default Bend Angle (degrees; missing key)
+BEND_MAX = 90.0                                                     # fork.40: maximum Bend Angle (degrees)
+BEND_SEC_ANGLES = (20, 25, 30, 35, 40, 45)                          # fork.40: candidate section-split turn thresholds (degrees)
+BEND_SEC_RATIO = 3                                                  # fork.40: max neighbouring section width ratio
+SEC_CAP = 160                                                       # fork.40: section budget for bendSections
+_PLAN_CACHE_MAX = 64                                                # fork.40: max cached TubePlan entries
+_PLAN_CACHE = {}                                                    # fork.40: LRU cache keyed by planKey(P, it)
+_DEC_CACHE = {}                                                     # fork.40: bendDecisions keyed by planKey(P, it) (LRU)
+PLAN_STATS = {'computed': 0, 'hits': 0}                             # fork.40: tubePlan cache counters
+_COVER_SHELL_VER = itertools.count(1)                               # fork.40: monotonic version for cover-shell memo entries
 
 
 def bendOf(p) -> float:
-    """fork.37: Bend Angle (degrees) of a Profile modifier's settings dict; missing/invalid -> 15.0, 0 -> off."""
+    """fork.40: Bend Angle (degrees) of a Profile modifier's settings dict; missing/invalid -> 15.0, 0 -> off."""
     v = p.get('bend') if isinstance(p, dict) else None
     if v is None or isinstance(v, bool) or not isinstance(v, (int, float)):
         return BEND_DEFAULT
@@ -369,7 +369,7 @@ def maskAt(m, t):
 
 def onlyList(P, m):
     # port of onlyList (9667): the extras a mask is limited to ("Affects only"; older saves keep one id)
-    if getattr(m, 'only_', None) is not None:                       # fork.37: resolved list passed into the plan's copy
+    if getattr(m, 'only_', None) is not None:                       # fork.40: resolved list passed into the plan's copy
         return m.only_
     o = m.p.get('only')
     ids = o if isinstance(o, list) else [o] if o is not None else []
@@ -583,7 +583,7 @@ MEMO_EXTRAS = [True]                                                # (tools/sim
 def _extrasKey(P, it, c, ex):
     import json
     # fork.32: tilt never changes the frames. Only crowding reads size, only a following curl reads share.
-    # fork.37: bend never changes applyExtras (NR is already part of the memo slot).
+    # fork.40: bend never changes applyExtras (NR is already part of the memo slot).
     p = {k: v for k, v in it.p.items() if k not in (TA.KEY, SUB.KEY, 'bend', 'bendShare')}
     sizes = shares = None
     if TA.KEY in it.p:
@@ -1080,7 +1080,7 @@ class TubeMesh:
 
 
 def bendRingCount(P, it, c) -> int:
-    """fork.37: deformation frame count for a Bend Angle modifier (shared by preview wire, colours and Convert); a
+    """fork.40: deformation frame count for a Bend Angle modifier (shared by preview wire, colours and Convert); a
     mirrored half takes its partner's (bendDecisions)."""
     if bendOf(it.p) > 0 and c is not None and len(c.samples) >= 2 and c.arc and len(c.anchors) >= 2 and len(it.profile or []) >= 3:
         return bendDecisions(P, it, c)[0]
@@ -1088,7 +1088,7 @@ def bendRingCount(P, it, c) -> int:
 
 
 def _ownRingCount(P, it, c) -> int:
-    """fork.37: the frame count bendRingCount works out from the modifier's own curve and loop step"""
+    """fork.40: the frame count bendRingCount works out from the modifier's own curve and loop step"""
     step = tubeStep(P, it)
     if not truthy(step) or isinstance(step, bool) or not isinstance(step, (int, float)) or not math.isfinite(step) or step <= 0:
         step = projectStep(P)
@@ -1111,7 +1111,7 @@ def rebuildTube(P, it, nr=None):
     """port of rebuildTube (hair-modeler.clean.html:9997), the data part: (TubeMesh or None — no display, wrote) where
     `wrote` says ensureTubeRef changed it.p. Clears it.dirty. The painted weights' colours (masks black, thickness
     orange / blue, twist green / pink: 6689-6703) in TubeMesh.colors (tubeColors).
-    fork.37: `nr=None` uses bendRingCount when Bend Angle > 0, else TUBE_NR; explicit `nr` overrides."""
+    fork.40: `nr=None` uses bendRingCount when Bend Angle > 0, else TUBE_NR; explicit `nr` overrides."""
     it.dirty = False
     c = P.items.get(it.src)
     if c is None or len(c.samples) < 2 or len(it.profile) < 3:
@@ -1152,7 +1152,7 @@ def _lerp_color(c, d, a):
 
 
 def tubeColorsAt(P, it, ts):
-    """fork.37: painted-weight colours (as tubeColors) evaluated at arbitrary arc shares ts, or None without painted extras."""
+    """fork.40: painted-weight colours (as tubeColors) evaluated at arbitrary arc shares ts, or None without painted extras."""
     masks = [x for x in activeExtras(P, it) if x.kind in PAINTED and x.mask is not None]
     if not masks:
         return None
@@ -1327,7 +1327,7 @@ def _arcFraction(c, p):
 
 @dataclass
 class TubePlan:
-    """fork.37: shared plan of a Bend Angle Profile modifier (preview and Convert)."""
+    """fork.40: shared plan of a Bend Angle Profile modifier (preview and Convert)."""
     fs: list
     loops: list
     faces: list
@@ -1336,21 +1336,21 @@ class TubePlan:
     state: str
     nr: int
     edge_of: list
-    tape: tuple | None = None                                       # fork.37: (signature, decisions) of its lock's rows (rows.BendTape)
+    tape: tuple | None = None                                       # fork.40: (signature, decisions) of its lock's rows (rows.BendTape)
 
 
 def bendSections(cl, fr, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGLES) -> list:
-    """fork.37: add sections where the displaced centre line turns more than a candidate angle `d` between two
+    """fork.40: add sections where the displaced centre line turns more than a candidate angle `d` between two
     existing sections, then keep neighbouring section widths within `ratio`, both inside `max(cap, len(fr))`.
     Tries `angles` in order and returns the first feasible result; returns `fr` unchanged when no span turns more
     than `angles[0]` or when no candidate fits."""
     if len(cl) < 2 or len(fr) < 2 or not angles:
         return list(fr)
-    from .rows import _turn                                         # fork.37: avoid acos amplification on near-parallel tangents
+    from .rows import _turn                                         # fork.40: avoid acos amplification on near-parallel tangents
     n = len(cl); A = [0.0] * n
     for i in range(1, n - 1):
         u = cl[i].clone().sub(cl[i - 1]); v = cl[i + 1].clone().sub(cl[i])
-        A[i] = A[i - 1] + (_turn(u, v) * 180 / math.pi if u.lengthSq() > 1e-20 and v.lengthSq() > 1e-20 else 0.0)   # fork.37:
+        A[i] = A[i - 1] + (_turn(u, v) * 180 / math.pi if u.lengthSq() > 1e-20 and v.lengthSq() > 1e-20 else 0.0)   # fork.40:
     A[n - 1] = A[n - 2]
 
     def Aa(f):
@@ -1362,7 +1362,7 @@ def bendSections(cl, fr, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGL
         return list(fr)
     room = max(cap, len(fr))
 
-    def bisect_turn(a, b, w):                                       # fork.37: float-converged plateau-safe bisection
+    def bisect_turn(a, b, w):                                       # fork.40: float-converged plateau-safe bisection
         e = bTol(Aa(b))
         lo, hi = a, b
         for _ in range(200):
@@ -1384,7 +1384,7 @@ def bendSections(cl, fr, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGL
             else:
                 hi = mi
         f_hi = lo
-        # fork.37: root is a decision input; snapping to 1/64 cell gives mirrored strands identical fractions (half-samples like 476.5 stay exact)
+        # fork.40: root is a decision input; snapping to 1/64 cell gives mirrored strands identical fractions (half-samples like 476.5 stay exact)
         x = (f_lo + f_hi) / 2 * (n - 1) * 64
         return bRound(x) / 64 / (n - 1)
 
@@ -1433,7 +1433,7 @@ def bendSections(cl, fr, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGL
 
 
 def _legacyTipOf(P, c):
-    """fork.37: active legacy (pre-v2) Tip Density item above curve c, matching density.tipOf / lockTip."""
+    """fork.40: active legacy (pre-v2) Tip Density item above curve c, matching density.tipOf / lockTip."""
     g = P.parentOf(c) if c is not None else None
     while g is not None:
         if g.type == 'group':
@@ -1445,7 +1445,7 @@ def _legacyTipOf(P, c):
 
 
 def _ancestorEvens(P, c) -> list:
-    """fork.37: Even Loops items in c's group and ancestor groups (nearest group first)."""
+    """fork.40: Even Loops items in c's group and ancestor groups (nearest group first)."""
     out = []
     g = P.parentOf(c) if c is not None else None
     while g is not None:
@@ -1459,13 +1459,13 @@ def _ancestorEvens(P, c) -> list:
 
 
 def _coverEvens(P, c) -> list:
-    """fork.37: active non-Relax Even Loops items in c's group or any ancestor group."""
+    """fork.40: active non-Relax Even Loops items in c's group or any ancestor group."""
     return [k for k in _ancestorEvens(P, c)
             if k.visible is not False and k.mask is not None and (k.p or {}).get('relax') is not True]
 
 
 def _shellDefFp(k):
-    """fork.37: value fingerprint of a Proxy Shell's deformation grid (`def_`), or None."""
+    """fork.40: value fingerprint of a Proxy Shell's deformation grid (`def_`), or None."""
     D = getattr(k, 'def_', None)
     if D is None:
         return None
@@ -1475,7 +1475,7 @@ def _shellDefFp(k):
 
 
 def _shellCoverFp(P, k):
-    """fork.37: input fingerprint and alive references for one Proxy Shell's cover memo entry."""
+    """fork.40: input fingerprint and alive references for one Proxy Shell's cover memo entry."""
     vis = k.visible is not False
     baked = bool(truthy(getattr(k, 'baked', None)))
     mask = k.mask
@@ -1501,7 +1501,7 @@ def _shellCoverFp(P, k):
 
 
 def _computeCoverShell(P, k):
-    """fork.37: compute (padded_box, frozenset(anchor_ids)) for one active baked Proxy Shell, or None."""
+    """fork.40: compute (padded_box, frozenset(anchor_ids)) for one active baked Proxy Shell, or None."""
     if k.visible is False or not truthy(getattr(k, 'baked', None)) or k.mask is None:
         return None
     scale = P.S.scale
@@ -1548,7 +1548,7 @@ def _computeCoverShell(P, k):
 
 
 def _coverShellEntries(P) -> list:
-    """fork.37: memoised active baked Proxy Shells as [(shell, ver, padded_box, anchor_ids)]."""
+    """fork.40: memoised active baked Proxy Shells as [(shell, ver, padded_box, anchor_ids)]."""
     shells = P.shells()
     memo = P._memo.get('cover_shells')
     if not shells:
@@ -1580,12 +1580,12 @@ def _coverShellEntries(P) -> list:
 
 
 def _coverShells(P) -> list:
-    """fork.37: active baked Proxy Shells with painted curves as (shell, padded_box, anchor_ids)."""
+    """fork.40: active baked Proxy Shells with painted curves as (shell, padded_box, anchor_ids)."""
     return [(k, box, aids) for k, _ver, box, aids in _coverShellEntries(P)]
 
 
 def _stripBox(P, it, c) -> tuple:
-    """fork.37: axis-aligned box of `it`'s deformed centre line padded by twice its max radius."""
+    """fork.40: axis-aligned box of `it`'s deformed centre line padded by twice its max radius."""
     F = _frames(P, it, c, TUBE_NR, TA.evaluator(c, it.p))[0]
     p = it.p or {}
     rs = []
@@ -1610,12 +1610,12 @@ def _stripBox(P, it, c) -> tuple:
 
 
 def _boxesOverlap(a, b) -> bool:
-    """fork.37: True when two axis-aligned boxes (minx, miny, minz, maxx, maxy, maxz) overlap on all three axes."""
+    """fork.40: True when two axis-aligned boxes (minx, miny, minz, maxx, maxy, maxz) overlap on all three axes."""
     return a[0] <= b[3] and b[0] <= a[3] and a[1] <= b[4] and b[1] <= a[4] and a[2] <= b[5] and b[2] <= a[5]
 
 
 def _shellCovers(P, it, c) -> bool:
-    """fork.37: conservative no-copy check for Even Loops or Proxy Shell coverage of modifier `it`."""
+    """fork.40: conservative no-copy check for Even Loops or Proxy Shell coverage of modifier `it`."""
     if c is None:
         return False
     if _coverEvens(P, c):
@@ -1633,7 +1633,7 @@ def _shellCovers(P, it, c) -> bool:
 
 
 def planKey(P, it, share=True):
-    """fork.37: hashable fingerprint of every input that affects tubePlan(P, it) (`share`: with the mirror partners
+    """fork.40: hashable fingerprint of every input that affects tubePlan(P, it) (`share`: with the mirror partners
     whose decisions it may take, _shareKey)."""
     import json
     from .guides import discRings, guideExcludes, guideOn
@@ -1674,7 +1674,7 @@ def planKey(P, it, share=True):
               json.dumps(P.settings.guideDefaults, sort_keys=True, default=str))
     s_key = (repr(P.S.center.x), repr(P.S.center.y), repr(P.S.center.z),
              repr(P.S.scale), repr(P.S.headH), repr(P.S.yRef))
-    if c is not None:                                               # fork.37: fingerprint only the conservative cover inputs
+    if c is not None:                                               # fork.40: fingerprint only the conservative cover inputs
         even_key = tuple(
             (k.id, k.visible, (k.p or {}).get('relax'), k.mask is not None)
             for k in _ancestorEvens(P, c)
@@ -1708,7 +1708,7 @@ def planKey(P, it, share=True):
 
 
 def _strictFs(out):
-    """fork.37: ensure row shares start at 0.0, end at 1.0 and strictly increase."""
+    """fork.40: ensure row shares start at 0.0, end at 1.0 and strictly increase."""
     K = len(out)
     if K < 2:
         return [0.0] if K == 1 else []
@@ -1728,7 +1728,7 @@ def _strictFs(out):
 
 
 def _planFaces(Q, surfs, made, edge_of, n, T):
-    """fork.37: preview faces from the converted walls' surfaceData (exact wall topology and winding)."""
+    """fork.40: preview faces from the converted walls' surfaceData (exact wall topology and winding)."""
     from .surfaces import surfaceData
     edge_idx = {e.id: i for i, e in enumerate(made)}
     first_corner = {}
@@ -1756,7 +1756,7 @@ def _planFaces(Q, surfs, made, edge_of, n, T):
 
 
 def _planFs(Q, made, T, fr, cl):
-    """fork.37: row shares along the source curve from comp.sec_ inverted through fr (fallback: cl / arc)."""
+    """fork.40: row shares along the source curve from comp.sec_ inverted through fr (fallback: cl / arc)."""
     K = len(T[0].rows)
     if K < 2:
         return [0.0] if K == 1 else []
@@ -1780,7 +1780,7 @@ def _planFs(Q, made, T, fr, cl):
 
 
 def _runPlan(P, it, c, conv, use_deg, dec=None, play=None):
-    """fork.37: run _convertTube + settle + buildRowTables in a normalised temporary project Q. `dec` (nr, fr): the
+    """fork.40: run _convertTube + settle + buildRowTables in a normalised temporary project Q. `dec` (nr, fr): the
     sections of bendDecisions; `play`: the (signature, decisions) of the mirror partner's rows (rows.BendTape)."""
     import copy
     from .guides import discRings, guideExcludes, guideOn
@@ -1793,7 +1793,7 @@ def _runPlan(P, it, c, conv, use_deg, dec=None, play=None):
             memo[id(v)] = None
     c2 = copy.deepcopy(c, memo)
     t2 = copy.deepcopy(it, memo); t2.p = {k: v for k, v in it.p.items() if k != 'step'}
-    if use_deg > 0 and not truthy(t2.p.get('rRef')):                # fork.37: initialise radius against real project P
+    if use_deg > 0 and not truthy(t2.p.get('rRef')):                # fork.40: initialise radius against real project P
         r = autoTubeRadius(P, c)
         t2.p.update({'rRef': r, 'r0': r, 'r1': r, 'r2': r})
     xs = [copy.deepcopy(x, memo) for x in activeExtras(P, it)]
@@ -1839,7 +1839,7 @@ def _runPlan(P, it, c, conv, use_deg, dec=None, play=None):
     settle(Q)
     ctx0 = RowBuild(Q); ctx0.BEND_PLAY = play if use_deg > 0 else None
     ctx = buildRowTables(Q, ctx=ctx0)
-    if ctx.STALE_CURVES:                                        # fork.37: an old Tip item was painted into a mask (tipConvert):
+    if ctx.STALE_CURVES:                                        # fork.40: an old Tip item was painted into a mask (tipConvert):
         from .scene import spread_changed                       # build its locks again, as live.row_tables does
         ctx = buildRowTables(Q, changed=sorted(spread_changed(Q, sorted(ctx.STALE_CURVES))), ctx=ctx)
     T = [ctx.T.get(e.id) for e in made] if ctx.T is not None else []
@@ -1850,7 +1850,7 @@ def _runPlan(P, it, c, conv, use_deg, dec=None, play=None):
 
 
 def tubePlan(P, it) -> TubePlan | None:
-    """fork.37: shared plan for a Bend Angle Profile modifier (preview and Convert). Returns None when Bend Angle is
+    """fork.40: shared plan for a Bend Angle Profile modifier (preview and Convert). Returns None when Bend Angle is
     0 or the modifier cannot be converted."""
     deg = bendOf(it.p)
     if not (deg > 0):
@@ -1866,14 +1866,14 @@ def tubePlan(P, it) -> TubePlan | None:
         PLAN_STATS['hits'] += 1
         return cached
     PLAN_STATS['computed'] += 1
-    if _shellCovers(P, it, c):                                      # fork.37: conservative Even Loops / Proxy Shell check -> bend off
+    if _shellCovers(P, it, c):                                      # fork.40: conservative Even Loops / Proxy Shell check -> bend off
         Q, made, info, ctx, T = _runPlan(P, it, c, conv, 0.0)
         if Q is None:
             return None
         state = 'off'
         actual_bend = 0.0
     else:
-        nr_, fr_, src = bendDecisions(P, it, c)                     # fork.37: a mirrored half takes its partner's decisions
+        nr_, fr_, src = bendDecisions(P, it, c)                     # fork.40: a mirrored half takes its partner's decisions
         play = None
         if src is not None and src[0] == 'live':
             px = P.items.get(src[1])
@@ -1961,7 +1961,7 @@ def tubeRows(P, it):
     a project holding only this modifier, its curve, its active extras and the settings its lock gets (tubeConv), then
     the row tables of that one lock — what Convert makes, loop for loop. Guides, Densities and welds with other locks
     act after Convert only. None without a curve.
-    fork.37: Bend Angle > 0 reads tubePlan(P, it).fs; Bend Angle 0 keeps the fork.36 path verbatim."""
+    fork.40: Bend Angle > 0 reads tubePlan(P, it).fs; Bend Angle 0 keeps the fork.36 path verbatim."""
     if bendOf(it.p) > 0:
         plan = tubePlan(P, it)
         return list(plan.fs) if plan is not None else None
@@ -1992,14 +1992,14 @@ def rowRings(rings, ts):
 
 
 def _pickOptional(M, pool, room):
-    """fork.37: pick up to `room` optional section shares from sorted `pool`, largest M-span first."""
+    """fork.40: pick up to `room` optional section shares from sorted `pool`, largest M-span first."""
     if room <= 0:
         return list(M)
     if len(pool) <= room:
         return sorted((*M, *pool))
     spans = []
     j = 0
-    for idx, (a, b) in enumerate(zip(M, M[1:])):                    # fork.37: track span order for symmetric tie-breaking
+    for idx, (a, b) in enumerate(zip(M, M[1:])):                    # fork.40: track span order for symmetric tie-breaking
         while j < len(pool) and bLe(pool[j], a, 1.0):
             j += 1
         start = j
@@ -2008,7 +2008,7 @@ def _pickOptional(M, pool, room):
         if j > start:
             spans.append([b - a, pool[start:j], 0, idx])
     for _ in range(room):
-        best = bArgBest(                                            # fork.37: tolerant primary / secondary scores, exact tie-breaks
+        best = bArgBest(                                            # fork.40: tolerant primary / secondary scores, exact tie-breaks
             (s for s in spans if s[2] < len(s[1])),
             (lambda s: s[0] / (s[2] + 1), lambda s: s[0]),
             tie=lambda s: (-s[2], -s[3]),
@@ -2022,7 +2022,7 @@ def _pickOptional(M, pool, room):
 
 
 def _bendFr(it, c, anc, fr6, ex, ev, moved, cl):
-    """fork.37: section arc shares for a Bend Angle conversion — required anchors and knots first, then optional
+    """fork.40: section arc shares for a Bend Angle conversion — required anchors and knots first, then optional
     Extras, Tilt and Bend sections inside SEC_CAP."""
     tol = BEND_EPS
     collapse = truthy(it.p.get('collapse'))
@@ -2062,7 +2062,7 @@ def _bendFr(it, c, anc, fr6, ex, ev, moved, cl):
         if all(bGt(abs(f - ts), 0.04, 1.0) for f in M):
             add_m(ts)
     closed_loop = c.closed and len(c.anchors) > 2
-    if closed_loop:                                                 # fork.37: closed loop always ends at exact share 1.0
+    if closed_loop:                                                 # fork.40: closed loop always ends at exact share 1.0
         M = [u for u in M if 1.0 - u >= tol]
         M.append(1.0)
     M.sort()
@@ -2090,7 +2090,7 @@ def _bendFr(it, c, anc, fr6, ex, ev, moved, cl):
 
     q = [fr[0]]
     for f in fr[1:]:                                                # sections at one place (coincident anchors): one
-        if f - q[-1] >= tol:                                        # fork.37: match tol (1e-9) so close required anchors survive
+        if f - q[-1] >= tol:                                        # fork.40: match tol (1e-9) so close required anchors survive
             q.append(f)
         elif pri(f) > pri(q[-1]):
             q[-1] = f
@@ -2103,7 +2103,7 @@ def _bendFr(it, c, anc, fr6, ex, ev, moved, cl):
     return bendSections(cl, q, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGLES)
 
 
-# ---- fork.37: Apply Symmetry's two halves take the same decisions ----
+# ---- fork.40: Apply Symmetry's two halves take the same decisions ----
 # A Profile modifier on the negative side of a symmetry plane (x, y or z through S.center) whose curve is the mirror
 # image of another's on the positive side takes that one's frame count and sections (bendDecisions) and, through the
 # preview's rows, its row decisions (rows.BendTape): the two halves always get the same loops. Its own inputs must match
@@ -2322,7 +2322,7 @@ def _stashFor(P, it, c, nr, fr, made):
 
 
 def _convertCovered(P, it, deg) -> bool:
-    """fork.37: exact one-off Even Loops / Proxy Shell cover check for real Convert (never mutates P)."""
+    """fork.40: exact one-off Even Loops / Proxy Shell cover check for real Convert (never mutates P)."""
     if not any(x.type in ('even', 'shell') and x.visible is not False and x.mask is not None
                and ((x.type == 'shell' and truthy(getattr(x, 'baked', None)))
                     or (x.type == 'even' and (not x.p or x.p.get('relax') is not True)))
@@ -2356,7 +2356,7 @@ def convertTube(P, it, bend=None):
     section share one anchor there (a common trunk — where they come apart along the lock, the edges fork in a smooth
     Y); edges glued along the whole lock are one edge. Every anchor gets its cross-section (a.sec = k, lockSecs) and
     every edge is `para` (buildRowTables' para branch). The modifier and its source curve are removed.
-    fork.37: `bend=None` resolves Bend Angle via `bendOf(it.p)` and `tubePlan` (falling back to 0 when rows marks the
+    fork.40: `bend=None` resolves Bend Angle via `bendOf(it.p)` and `tubePlan` (falling back to 0 when rows marks the
     lock 'off' or when `_convertCovered` detects real Even Loops / Proxy Shell cover); numeric `bend` converts directly
     without calling `tubePlan`.
 
@@ -2381,7 +2381,7 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
         if init_deg > 0:
             plan = tubePlan(P, it)
             deg = plan.bend if plan is not None else 0.0
-            if deg > 0 and _convertCovered(P, it, deg):             # fork.37: exact Even Loops / Proxy Shell cover check
+            if deg > 0 and _convertCovered(P, it, deg):             # fork.40: exact Even Loops / Proxy Shell cover check
                 deg = 0.0
             if deg > 0:
                 ensureTubeRef(P, it)
@@ -2405,7 +2405,7 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
     moved = SUB.moved(it.p)                                        # fork.36: keep each edited stretch and its half steps
 
     cl = None; nr_used = CONVERT_NR
-    if deg > 0:                                                     # fork.37: required sections first, optional within SEC_CAP, bendSections, exact rings
+    if deg > 0:                                                     # fork.40: required sections first, optional within SEC_CAP, bendSections, exact rings
         if dec is None:
             dec = bendDecisions(P, it, c)                           # (a mirrored half: its partner's ring count and sections)
         nrB = dec[0]; fr = list(dec[1])
@@ -2428,13 +2428,24 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
             knots = [0.0] + [r[1] for r in rows]
             if knots[-1] != 1:
                 knots.append(1.0)
-            # Keep anc over sub knots within 1e-9: TA.sections only evaluates ev(t), and anc matches TA.evaluator's exact knots.
+            # Keep anc over sub knots within 1e-9 when the evaluated rings match: TA.sections only evaluates ev(t), and anc matches TA.evaluator's exact knots.
             tol = 1e-9
+            eps = 1e-9 * max(1, P.S.scale)
             must = []
+            merged = False
 
             def add_must(t):
-                if all(abs(t - u) >= tol for u in must):
-                    must.append(t)
+                nonlocal merged
+                if t in must:
+                    return
+                near = [u for u in must if abs(t - u) < tol]
+                if near:
+                    rs = ringsAt(P, it, c, [t, *near], CONVERT_NR)
+                    rt = rs[0]
+                    if any(max(p.distanceTo(q) for p, q in zip(rt, ru)) <= eps for ru in rs[1:]):
+                        merged = True
+                        return
+                must.append(t)
 
             for t in fr:
                 if t in (0, 1):
@@ -2449,35 +2460,39 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
                         for u in ((t + knots[k + 1]) / 2, knots[k + 1]):
                             add_must(u)
             must.sort()
-            gap = max(tol, (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0)
-            pool = []
-            for t in sorted(fr):
-                if all(abs(t - u) >= gap for u in must) and (not pool or t - pool[-1] >= tol):
-                    pool.append(t)
+            gap = (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0
             room = 160 - len(must)
-            if len(pool) > max(0, room):
-                if room <= 0:
-                    fr = must
+            if not merged:
+                pool = [t for t in fr if all(abs(t - u) >= gap for u in must)]
+            if merged or len(pool) > max(0, room):
+                gap = max(tol, gap)
+                pool = []
+                for t in sorted(fr):
+                    if all(abs(t - u) >= gap for u in must) and (not pool or t - pool[-1] >= tol):
+                        pool.append(t)
+                if len(pool) > max(0, room):
+                    if room <= 0:
+                        fr = must
+                    else:
+                        spans = []
+                        j = 0
+                        for a, b in zip(must, must[1:]):
+                            while j < len(pool) and pool[j] <= a:
+                                j += 1
+                            start = j
+                            while j < len(pool) and pool[j] < b:
+                                j += 1
+                            if j > start:
+                                spans.append([b - a, pool[start:j], 0])
+                        for _ in range(room):
+                            best = max((s for s in spans if s[2] < len(s[1])), key=lambda s: s[0] / (s[2] + 1), default=None)
+                            if best is None:
+                                break
+                            best[2] += 1
+                        picked = [pts[((2 * i + 1) * len(pts)) // (2 * cnt)] for _, pts, cnt in spans if cnt for i in range(cnt)]
+                        fr = sorted((*must, *picked))
                 else:
-                    spans = []
-                    j = 0
-                    for a, b in zip(must, must[1:]):
-                        while j < len(pool) and pool[j] <= a:
-                            j += 1
-                        start = j
-                        while j < len(pool) and pool[j] < b:
-                            j += 1
-                        if j > start:
-                            spans.append([b - a, pool[start:j], 0])
-                    for _ in range(room):
-                        best = max((s for s in spans if s[2] < len(s[1])), key=lambda s: s[0] / (s[2] + 1), default=None)
-                        if best is None:
-                            break
-                        best[2] += 1
-                    picked = [pts[((2 * i + 1) * len(pts)) // (2 * cnt)] for _, pts, cnt in spans if cnt for i in range(cnt)]
-                    fr = sorted((*must, *picked))
-            else:
-                fr = sorted((*must, *pool))
+                    fr = sorted((*must, *pool))
             fr = TA.sections(fr, must, ev if ev is not None else (lambda t: TA.DEFAULT), cap=160)
         elif ev is not None:
             fr = TA.sections(fr, anc, ev)
@@ -2523,7 +2538,7 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
     tip = None
     if truthy(it.p.get('collapse')):
         if deg > 0:
-            end = F[-1].p.clone()                                   # fork.37: end of the displaced centre line
+            end = F[-1].p.clone()                                   # fork.40: end of the displaced centre line
         else:
             end = _frames(P, it, c, CONVERT_NR, ev)[0][-1].p.clone() if moved else c.samples[-1].p   # fork.36
         tip = newAnchor(P, end)
@@ -2559,7 +2574,7 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
             tip.sec = K - 1
         nc.para = True                                              # anchor k of every edge — one cross-section (buildRowTables)
         if deg > 0:
-            nc.bend = float(deg)                                    # fork.37: Bend Angle of this converted edge
+            nc.bend = float(deg)                                    # fork.40: Bend Angle of this converted edge
         nc.round = nullish(c.round, NEW_CURVE['round']); nc.fair = nullish(c.fair, NEW_CURVE['fair'])   # 1.0.2 (convertTube, 8974): Roundness / Smoothing of the source curve
         nc.dirty = True
         made.append(nc)
@@ -2572,7 +2587,7 @@ def _convertTube(P, it, bend=None, want_info=False, dec=None):
             if want_info:
                 surfs.append(s)
     if deg > 0:
-        _stashFor(P, it, c, nrB, fr, made)                          # fork.37: the mirrored half still a modifier keeps these sections
+        _stashFor(P, it, c, nrB, fr, made)                          # fork.40: the mirrored half still a modifier keeps these sections
     deleteItem(P, it.id); deleteItem(P, c.id)
     P.gen += 1; P.rev += 1
     glued = any(any(any(i != j and a in y.anchors and a is not tip for i, y in enumerate(made)) for a in x.anchors) for j, x in enumerate(made))
