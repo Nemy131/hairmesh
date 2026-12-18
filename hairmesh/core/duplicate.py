@@ -10,6 +10,7 @@ from typing import Any
 
 from . import model as M
 from . import tubeanchor as TA
+from . import tubesub as SUB                                        # fork.36:
 from .edit import addItem, makeCurve, newAnchor
 from .groups import convTargets, curvesIn, outlinerOrder
 from .guides import discBasis, discRings
@@ -278,7 +279,7 @@ def duplicateSelection(P, sel_items, sel_anchors):
         elif it.type == 'xmod':
             n = addItem(P, 'xmod', parent, {'tube': it.tube, 'kind': it.kind, 'p': dict(it.p), 'mask': list(it.mask) if it.mask else None}); new_x.append(n)
         elif it.type == 'tube':
-            n = addItem(P, 'tube', parent, {'src': it.src, 'profile': [list(q) for q in it.profile], 'p': dict(it.p), 'dirty': True}); new_tubes.append(n)
+            n = addItem(P, 'tube', parent, {'src': it.src, 'profile': [list(q) for q in it.profile], 'p': SUB.copied(it.p), 'dirty': True}); new_tubes.append(n)   # fork.36:
             if it.profs:
                 n.profs = [[list(q) for q in Pr] for Pr in it.profs]; n.profile = n.profs[0]
         elif it.type == 'cap':

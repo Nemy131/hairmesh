@@ -45,6 +45,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import tubeanchor as TA
+from . import tubesub as SUB
 from .edit import NEW_CURVE, addItem, deleteItem, makeCurve, newAnchor
 from .brush import brushWeight
 from .density import MASK_N                                         # (6431 in 1.0.1, 8581 in 1.0.2; one definition, in density.py)
@@ -339,7 +340,7 @@ def _gt0(v):
     return v is not None and v > 0
 
 
-def applyExtras(P, it, ex, F, ev=None):
+def applyExtras(P, it, ex, F, ev=None, thin=True):
     """port of applyExtras (hair-modeler.clean.html:9686): the Extra modifiers on the frames F of the source curve —
     Noise and Curls displace the centre line (Mask limits them), Curls, Thickness and Twist scale / turn the profile.
     Returns (the frames along the displaced line, twist[i] in radians, thick[i] the radius factor)."""
@@ -442,10 +443,15 @@ def applyExtras(P, it, ex, F, ev=None):
             for i in range(n):
                 t = i / (n - 1); twist[i] += a * maskAt(x.mask, t) * extraWeight(P, x, t, ex)
     Q = [f.p.clone().add(off[i]) for i, f in enumerate(F)]
+    if thin:                                                       # fork.36: defer crowding until after the strand edit
+        _thin(P, it, ex, Q, thick)
+    return framesAlong(P, Q), twist, thick
+
+
+def _thin(P, it, ex, Q, thick):
     for x in ex:
         if x.kind == 'curl' and _gt0(x.p.get('thin')):
             thinCrowded(P, it, x, Q, thick, ex)
-    return framesAlong(P, Q), twist, thick
 
 
 def thinCrowded(P, it, x, Q, thick, ex):
@@ -498,16 +504,12 @@ def thinCrowded(P, it, x, Q, thick, ex):
 MEMO_EXTRAS = [True]                                                # (tools/sim_c47_shots.py times the profile editor with it off and on)
 
 
-def _extras_frames(P, it, c, ex, NR, ev=None):
-    """sweepFrames + applyExtras of tubeRings, kept per modifier and ring count while everything they read stays the
-    same (ours, lot 4.7b: the profile editor's drag rebuilt them on every move — ~150 ms with curls — though a profile
-    reads neither): the curve's samples (the list itself), the modifier's settings, every active extra's kind,
-    settings, weights and eye, the scene's centre and scale. The same objects come back; tubeRings only reads them."""
+def _extrasKey(P, it, c, ex):
     import json
     # fork.32: tilt never changes the frames. Only crowding reads size, only a following curl reads share.
-    p = it.p; sizes = shares = None
-    if TA.KEY in p:
-        p = {k: v for k, v in p.items() if k != TA.KEY}
+    p = {k: v for k, v in it.p.items() if k not in (TA.KEY, SUB.KEY)}
+    sizes = shares = None
+    if TA.KEY in it.p:
         thin = any(x.kind == 'curl' and _gt0(x.p.get('thin')) for x in ex)
         follow = any(x.kind == 'curl' and curlTwist(x.p)[0] > 0 for x in ex)
         known = TA.knots(c, it.p) if thin or follow else None
@@ -517,18 +519,184 @@ def _extras_frames(P, it, c, ex, NR, ev=None):
                 sizes = closed, rows_s
             if follow and rows_f:
                 shares = closed, rows_f
-    key = (json.dumps(p, sort_keys=True, default=str), sizes, shares, P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale,
-           tuple((x.id, x.kind, json.dumps(x.p, sort_keys=True, default=str), tuple(x.mask) if x.mask is not None else None) for x in ex))
+    # fork.36: deleting a hidden extra can change a mask without changing the mask's settings.
+    return (json.dumps(p, sort_keys=True, default=str), sizes, shares, P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale,
+            tuple((x.id, x.kind, json.dumps(x.p, sort_keys=True, default=str), tuple(x.mask) if x.mask is not None else None) for x in ex),
+            tuple(tuple(onlyList(P, m)) for m in ex if m.kind == 'mask'))
+
+
+def _extras_frames(P, it, c, ex, NR, ev=None, thin=True):
+    """sweepFrames + applyExtras of tubeRings, kept per modifier and ring count while everything they read stays the
+    same (ours, lot 4.7b: the profile editor's drag rebuilt them on every move — ~150 ms with curls — though a profile
+    reads neither): the curve's samples (the list itself), the modifier's settings, every active extra's kind,
+    settings, weights and eye, the scene's centre and scale. The same objects come back; tubeRings only reads them."""
+    key = _extrasKey(P, it, c, ex)
+    slot = (it.id, NR) if thin else (it.id, NR, 'base')
     memo = P._memo.setdefault('extras_frames', {})
-    e = memo.get((it.id, NR))
+    e = memo.get(slot)
     if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
         return e[2]
     F = sweepFrames(P, c, extraRings(it, ex, NR))
-    out = applyExtras(P, it, ex, F, ev)
+    out = applyExtras(P, it, ex, F, ev, thin)
+    memo[slot] = (c.samples, key, out)
+    if len(memo) > 64:
+        memo.pop(next(iter(memo)))
+    return out
+
+
+# fork.36: strand offsets use the display's source axes even when Convert samples more rings.
+def editFrames(P, it, c):
+    count = extraRings(it, activeExtras(P, it), TUBE_NR)
+    ctr = P.S.center; center = (ctr.x, ctr.y, ctr.z)
+    memo = P._memo.setdefault('edit_frames', {})
+    e = memo.get(it.id)
+    if e is not None and e[0] is c.samples and e[1:3] == (count, center):
+        return e[3]
+    F = sweepFrames(P, c, count)
+    memo[it.id] = (c.samples, count, center, F)
+    if len(memo) > 64:
+        memo.pop(next(iter(memo)))
+    return F
+
+
+def _interval(F, t):
+    last = len(F) - 1; z = clamp(t, 0, 1) * last
+    j = round(z)
+    if t == j / last:                                              # (i / last) * last can miss i by one ulp
+        return j, 0.0
+    i = math.floor(z)
+    return i, z - i
+
+
+def _frameAt(F, t):
+    i, u = _interval(F, t); f = F[i]
+    if not u:
+        return f.p, f.N, f.B, f.T
+    g = F[i + 1]; p = f.p.clone().lerp(g.p, u)
+    T = f.T.clone().lerp(g.T, u); length2 = T.lengthSq()
+    N = _perp(f.N.clone().lerp(g.N, u), T.normalize())
+    if min(length2, N.lengthSq()) < 1e-20:
+        near = f if u < 0.5 else g
+        return p, near.N, near.B, near.T
+    N.normalize()
+    return p, N, V3().crossVectors(N, T).normalize(), T
+
+
+def _offset(p, axes, d):
+    N, B, T = axes
+    return p.clone().addScaledVector(N, d[0]).addScaledVector(B, d[1]).addScaledVector(T, d[2])
+
+
+def _baseFrames(P, it, c, ex, NR, ev):
+    if ex:
+        return _extras_frames(P, it, c, ex, NR, ev, thin=False)
+    return sweepFrames(P, c, NR), None, None
+
+
+def _movedFrames(P, it, c, ex, NR, ev):
+    memo = P._memo.setdefault('sub_frames', {})
+    key = (_extrasKey(P, it, c, ex), SUB.key(it.p))
+    e = memo.get((it.id, NR))
+    if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
+        return e[2]
+    F0, twist, thick = _baseFrames(P, it, c, ex, NR, ev)
+    field = SUB.field(it.p, TA._loops(c.closed, c.anchors))
+    E = editFrames(P, it, c); last = len(F0) - 1
+    Q = []
+    for i, f in enumerate(F0):
+        t = i / last; d = field(t)
+        Q.append(f.p if d == (0, 0, 0) else _offset(f.p, _frameAt(E, t)[1:], d))
+
+    # Turn each original frame locally. Transport along the edited line would twist every later section.
+    F = []
+    for i, f in enumerate(F0):
+        a = max(i - 1, 0); b = min(i + 1, last)
+        if Q[a] is F0[a].p and Q[i] is f.p and Q[b] is F0[b].p:
+            F.append(f)
+            continue
+        T = Q[b].clone().sub(Q[a])
+        T = T.normalize() if T.lengthSq() > 1e-20 else f.T
+        src = F[-1] if i and f.T.dot(T) < -0.98 else f
+        N = applyQuaternion(src.N.clone(), Quat().setFromUnitVectors(src.T, T))
+        N = _perp(N, T).normalize()
+        F.append(Frame(Q[i], T, N, V3().crossVectors(N, T).normalize()))
+    if thick is not None:
+        thick = list(thick)                                        # Thin writes in place, the base is shared
+        _thin(P, it, ex, Q, thick)
+    out = F, twist, thick
     memo[(it.id, NR)] = (c.samples, key, out)
     if len(memo) > 64:
         memo.pop(next(iter(memo)))
     return out
+
+
+def _frames(P, it, c, NR, ev):
+    ex = activeExtras(P, it)
+    if SUB.moved(it.p):
+        return _movedFrames(P, it, c, ex, NR, ev)
+    if ex:
+        return _extras_frames(P, it, c, ex, NR, ev)
+    return sweepFrames(P, c, NR), None, None
+
+
+@dataclass
+class Strand:
+    line: list
+    share: list
+    at: dict
+    base: dict
+    frame: dict
+
+
+def strand(P, it, c):
+    """Display line with exact anchor places, including the handles of a disabled strand."""
+    if c is None or len(c.samples) < 2 or c.arc is None:
+        return None
+    ex = activeExtras(P, it); R = SUB.rows(it.p); enabled = SUB.on(it.p)
+    key = (_extrasKey(P, it, c, ex), R, enabled)
+    memo = P._memo.setdefault('strand', {})
+    e = memo.get(it.id)
+    if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
+        return e[2]
+    ev = TA.evaluator(c, it.p)
+    F = _frames(P, it, c, TUBE_NR, ev)[0]
+    last = len(F) - 1
+    points = {i / last: f.p for i, f in enumerate(F)}
+    at = {}; base = {}; frame = {}
+    if R:
+        F0 = _baseFrames(P, it, c, ex, TUBE_NR, ev)[0] if SUB.moved(it.p) else F
+        E = editFrames(P, it, c); closed = TA._loops(c.closed, c.anchors)
+        for aid, t, n, b, u in R:
+            i, w = _interval(F0, t)
+            p = F0[i].p
+            if w:
+                p = p.clone().lerp(F0[i + 1].p, w)
+            base[aid] = p
+            frame[aid] = _frameAt(E, t)[1:]
+            if enabled and not (closed and t == 1) and (n or b or u):
+                p = _offset(p, frame[aid], (n, b, u))
+            at[aid] = points.setdefault(t, p)
+    share = sorted(points)
+    out = Strand([points[t] for t in share], share, at, base, frame)
+    memo[it.id] = (c.samples, key, out)
+    if len(memo) > 64:
+        memo.pop(next(iter(memo)))
+    return out
+
+
+def strandShare(P, it, c, point):
+    s = strand(P, it, c)
+    if s is None:
+        return 0.0
+    best = (INF, 0.0)
+    for i in range(len(s.line) - 1):
+        a, b = s.line[i], s.line[i + 1]
+        ab = V3().subVectors(b, a); l2 = ab.dot(ab)
+        u = clamp(V3().subVectors(point, a).dot(ab) / l2, 0, 1) if l2 > 0 else 0
+        d = a.clone().lerp(b, u).distanceToSquared(point)
+        if d < best[0]:
+            best = (d, s.share[i] + (s.share[i + 1] - s.share[i]) * u)
+    return best[1]
 
 
 def tubeRings(P, it, c, NR):
@@ -547,12 +715,7 @@ def ringsAt(P, it, c, ts, NR=TUBE_NR):
 def _rings(P, it, c, NR, ts):
     p = it.p
     ev = TA.evaluator(c, p)                                        # fork.32
-    ex = activeExtras(P, it)
-    twist = None; thick = None
-    if ex:
-        F, twist, thick = _extras_frames(P, it, c, ex, NR, ev)
-    else:
-        F = sweepFrames(P, c, NR)
+    F, twist, thick = _frames(P, it, c, NR, ev)                     # fork.36
     rot0 = _num(p, 'rot0'); rot1 = _num(p, 'rot1'); rot2 = _num(p, 'rot2')
 
     def ring(t, center, N, B, turn, size):
@@ -1146,7 +1309,20 @@ def convertTube(P, it):
         if need > len(fr):
             fr = [k / (need - 1) for k in range(need)]
     ev = TA.evaluator(c, it.p)                                     # fork.32
-    if ev is not None:
+    moved = SUB.moved(it.p)                                        # fork.36: keep each edited stretch and its half steps
+    if moved:
+        rows = SUB.rows(it.p)
+        knots = [0.0] + [r[1] for r in rows]
+        if knots[-1] != 1:
+            knots.append(1.0)
+        kept = set(anc)
+        for k, (_, t, n0, b0, u0) in enumerate(rows, 1):
+            if n0 or b0 or u0:
+                kept.update((knots[k - 1], (knots[k - 1] + t) / 2, t))
+                if k + 1 < len(knots):
+                    kept.update(((t + knots[k + 1]) / 2, knots[k + 1]))
+        fr = TA.sections(fr, sorted(kept), ev if ev is not None else (lambda t: TA.DEFAULT), cap=160)
+    elif ev is not None:
         fr = TA.sections(fr, anc, ev)
     if truthy(it.p.get('collapse')):
         ts = 1 - clamp(nullish(it.p.get('tipLen'), 0.25), 0.01, 1)
@@ -1154,7 +1330,8 @@ def convertTube(P, it):
             fr.append(ts); fr.sort()
 
     # fork.32: evaluate every section once, including narrow changes between the even rings.
-    rings = ringsAt(P, it, c, fr, CONVERT_NR) if ev is not None else tubeRings(P, it, c, CONVERT_NR)
+    exact = moved or ev is not None
+    rings = ringsAt(P, it, c, fr, CONVERT_NR) if exact else tubeRings(P, it, c, CONVERT_NR)
     NR = len(rings)
 
     def edgeAt(j, f):
@@ -1181,7 +1358,10 @@ def convertTube(P, it):
         g.conv = {**_peekConv(P, c), 'step': own}
         P.gen += 1
         parent = g.id
-    tip = newAnchor(P, c.samples[len(c.samples) - 1].p) if truthy(it.p.get('collapse')) else None
+    tip = None
+    if truthy(it.p.get('collapse')):
+        end = _frames(P, it, c, CONVERT_NR, ev)[0][-1].p.clone() if moved else c.samples[-1].p   # fork.36
+        tip = newAnchor(P, end)
     # the anchors of every edge at every section k: corners glued in the profile there share one anchor (a common
     # trunk — where they come apart along the lock, the edges fork in a smooth Y)
     K = len(fr)
@@ -1195,7 +1375,7 @@ def convertTube(P, it):
         for j in range(n):
             if A[j][k] is not None:
                 continue
-            run = gluedRun(pr, j); a = newAnchor(P, rings[k][j] if ev is not None else edgeAt(j, f))   # fork.32
+            run = gluedRun(pr, j); a = newAnchor(P, rings[k][j] if exact else edgeAt(j, f))   # fork.32, fork.36
             a.sec = k                                               # cross-section k (lockSecs)
             for i in run:
                 A[i][k] = a

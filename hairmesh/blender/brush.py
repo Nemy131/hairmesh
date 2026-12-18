@@ -39,7 +39,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 
 from ..core import anchorbrush as AB, brush as BR, crowntool as CT, curves as CM, edit, effects as E, groups as G, handlebrush as HB, lockdraw as LD, rib as RB, tube as TB
-from . import errorlog, live, modal_keys, owner, pick, pointer, prefs, select, session, slow
+from . import errorlog, live, modal_keys, owner, pick, pointer, prefs, select, session, slow, strands  # fork.36:
 from .coords import f32
 
 STATE: dict[str, Any] = {'op': None, 'shade': None}                 # the running session and (space pointer, owner's shading type, owner's Color)
@@ -702,6 +702,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                 if what is not None and self.stroke is None:        # (fork: 3ds Max's Shift+Ctrl / Shift+Alt + drag, no stroke; a stroke left
                                                                     # without its release — the button let go outside the window — is replaced as before)
                     return self._max_drag(context, event, what)
+                if self.kind == 'ANCHOR' and strands.brush_blocked(self, context):  # fork.36:
+                    return {'RUNNING_MODAL'}
                 follow_active(context)                              # (Ctrl+Z may have brought another Extra back)
                 if not self.can_press(event):
                     return {'PASS_THROUGH'}                         # (Alt alone: Blender's — the original's navigation)

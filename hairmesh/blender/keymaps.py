@@ -96,6 +96,7 @@ TOOL_ITEMS = (
     ('hairmesh.gizmo_move', {'type': 'W', 'value': 'PRESS'}, {}),                             # W: the Move gizmo on the selection (again: off)
     ('hairmesh.gizmo_rotate', {'type': 'NONE', 'value': 'PRESS'}, {}),                        # (no key yet: R is Blender's rotate)
     ('hairmesh.gizmo_scale', {'type': 'NONE', 'value': 'PRESS'}, {}),                         # (no key yet: T is Blender's toolbar)
+    ('hairmesh.strand_no_duplicate', {'type': 'D', 'value': 'PRESS', 'shift': True}, {}),      # fork.36: only polls on strand anchors
     ('hairmesh.duplicate', {'type': 'D', 'value': 'PRESS', 'shift': True}, {}),               # Shift+D: duplicate the selection (the original's D; Blender's Shift+D while the tool is off)
     # 4.0 (D4.3): the original's P / Shift+P, contextual like G / R / S: their poll fails without something of the
     # HairMesh selected that serves (P: the last selected a group; Shift+P: an item inside a group), and the key goes on

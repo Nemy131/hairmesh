@@ -122,6 +122,9 @@ class HAIRMESH_OT_anchor_line(bpy.types.Operator):
         if v is None:
             return {'PASS_THROUGH'}
         x, y = event.mouse_region_x, event.mouse_region_y
+        from . import ops_strand
+        if ops_strand.line_at(v, x, y):                             # fork.36: the user keymap runs this before insert_anchor
+            return {'PASS_THROUGH'}
         CM.rebuild_dirty(v.P)
         if not GS.line_starts(hm.subtool, **mods, curve_under=pick.pick_curve(v.curves(), v.project, x, y, v.px(PICK_CURVE_PX)) is not None):
             return {'PASS_THROUGH'}                                 # (a curve under the cursor: RMB inserts an anchor there, 7574-7580)
