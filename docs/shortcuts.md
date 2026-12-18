@@ -37,6 +37,7 @@ The Action column is the name in the list of shortcuts in the preferences.
 | LMB | Edges | HairMesh Pick Edge | Pick an edge of a converted mesh |
 | LMB Double-Click | Select, on a curve | HairMesh Curve Anchors (Double Click) | Double click a curve: select all its anchors |
 | LMB | Select | HairMesh Select | Select anchors and curves of the HairMesh project: click an anchor and drag it |
+| Ctrl+Shift held, LMB Drag | Select, curves (walls, anchors, a NURBS disc) selected | HairMesh Select: Handle Brush Keys (on Left / Right Ctrl and Shift) | Brush only the Bezier handle tips of the selection under the circle; nothing selected: paints the selection as Ctrl+LMB Drag |
 | LMB | Crown | HairMesh Crown | Click on the head where the whorl should be to build a crown there |
 | RMB | On a curve | Insert HairMesh Anchor | Insert an anchor where the right button hits a curve and drag it |
 | RMB | Off a curve, not in Draw or the Scissors | Insert HairMesh Anchors Along a Line | Drag a line with the right button from empty space: an anchor goes in wherever it crosses a curve, the shape kept |
