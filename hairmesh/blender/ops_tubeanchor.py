@@ -12,7 +12,7 @@ from bpy.types import PropertyGroup
 from mathutils import Vector
 
 from ..core import edit, groups, tube as TB, tubeanchor as TA
-from . import deferred, draw, errorlog, live, owner, pick, select, session
+from . import deferred, draw, errorlog, live, owner, pick, select, session, strands  # fork.36: strands.say
 from .coords import f32, field_same, to_blender
 from .ops_draw import NAV_EVENTS
 from .ops_gizmo import commit_release
@@ -21,6 +21,7 @@ from .ops_transform import DIGITS, can_run, snap, view_region
 NEED = 'No Profile modifier on the selection: apply a profile first (Modifiers > Profile)'
 HIDDEN = 'The Profile modifier of the selection is hidden: show it first'
 NO_TWIST = 'Twist the Profile of the Curls is 0%'
+STRAND = 'Thickness and Tilt belong to the anchors of the main curve: select one of those'  # fork.36:
 MODAL_KEYS = ((('LMB', 'Enter'), 'Confirm'), (('RMB', 'Esc'), 'Cancel'), (('Digits',), 'Type a Value'),
               (('Ctrl',), 'Snap'), (('Shift',), 'Precision'))
 
@@ -144,6 +145,9 @@ class _AnchorValue:
         return can_run(context, why)
 
     def _prepare(self, root, P, sel):
+        if sel.strand:                                              # fork.36:
+            strands.say(self, STRAND)
+            return False
         self.pairs, why = found(P, sel)
         if why:
             self.report({'INFO'}, why)
@@ -403,6 +407,9 @@ class HAIRMESH_OT_anchor_profile_reset(bpy.types.Operator):
             why = None if pairs else NEED
         else:
             root, P, sel = select.current(context)
+            if sel.strand:                                          # fork.36:
+                strands.say(self, STRAND)
+                return {'CANCELLED'}
             pairs, why = found(P, sel)
         changes = [(t, TA.cleared(c, t.p, ids)) for t, c, ids in pairs if _nondefault(t, c, ids)]
         if not changes:

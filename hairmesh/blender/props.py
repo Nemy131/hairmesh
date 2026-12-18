@@ -858,6 +858,7 @@ class HairMeshSceneProps(PropertyGroup):
     gizmo_lock_z: BoolProperty(name='Lock Z', description='The gizmo never moves the anchors along Z (its Z handles hide)', default=False, update=_redraw)
     sel_curves: StringProperty(name='Selected curves', description='JSON list of curve ids (the model, not objects)', default='[]', options={'HIDDEN'})
     sel_anchors: StringProperty(name='Selected anchors', description='JSON list of anchor ids', default='[]', options={'HIDDEN'})
+    sel_strand: StringProperty(name='Selected strand anchors', description='JSON [modifier id, [strand anchor ids]] of the Strand Curve selection', default='', options={'HIDDEN'})  # fork.36: local ids
     edge_sel: StringProperty(name='Selected edges', description='S.edges of the Edges tool: JSON with the mesh id, its data token, the edges in order and the last picked one', default='', options={'HIDDEN'})
     wall_presets_json: StringProperty(name='Wall Presets', default='{}', options={'HIDDEN'})
     # the surface panel (3.5): the last selected wall
@@ -973,6 +974,9 @@ def data_of(context, attr, hm=None):
     from .ops_tubeanchor import TUBE_ANCHOR_ATTRS
     if attr in TUBE_ANCHOR_ATTRS:
         return context.window_manager.hairmesh_tube_anchor
+    from .ops_strand import STRAND_ATTRS                            # fork.36: Profile modifier's strand sheet
+    if attr in STRAND_ATTRS:
+        return context.window_manager.hairmesh_strand
     from .ops_extra import XMOD_ATTRS
     if attr in XMOD_ATTRS:
         return context.window_manager.hairmesh_xmod            # (4.7b: the sheet of an Extra)

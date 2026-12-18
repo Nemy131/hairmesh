@@ -180,6 +180,22 @@ an end attached to a curve through another slide candidate. If none can slide, t
 | Ctrl | Snap |
 | Shift | Precision |
 
+### Strand Curve anchors
+
+In **Select**, while a Profile modifier's [Strand Curve](tools.md#strand-curve) is shown:
+
+| Key | Action |
+|---|---|
+| LMB / Shift+LMB / Ctrl+LMB | Select a square anchor (Shift adds, Ctrl toggles) |
+| LMB Drag | Move the selected strand anchors |
+| LMB Drag (empty space) | Box-select strand anchors |
+| G / R / S | Move, rotate or scale the selected strand anchors (with axis locks, typed values and the gizmo) |
+| A | Select all anchors of the strand curve (press again for main anchors) |
+| Numpad Period | Frame the selected strand anchors |
+| RMB on the line | Insert a strand anchor there (up to 48) |
+| X / Delete | Remove the selected strand anchors (a tip anchor returns to 0 instead) |
+| Shift+D | Notice only (strand anchors cannot be duplicated) |
+
 ### Profile Thickness and Tilt (Alt+S, Ctrl+T)
 
 With no anchors selected, a curve, Profile modifier or Extra targets the whole lock. A group targets all its

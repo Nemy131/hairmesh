@@ -464,6 +464,72 @@ distance along the curve as a fraction of its length. **Convert to Curves & Wall
 turns, aiming for at most 45° per section. It stops adding sections for tilt at 160 in total, so larger turns
 can remain.
 
+### Strand Curve
+
+A **Strand Curve** (fork.36) is a sub-curve that follows the centre line of a Profile modifier's lock. The main
+(source) curve stays untouched while the sub-curve adjusts the lock's shape after **Curls** and **Noise**,
+section by section.
+
+![A Profile modifier's strand curve: the teal line and its square anchors](img/strand-curve.png)
+
+**Make it.** Select a Profile modifier (or its curve) and open the **Strand Curve** block on the modifier sheet,
+below the Extra list and above **Convert to Curves & Walls**. Click **Add Strand Curve**. The starting number of
+anchors follows the **Curls** turns and **Noise** (4 to 32). You can resample the count between 2 and 48 with
+**Anchors** on the sheet.
+
+**Show it.** The strand curve appears and can be edited only in **Select**. Selecting the Profile modifier, one of
+its Extras, its source curve or an anchor of that curve draws the strand curve as a teal line with square anchors.
+
+Dragging a single strand anchor to the right reshapes the stretch between its neighbours:
+
+![Before](img/strand-before.png)
+
+![After dragging one anchor](img/strand-after.png)
+
+**Edit it.** While the strand curve is shown in **Select**:
+
+- **Click** a square anchor to select it (**Shift+click** adds, **Ctrl+click** toggles), **drag** it to move it, or
+  **box-select** several anchors.
+- **G**, **R** and **S** move, rotate and scale the selected strand anchors, with axis locks (**X / Y / Z**), typed
+  values and the **gizmo**.
+- **A** selects all anchors of the strand curve; pressing **A** again moves on to the main anchors.
+- **Numpad .** frames the selected strand anchors.
+- **RMB on the line** inserts an anchor there, up to 48 anchors in total. If the click is too close to an existing
+  anchor, a notice appears and nothing is added.
+- **X** or **Delete** removes the selected strand anchors. A tip anchor is not removed: it returns to 0 instead.
+
+If **Use the Adjustments** is turned off, strand anchors cannot be moved and a notice explains why.
+
+![The Strand Curve block on the modifier sheet](img/strand-sheet.png)
+
+**Sheet.** Once a strand curve exists, the **Strand Curve** block on the modifier sheet shows **Anchors** (resamples
+the sub-curve to 2–48 anchors), **Use the Adjustments** (turn off to see the lock without the adjustments), the
+count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove Strand Curve**.
+
+**Rules.**
+
+- An adjustment reaches as far as the neighbour anchors on each side while those are unmoved. Once a neighbour
+  has an adjustment of its own, the change can reach one anchor further, much smaller.
+- The root anchor does not move. On a closed curve, the end anchor sits on the seam and does not move either.
+- Adjustments stay in place when you cut, join, reverse or extend the main curve.
+- **Convert to Curves & Walls** uses the adjusted shape.
+- **Apply Symmetry** gives the mirrored copy a mirrored strand curve as well.
+
+**Limits.**
+
+- The **Brush** does not move strand anchors yet (planned for the next version).
+- **Shift+D** cannot duplicate strand anchors and shows a notice instead.
+- While a strand curve is shown, **RMB** on its line adds a strand anchor. On a lock without **Curls** or **Noise**
+  the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).
+- **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors.
+- Changing the turns of **Curls** can place an existing adjustment on another coil; the sheet shows the same notice.
+- The root keeps its direction. Moving the anchor next to the root by more than the lock's width pinches the lock
+  there: use a smaller move, or an anchor further from the root.
+- The lock follows the strand curve ring by ring. With many strand anchors (about 24 or more), one anchor moved far
+  between unmoved neighbours is followed coarsely; moving its neighbours a little as well gives a smoother lock.
+- **Convert to Curves & Walls** keeps a section at every main anchor and every moved strand anchor. A lock with very
+  many of both can get more than the usual 160 sections.
+
 ### Profile editor
 
 Open it with the **Edit Profile** icon on the Profile page, or **Edit Profiles** on the sheet of a Profile modifier. It

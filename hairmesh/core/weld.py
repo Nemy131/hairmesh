@@ -26,7 +26,8 @@ from math import hypot
 
 from . import model as M
 from . import tubeanchor as TA
-from .curves import bez, curveHandles, markAnchorsDirty, sampleCurve
+from . import tubesub as SUB                                        # fork.36:
+from .curves import bez, curveHandles, markAnchorsDirty, rebuildCurve, sampleCurve   # fork.36:
 from .edit import addItem, autoHandles, curvesWith, deleteItem, isRingAnchor, makeCurve, newAnchor, newCurveLook, pickHead, removeAnchorFromCurve
 from .geom import polyLen
 from .hairmesh_io import defaultStep
@@ -149,6 +150,7 @@ def extendYBranches(P, J):
     (common anchors) up to the fork, so the Y converts as one merged trunk. The trunk side is the one leading away
     from the short curve's free end. Returns the names of the curves extended."""
     out = []
+    sub_remaps = []                                                 # fork.36:
     for c in P.curves():
         if c.ring or c.closed or c.conn or len(c.anchors) < 2:
             continue
@@ -173,9 +175,20 @@ def extendYBranches(P, J):
         side = before if before[0].pos.distanceTo(free) >= after[0].pos.distanceTo(free) else after
         if any(x in c.anchors for x in side):
             continue
+        caps = [(t, cap) for t in TA.tubesOf(P, c) if (cap := SUB.capture(P, t)) is not None]   # fork.36:
+        if caps:
+            sub_remaps.append((c, caps, e, len(side) if e == 0 else len(c.anchors) - 1))
         c.anchors = [*side, *c.anchors] if e == 0 else [*c.anchors, *reversed(side)]
         c.dirty = True; out.append(c.name)
     P.gen += 1
+    for c, caps, e, idx in sub_remaps:                              # fork.36: remap by real lengths after other curves read their arcs
+        P.gen += 1; rebuildCurve(P, c); c.dirty = True
+        fJ = TA.fractions(c)[idx]
+        for t, cap in caps:
+            if e == 0:
+                SUB.remap(P, t, cap, 0, 1, fJ, 1)
+            else:
+                SUB.remap(P, t, cap, 0, 1, 0, fJ)
     return out
 
 
@@ -223,6 +236,8 @@ def joinCurves(P, a, b):
     def ln(c):
         return c.arc[len(c.arc) - 1] if c.arc else polyLen([x.pos for x in c.anchors])
     LE = ln(ce); LS = ln(cs); tot = (LE + LS) or 1
+    sub_caps = [(t, cap, t.src == ce.id) for c in (ce, cs) for t in TA.tubesOf(P, c)
+                if (cap := SUB.capture(P, t)) is not None]          # fork.36:
     weldInto(P, a, b)                                               # the joint: anchor b
     for g in P.guides():
         if g.kind != 'disc':
@@ -262,6 +277,12 @@ def joinCurves(P, a, b):
     from .patches import fixPatches                                 # fork.14: verify patches after join
     fixPatches(P)
     P.gen += 1; P.rev += 1
+    for t, cap, front in sub_caps:                                  # fork.36:
+        if t.id in P.items and t.src == ce.id:
+            if front:
+                SUB.remap(P, t, cap, 0, 1, 0, LE / tot)
+            else:
+                SUB.remap(P, t, cap, 0, 1, LE / tot, 1)
     return ce
 
 
@@ -392,11 +413,20 @@ def splitAtAnchor(P, J, silent=False):
     if not cut:
         return []
     pieces = {}                                                     # curve id -> [first piece id, second piece id]
+    sub_remaps = []                                                 # fork.36:
     for c in cut:
         TA.bake(P, c)                                               # fork.32: both neighbours still contribute at the cut
-        A = c.anchors; i = index_of(A, J); L = c.arc; tot = (L[len(L) - 1] or 1) if L else 1
-        cf = clamp(L[min(i * 24, len(L) - 1)] / tot, 1e-6, 1 - 1e-6) if L else i / (len(A) - 1)
+        caps = [(t, cap) for t in TA.tubesOf(P, c) if (cap := SUB.capture(P, t)) is not None]   # fork.36:
+        A = c.anchors; i = index_of(A, J); L = c.arc; segs = len(A) - 1
+        if not L or len(L) != segs * 24 + 1 or not L[-1] > 0:       # fork.36: fresh arc after insertKeepShape
+            P.gen += 1; S = sampleCurve(P, c); L = [0]
+            for k in range(1, len(S)):
+                L.append(L[k - 1] + S[k].p.distanceTo(S[k - 1].p))
+        tot = (L[len(L) - 1] or 1) if L else 1
+        cf = clamp(L[min(i * 24, len(L) - 1)] / tot, 1e-6, 1 - 1e-6) if L else i / segs
         p1 = A[:i + 1]; p2 = A[i:]; firstKeeps = len(p1) >= len(p2)
+        for t, cap in caps:                                         # fork.36:
+            sub_remaps.append((t, cap, firstKeeps, cf))
         n = makeCurve(P, c.parent); n.round = c.round; n.visible = c.visible; n.name = c.name + ' part'
         n.anchors = p2 if firstKeeps else p1; c.anchors = p1 if firstKeeps else p2
         TA.clean(P, c)                                              # fork.32: rejoining must not resurrect the discarded half's knots
@@ -414,6 +444,11 @@ def splitAtAnchor(P, J, silent=False):
                     if h.get('c') == c.id:
                         first = h['t'] <= cf; h['c'] = pieces[c.id][0 if first else 1]
                         h['t'] = h['t'] / cf if first else (h['t'] - cf) / (1 - cf); g.dirty = True
+    for t, cap, firstKeeps, cf in sub_remaps:                       # fork.36: remap after all cut curves read their arcs
+        if firstKeeps:
+            SUB.remap(P, t, cap, 0, cf, 0, 1)
+        else:
+            SUB.remap(P, t, cap, cf, 1, 0, 1)
     # walls between two cut curves: first pieces together, second pieces together
     for s in list(P.surfaces()):
         pa = pieces.get(s.a); pb = pieces.get(s.b)
@@ -441,12 +476,16 @@ def splitAtAnchor(P, J, silent=False):
                     for h in g.hits:
                         if h.get('c') == b.id:
                             h['c'] = a.id
-            if any(x is not y for x, y in zip(a.anchors, b.anchors)):
+            rev = any(x is not y for x, y in zip(a.anchors, b.anchors))
+            if rev:
                 TA.rename(P, b, {}, -1)                             # fork.32: same trunk, opposite direction
+            move_caps = [(t, cap) for t in TA.tubesOf(P, b) if (cap := SUB.capture(P, t)) is not None]   # fork.36: reproject when source curve changes
             for t in TA.tubesOf(P, b):
                 t.src = a.id
             P.merged_into[b.id] = a.id                              # 6537: (cutCurves finds the piece that stays)
             deleteItem(P, b.id)
+            for t, cap in move_caps:                                # fork.36:
+                SUB.remap(P, t, cap, 0, 1, 1 if rev else 0, 0 if rev else 1)
     _dropDuplicateWalls(P)
     from .patches import fixPatches                                 # fork.14: remap sides onto surviving piece or drop split patches
     fixPatches(P)

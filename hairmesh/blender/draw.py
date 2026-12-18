@@ -25,7 +25,7 @@ from mathutils import Vector
 from ..core import convert as CV, edit, groups as G
 from ..core.curves import rebuild_dirty
 from ..core.js import truthy
-from . import errorlog, live, owner, pick, select, session, slow, tool
+from . import errorlog, live, owner, pick, select, session, slow, tool, strands  # fork.36:
 from .coords import to_blender
 
 # the selection (3.8c, the owner's request — ours, docs/features-adicionadas.md): the original's orange selected curve
@@ -1339,7 +1339,7 @@ def _draw():
             errorlog.record('draw: dome preview')
             if not _outline_error:
                 _outline_error.append(repr(e)); print('HairMesh dome preview:', repr(e))
-    if not b and ghost is None and wall_cut is None and pencil is None and not tube_wire and zone_flash is None and not edge_lines and not dome_lines:
+    if not b and ghost is None and wall_cut is None and pencil is None and not tube_wire and zone_flash is None and not edge_lines and not dome_lines and not strands.wanted(ctx, P, sel_now):  # fork.36:
         return
     region = ctx.region
     lw = pick.line_scale(ctx)
@@ -1448,6 +1448,12 @@ def _draw():
         errorlog.record('draw: anchor handles')
         if not _outline_error:
             _outline_error.append(repr(e)); print('HairMesh anchor handles:', repr(e))
+    try:                                                            # fork.36: draw once above the handles
+        strands.draw(ctx, root, P, sel_now, region, lw)
+    except Exception as e:
+        errorlog.record('draw: strand curve')
+        if not _outline_error:
+            _outline_error.append(repr(e)); print('HairMesh strand curve:', repr(e))
     if edge_lines:
         _draw_edges(edge_lines, root, ctx.region_data, region, lw)
     if dome_lines:
