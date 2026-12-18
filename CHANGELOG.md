@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0+fork.33 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.32 and were checked only in Blender 5.3.0.
+
+- **Apply Symmetry mirrors the Extras of a Profile modifier.** The copy's Noise and Curls now wind the other way, so
+  the applied half matches the mirrored half the live preview showed. Previously they wound the same way as the
+  original. A Twist from an older file that has no angle stored turns the other way too.
+- **A copied Mask limits the copied Extras.** The copy's **Affects Only** list now names the Extras of the copy.
+  Previously it named the original's Extras, so the copied Mask limited nothing on its own lock.
+- The copy stores the opposite direction as negative values: the Curls' turns per quarter, Noise's **Spread
+  Outwards** and Twist's **Angle at 100%**. Their sliders show the size and keep the direction when you edit them,
+  even through zero.
+- Locks you did not apply, and halves applied before this version, keep exactly the same surface. The original app and
+  earlier forks wind an applied copy the right way, but they draw its Curls with fewer rings and convert them with
+  fewer sections, so the coils can look coarse there.
+
 ## 1.2.0+fork.32 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.31 and were checked only in Blender 5.3.0.
