@@ -18,7 +18,7 @@ from . import draw as drawmod, errorlog, live, select, session
 from .ops_draw import NAV_EVENTS
 
 NAV = frozenset(NAV_EVENTS)                                         # (the viewport's navigation, the numpad's views too)
-SEL_KEYS = ('sel_curves', 'sel_anchors', 'edge_sel')                # (the selections a release stores in Scene.hairmesh)
+SEL_KEYS = ('sel_curves', 'sel_anchors', 'sel_strand', 'edge_sel')  # fork.36: the selections a release stores in Scene.hairmesh
 
 
 class DragModal:

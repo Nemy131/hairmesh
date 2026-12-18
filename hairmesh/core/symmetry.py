@@ -12,13 +12,14 @@ objects (setItemObj, renderOutliner) are the caller's."""
 from . import attach as AT
 from . import model as M
 from . import tubeanchor as TA
+from . import tubesub as SUB                                        # fork.36:
 from .conversion import new_token
 from .convert import curveOnPlane, mirrorPt, symOf, wallOnPlane
 from .curves import markAnchorsDirty
 from .duplicate import makeGuide
 from .edit import addItem, curvesWith, makeCurve, newAnchor
 from .js import index_of
-from .tube import extrasOf, mirroredExtra, onlyList
+from .tube import editFrames, extrasOf, framesAlong, mirroredExtra, onlyList
 
 
 def symmetryMessage(mg):
@@ -180,6 +181,21 @@ def crownLooseText(n, master=None, symmetric=False, both=False):
     if master is None:
         return f'{head}. To keep {them} on: undo, make the crown symmetric (Symmetric or Mirror Again in the crown sheet), then Apply again'
     return f'{head}. To keep {them} on: undo, Symmetric (or Mirror Again) in the crown sheet, pick "{SIDE_PIE[master]}", then Apply again'
+
+
+def _startTurns(P, t, c, ax):
+    """fork.36: True where the mirrored curve's start normal is the reflected one reversed. framesAlong takes a fixed axis
+    for a root that runs out from the model's vertical axis, or stands on it; where the mirror turns that axis, the
+    copy's N is turned and its B is not."""
+    try:
+        F = editFrames(P, t, c)                                     # the frames the offsets are read in, at their ring count
+        pts = [F[0].p, F[1].p]
+        n = F[0].N.clone()
+        m = framesAlong(P, [mirrorPt(P, q, ax) for q in pts])[0].N
+        setattr(n, ax, -getattr(n, ax))
+        return n.dot(m) < 0
+    except Exception:
+        return False
 
 
 def applySymmetry(P, g):
@@ -379,6 +395,9 @@ def _applyOne(P, g, later, pending, made=None):
     for t in [i for i in lst if i.type == 'tube' and (i.src in imap or i.src in flat)]:
         p = dict(TA.pruned(P.items.get(t.src), t.p))                # fork.32: an outside mirror can reuse a stale id
         p = TA.renamed(p, {} if t.src in flat else aid_map, -1)     # fork.32: shared anchors keep their ids
+        p = SUB.mirrored(p)                                         # fork.36: the strand curve's offsets, in the mirrored frame
+        if SUB.rows(p) and _startTurns(P, t, P.items.get(t.src), ax):  # fork.36: there N takes the sign, not B
+            p = SUB.placed(p, {r[0]: (-r[2], -r[3], r[4]) for r in SUB.rows(p)})
         for k in ('rot0', 'rot1', 'rot2'):
             if p.get(k):
                 p[k] = -p[k]

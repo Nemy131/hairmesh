@@ -5,6 +5,7 @@
 original keeps in localStorage and the port in the add-on's preferences: passed in), the panel's profile (modProfile,
 6371), and Copy / Paste modifier (copyModifier 10078, pasteModifier 10079). Apply is tube.applyModifier (4.5)."""
 from . import tubeanchor as TA
+from . import tubesub as SUB                                        # fork.36:
 from .js import index_of, truthy
 from .tube import applyModifier, builtinProfile, modTargets
 
@@ -35,7 +36,7 @@ def copyModifier(t, c=None):
     (the clipboard, the toast)"""
     # fork.32: keep the source's knots and seam, independent of the target's anchor ids.
     clip = {'profile': [list(q) for q in t.profile], 'profs': [[list(q) for q in Pp] for Pp in t.profs] if truthy(t.profs) else None,
-            'p': {k: v for k, v in t.p.items() if k != TA.KEY}, TA.KEY: TA.pack(c, t.p)}
+            'p': SUB.copied({k: v for k, v in t.p.items() if k != TA.KEY}), TA.KEY: TA.pack(c, t.p)}   # fork.36:
     return clip, COPIED
 
 
@@ -58,7 +59,7 @@ def pasteModifier(P, sel_ids, clip):
             arr = P.childrenOf(t.parent)
             arr.remove(t.id); arr.insert(index_of(arr, c.id) + 1, t.id)
         t.profile = [list(q) for q in clip['profile']]
-        t.p = TA.unpack(c, clip['p'], clip.get(TA.KEY))             # fork.32: unpack makes a fresh p
+        t.p = SUB.copied(TA.unpack(c, clip['p'], clip.get(TA.KEY)))   # fork.32 / fork.36: fresh p and sub copy
         t.dirty = True; made.append(t)
         t.profs = [[list(q) for q in Pp] for Pp in clip['profs']] if truthy(clip['profs']) else None
         if truthy(t.profs):

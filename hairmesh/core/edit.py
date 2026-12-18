@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from . import model as M
 from . import tubeanchor as TA
+from . import tubesub as SUB                                        # fork.36:
 from .curves import bez, curveHandles, curveSegs, fitHandles, markAnchorsDirty
 from .headobj import fit_to_box, float32, head_geometry, head_look
 from .js import at, clamp, index_of, js_max, js_min, js_round, truthy
@@ -1006,6 +1007,13 @@ def reverseCurves(P, cs):
             if sd['c'] in ids and 'dir' in sd:
                 sd['dir'] = -sd['dir']
                 pt.dirty = True
+    sub_caps = []                                                   # fork.36: capture before anchor lists reverse
+    for it in P.items.values():
+        if it.type == 'tube' and it.src in ids and not truthy(P.items[it.src].path):
+            cap = SUB.capture(P, it)
+            if cap is not None:
+                c = P.items[it.src]
+                sub_caps.append((it, cap, TA.fractions(c)[-1], TA._loops(c.closed, c.anchors)))
     for c in cs:
         c.anchors.reverse()
         for k, o in list(c.ovr.items()):
@@ -1036,6 +1044,11 @@ def reverseCurves(P, cs):
     unmark(P, ids)                                                  # (ours, lot 1.4c: its Apply Symmetry mirror runs the other way now)
     markAnchorsDirty(P, [a for c in cs for a in c.anchors])
     P.gen += 1; P.rev += 1
+    for t, cap, f, closed in sub_caps:                              # fork.36:
+        if closed:
+            SUB.remap(P, t, cap, 0, f, f, 0, more=((f, 1, 1, f),))
+        else:
+            SUB.remap(P, t, cap, 0, 1, 1, 0)
     return cs
 
 

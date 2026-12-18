@@ -19,7 +19,18 @@ def load(hm):
         items = json.loads(hm.sel_curves or '[]'); anchors = json.loads(hm.sel_anchors or '[]')
     except ValueError:
         items, anchors = [], []
-    return Selection(_ids(items), _ids(anchors))
+    sel = Selection(_ids(items), _ids(anchors))                     # fork.36: older scenes have no strand selection
+    raw = getattr(hm, 'sel_strand', '')
+    if raw:
+        try:
+            pair = json.loads(raw)
+            if isinstance(pair, list) and len(pair) == 2 and type(pair[0]) is int:
+                sel.strand = (pair[0], _ids(pair[1]))
+                if not sel.strand_ok():
+                    sel.strand = None
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            pass
+    return sel
 
 
 def _ids(v):
@@ -35,6 +46,7 @@ FOLLOW = []                                                         # (lot 1.3b:
 
 def store(hm, sel):
     hm.sel_curves = json.dumps(list(sel.items)); hm.sel_anchors = json.dumps(list(sel.anchors))
+    hm.sel_strand = json.dumps(sel.strand) if sel.strand_ok() else ''  # fork.36: clear with any other selection
     for f in FOLLOW:
         f(bpy.context, sel)
 
@@ -64,6 +76,8 @@ def has_any(hm):
 
 def gizmo_targets(P, sel):
     """edit.gizmoTargets (6576) of the selection: the anchors, else everything inside the items; None: nothing moves"""
+    if sel.strand:                                                 # fork.36: never move the source by its strand
+        return None
     from ..core import edit
     return edit.gizmoTargets(P, sel.items, anchors_of(P, sel))
 

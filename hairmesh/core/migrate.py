@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 from . import groups as G
 from . import tubeanchor as TA
+from . import tubesub as SUB                                        # fork.36:
 from .hairmesh_io import anchor_from_dict, fit_to_hair, item_from_dict
 from .headobj import float32, parseOBJ
 from .js import js_div, js_num_str, to_precision_number, truthy
@@ -259,6 +260,8 @@ def _migrate(proj, P, name, wrap, fit):
                 scale(o.get('conv'), ('step',))
             if t == 'tube':
                 scale(o.get('p'), ('r0', 'r1', 'r2', 'rRef'))
+                if isinstance(o.get('p'), dict):                    # fork.36:
+                    o['p'] = SUB.scaled(o['p'], k)
             if t == 'xmod':
                 scale(o.get('p'), ('amp', 'ampRef', 'r0', 'r1', 'r2', 'r3', 'radRef'))
         if t == 'surface':

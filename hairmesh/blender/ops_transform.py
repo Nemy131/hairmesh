@@ -36,10 +36,11 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 from mathutils import Vector
 
 from ..core import curves as CM, edit, handlefollow as HF, thicken as TH
-from ..core.mat4 import applyQuaternion
+from ..core.mat4 import Mat4, applyQuaternion
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, errorlog, live, modal_keys, owner, select, session
+from . import strand_edit as SE
 from .coords import f32, to_blender
 from .ops_draw import NAV_EVENTS
 from .ops_gizmo import FOLLOW_DESCRIPTION, execute_mover, follow_attachment
@@ -148,6 +149,8 @@ class _Transform:
     bl_options = {'REGISTER', 'UNDO'}
     mode = 'translate'
     follows = False                                                 # Extrude also translates, but creates new geometry
+    strands = False                                                 # fork.36: only G / R / S take strand anchors
+    se = None
     title = None                                                    # (the header's name of the modal; None: LABEL[mode])
     free_what = 'Free'                                              # (the header's word with no constraint)
 
@@ -173,6 +176,11 @@ class _Transform:
         if why is None and cls.mode in ('rotate', 'scale'):
             try:                                                    # (lot 1.0.2, issue #1; lot 1.4b, item 4: the tooltip says it too)
                 _r, P, sel = select.current(context)
+                if cls.strands and SE.is_strand(sel):
+                    tg = SE.target(P, sel)
+                    if tg and SE.still(cls.mode, len(tg[2])):
+                        return ONE_ANCHOR if cls.mode == 'rotate' else SCALE_ONE_ANCHOR
+                    return cls.__doc__
                 if P is not None:
                     why = still_why(P, select.gizmo_targets(P, sel), cls.mode)
             except Exception:
@@ -186,6 +194,8 @@ class _Transform:
         if v is None:
             return self.execute(context)
         sel = select.load(context.scene.hairmesh).prune(v.P)
+        if self.strands and SE.is_strand(sel):
+            return self._strand_invoke(context, event, v, sel)
         tg = g_pivot(targets(v.P, sel, self.report), self.mode)    # (none: the reason in the status bar; the key stays ours)
         if tg is None:
             return {'CANCELLED'}
@@ -219,16 +229,59 @@ class _Transform:
         self._header(context)
         return {'RUNNING_MODAL'}
 
+    def _strand_edit(self, P, sel):
+        e = SE.for_selection(P, sel)
+        if e is None or e.off:
+            from . import strands
+            strands.say(self, NEED if e is None else SE.OFF)          # fork.36: one spy for the live tests
+            return None
+        still = SE.still(self.mode, len(e.ids))
+        if still:
+            from . import strands
+            strands.say(self, ONE_ANCHOR if still == 'ROTATE' else SCALE_ONE_ANCHOR)
+            return None
+        return e
+
+    def _strand_invoke(self, context, event, v, sel):
+        e = self._strand_edit(v.P, sel)
+        if e is None:
+            return {'CANCELLED'}
+        self.view, self.P, self.sel, self.writing = v, v.P, sel, False
+        self.se = e; self.anchors = []; self.mover = None
+        self.surface_ok = False; self.surface = None; self.surface_d0 = None
+        self.follow = None; self.M = None
+        self.gz_q = e.quat(context.scene.hairmesh.gizmo_space)
+        self.cons = None; self.typed = ''
+        self.m0 = Vector((event.mouse_x - v.region.x, event.mouse_y - v.region.y)); self.virt = self.m0.copy(); self.last = self.m0.copy()
+        self.cam = v.cam().clone().normalize()
+        pivot = e.pivot('active' if self.mode == 'translate' else 'median')
+        self.pivot_world = v.root.matrix_world @ Vector(to_blender(pivot))
+        self.ps = pixel_size(context, v.root, self.pivot_world)
+        self.step = grid_step(self.ps)
+        self._start(context, event)
+        context.window_manager.modal_handler_add(self)
+        self._header(context)
+        return {'RUNNING_MODAL'}
+
+    def _strand_st(self, space):
+        pivot = self.se.pivot('active' if self.mode == 'translate' else 'median')
+        return edit.GizmoDrag(mode=self.mode, pos=pivot, quat=self.se.quat(space),
+                              list=[], starts=[], lastM=Mat4(), space=space)
+
     def _start(self, context, event):
         """a drag from the start (again whenever the constraint changes: from the anchors as they were — marked, so the
         curves, the drawing and the live walls follow even when the next move computes nothing)"""
-        self.undo.restore()
-        if hasattr(self, 'follow'):
-            self.follow.reset()
-        CM.markAnchorsDirty(self.P, self.anchors); self.P.rev += 1
-        cons = self.cons
-        space = 'local' if cons and cons[1] else 'world'
-        self.st = edit.startGizmo(self.P, self.tg, self.mode, space)
+        if self.se is not None:
+            self.se.restore()
+            self.st = self._strand_st('local' if self.cons and self.cons[1] else 'world')
+        else:
+            self.undo.restore()
+            if hasattr(self, 'follow'):
+                self.follow.reset()
+            CM.markAnchorsDirty(self.P, self.anchors); self.P.rev += 1
+            cons = self.cons
+            space = 'local' if cons and cons[1] else 'world'
+            self.st = edit.startGizmo(self.P, self.tg, self.mode, space)
         self.hit0 = self._hit_cam(self.m0)
         self.hit0p = self._hit_plane(self.m0)
         self.t0 = self._param(self.m0)
@@ -342,6 +395,14 @@ class _Transform:
         st = self.st; P = self.P
         set_drag(r[0], self.gz_q, self.view.root)
         self.M = edit.gizmoMatrix(st, *r)
+        if self.se is not None:
+            self.se.apply(self.M)
+            st.moved = self.se.moved
+            drawmod.weld_cand = None
+            live.schedule(self.view.root.name)
+            context.area.tag_redraw()
+            self._header(context)
+            return
         edit.gizmoStep(P, st, self.M)
         # lot 4.7b item 6 (ours): G with Alt held slides the anchors over the head, each at the distance it had when Alt
         # went down (as Blender's own snapping keys: let go, the free move again)
@@ -453,6 +514,14 @@ class _Transform:
         attach_drag_end()
         drawmod.snap_curve = None; drawmod.weld_cand = None
         v = self.view
+        if self.se is not None:
+            if not self.se.moved:
+                return self._unmoved(context)
+            self._remember()
+            self.writing = True
+            self.se.commit(context, v.root)
+            context.area.tag_redraw()
+            return {'FINISHED'}
         if not self.st.moved or self._still():
             return self._unmoved(context)
         self._remember()
@@ -480,6 +549,10 @@ class _Transform:
 
     def _unmoved(self, context):
         """a confirm that moved nothing: nothing to write"""
+        if self.se is not None and self.se.touched:                 # fork.36: redraw live mesh back to p0 after back-in-place release
+            live.update(context, self.view.root, commit=False)
+            context.area.tag_redraw()
+            return {'CANCELLED'}
         live.cancel(self.view.root.name)
         return {'CANCELLED'}
 
@@ -535,6 +608,10 @@ class _Transform:
         live.header(context.area, None)
         set_drag(None, None)
         drawmod.snap_curve = None; drawmod.weld_cand = None
+        if self.se is not None:
+            self.se.cancel_preview(context, self.view.root)
+            context.area.tag_redraw()
+            return {'CANCELLED'}
         self.undo.restore(); self.follow.reset()
         CM.markAnchorsDirty(self.P, self.anchors); self.P.rev += 1
         self._drop(context, self.P)
@@ -546,9 +623,16 @@ class _Transform:
         modal_keys.clear(context)
         if getattr(self, 'writing', False):                         # (the confirm failed while or after writing)
             try:
+                if self.se is not None:
+                    self.se.restore()
                 self._reread(context, self.view.root)
             except Exception:
                 errorlog.record('transform: cancel after the confirm began to write')
+        elif self.se is not None:
+            try:
+                self.se.restore(); live.cancel(self.view.root.name)
+            except Exception:
+                pass
         else:
             try:
                 self.undo.restore()
@@ -568,17 +652,7 @@ class _Transform:
         set_drag(None, None)
 
     # ---- non-modal (tests, the stress test) ----
-    def execute(self, context):
-        self.writing = False
-        root, P, sel = select.current(context)
-        tg = g_pivot(targets(P, sel, self.report), self.mode)
-        if tg is None:
-            return {'CANCELLED'}
-        anchors = tg.anchors
-        space = 'local' if self.local else 'world'
-        st = edit.startGizmo(P, tg, self.mode, space)
-        mover = execute_mover(self, context, P) if self.follows else None
-        undo = _Undo(P, anchors, mover) if self._gives_up() else None
+    def _exec_result(self, st):
         if self.axis != 'NONE':
             v = f32(self.value)
             r = proxy(st, self.mode, self.axis, math.radians(v) if self.mode == 'rotate' else v, plane=self.plane)
@@ -588,6 +662,43 @@ class _Transform:
             r = (st.pos.clone(), edit.gizmoRotation(st.quat, V3(*(f32(x) for x in self.axis_vector)), math.radians(f32(self.value)), 'world'), V3(1, 1, 1))
         else:
             r = (st.pos.clone(), st.quat.clone(), V3(*(f32(x) for x in self.scale)))
+        return r
+
+    def _strand_execute(self, context, root, P, sel):
+        self.writing = False
+        e = self._strand_edit(P, sel)
+        if e is None:
+            return {'CANCELLED'}
+        self.se = e
+        st = self._strand_st('local' if self.local else 'world')
+        r = self._exec_result(st)
+        M = edit.gizmoMatrix(st, *r)
+        try:
+            e.apply(M)
+            if self._gives_up():
+                e.cancel_preview(context, root)
+                return {'CANCELLED'}
+            self.writing = True
+            e.commit(context, root)
+        except Exception:
+            e.restore()
+            raise
+        return {'FINISHED'}
+
+    def execute(self, context):
+        self.writing = False
+        root, P, sel = select.current(context)
+        if self.strands and SE.is_strand(sel):
+            return self._strand_execute(context, root, P, sel)
+        tg = g_pivot(targets(P, sel, self.report), self.mode)
+        if tg is None:
+            return {'CANCELLED'}
+        anchors = tg.anchors
+        space = 'local' if self.local else 'world'
+        st = edit.startGizmo(P, tg, self.mode, space)
+        mover = execute_mover(self, context, P) if self.follows else None
+        undo = _Undo(P, anchors, mover) if self._gives_up() else None
+        r = self._exec_result(st)
         M = edit.gizmoMatrix(st, *r)
         edit.gizmoStep(P, st, M)
         if mover:
@@ -621,6 +732,7 @@ class HAIRMESH_OT_grab_anchors(_Transform, bpy.types.Operator):
     bl_idname = 'hairmesh.grab_anchors'
     bl_label = 'HairMesh Move Selection'
     mode = 'translate'
+    strands = True
     follows = True
     handles_follow: BoolProperty(name='Handles Follow', description=FOLLOW_DESCRIPTION, default=True, options={'SKIP_SAVE'})
 
@@ -630,6 +742,7 @@ class HAIRMESH_OT_rotate_anchors(_Transform, bpy.types.Operator):
     bl_idname = 'hairmesh.rotate_anchors'
     bl_label = 'HairMesh Rotate Selection'
     mode = 'rotate'
+    strands = True
 
 
 class HAIRMESH_OT_scale_anchors(_Transform, bpy.types.Operator):
@@ -637,6 +750,7 @@ class HAIRMESH_OT_scale_anchors(_Transform, bpy.types.Operator):
     bl_idname = 'hairmesh.scale_anchors'
     bl_label = 'HairMesh Scale Selection'
     mode = 'scale'
+    strands = True
 
 
 EXTRUDE_KEY_OFF = 'E extrudes with the HairMesh tool active (Shift+Alt+H), in Select (key 1)'
