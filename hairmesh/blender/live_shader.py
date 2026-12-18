@@ -113,11 +113,22 @@ def _lives(scene):
             and ob.is_editable and not ob.library and not ob.override_library]
 
 
+def _wire_allowed(ob):
+    # fork.38: False while the overlay's Wireframe keeps this project's previews without wire (wire_sync.py). Imported
+    # here: tests/test_live_shader.py loads this module alone
+    try:
+        from . import wire_sync
+        return wire_sync.wire_allowed_for(ob)
+    except Exception:
+        return True
+
+
 def update_wire(self, context):
     if self.live_shader:
         for ob in _lives(self.id_data):
-            if writable(ob) and ob.show_wire != self.live_shader_wire:
-                ob.show_wire = self.live_shader_wire
+            want = bool(self.live_shader_wire) and _wire_allowed(ob)    # fork.38:
+            if writable(ob) and ob.show_wire != want:
+                ob.show_wire = want
 
 
 def _remove_modifier(ob, mod):
@@ -298,7 +309,7 @@ def _prepare(ob, template, previous, wire, undo, skipped):
             if name not in colors:
                 colors.append(name)
     state = dict(token=template[TOKEN], mods=[[m.persistent_uid, m.node_group.name] for m in mods],
-                 colors=[n for n in colors if n in names], wire=old.get('wire', ob.show_wire))
+                 colors=[n for n in colors if n in names], wire=old.get('wire', ob.show_wire or not _wire_allowed(ob)))   # fork.38: a wire hidden by the overlay counts as on
     mats = me.materials
     base = template.data.materials[0]
     # ID properties follow remapping on Append and Full Copy, even without the original scene.
@@ -320,6 +331,7 @@ def _prepare(ob, template, previous, wire, undo, skipped):
     elif mats[0] != base:
         undo.callback(mats.__setitem__, 0, mats[0])
         mats[0] = base
+    wire = bool(wire) and _wire_allowed(ob)                         # fork.38: (state['wire'] keeps the value before)
     if ob.show_wire != wire:
         undo.callback(setattr, ob, 'show_wire', ob.show_wire)
         ob.show_wire = wire
@@ -363,8 +375,10 @@ def release_live_shader(ob, template):
     for mod in list(_owned(ob, state, template)):
         if mod:
             _remove_modifier(ob, mod)
-    if state and ob.show_wire != state['wire']:
-        ob.show_wire = state['wire']
+    if state:
+        wire = bool(state['wire']) and _wire_allowed(ob)            # fork.38:
+        if ob.show_wire != wire:
+            ob.show_wire = wire
     me = ob.data
     if not state or not writable(ob) or me.get(TOKEN) != state['token']:
         return False
