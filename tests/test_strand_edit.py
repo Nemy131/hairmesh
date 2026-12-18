@@ -253,6 +253,21 @@ class StrandEdit(unittest.TestCase):
         self.assertFalse(e.touched)
         self.assertIs(t.p, e.p0)
 
+    def test_small_move_on_a_large_offset(self):
+        # fork.36: the noise allowance follows the row's length, so a real small move on a large offset counts, and the
+        # round-trip noise of a zero move on it does not.
+        P, t, c = self.P, self.t, self.c
+        t.p = SUB.placed(SUB.made(P, t, 4), {1: (100.0, 0, 0)})
+        e = SE.Edit(P, t, c, [1])
+        e.move((1e-6, 0, 0))
+        self.assertTrue(e.moved)
+        self.assertNotEqual(SUB.rows(t.p)[0][2:], (100.0, 0.0, 0.0))
+        t.p = SUB.placed(SUB.made(P, t, 4), {1: (99999.0, 0, 0)})
+        e = SE.Edit(P, t, c, [1])
+        e.move((0, 0, 0))
+        self.assertFalse(e.moved)
+        self.assertIs(t.p, e.p0)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
