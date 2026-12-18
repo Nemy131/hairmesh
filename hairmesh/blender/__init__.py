@@ -7,6 +7,7 @@ import bpy
 from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_isolate, ops_profile, ops_topology, ops_transform, ops_tubeanchor, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, ops_zip, owner, patch_tool, prefs, project_ops, props, session, slow, state, tool, topology_check, ui, updates
 
 from . import live_shader
+from . import ops_strand                                            # fork.36:
 
 _CLASSES = (import_project.HAIRMESH_OT_import_project, project_ops.HAIRMESH_OT_new_project, project_ops.HAIRMESH_OT_set_head,
             project_ops.HAIRMESH_OT_export_project, project_ops.HAIRMESH_OT_save_project, migrate_op.HAIRMESH_OT_migrate_project, *convert_op.CLASSES)
@@ -48,6 +49,7 @@ def register():
     ops_rib.register()                                              # the flat lock's sheets and operators
     ops_transform.register()                                        # 3.8c: G / R / S on the selected anchors
     ops_tubeanchor.register()                                       # fork.32: Alt+S / Ctrl+T on Profile anchors
+    ops_strand.register()                                           # fork.36:
     ops_gizmo.register()                                            # 3.8b: the anchor gizmo (before the tool: its bl_widget) and Shift+D
     ops_groups.register()
     ops_mergepick.register()                                        # 1.1b: Pick of Merge Distance
@@ -79,6 +81,7 @@ def unregister():
     ops_mergepick.unregister()
     ops_groups.unregister()
     ops_gizmo.unregister()
+    ops_strand.unregister()                                         # fork.36:
     ops_tubeanchor.unregister()
     ops_transform.unregister()
     ops_rib.unregister()

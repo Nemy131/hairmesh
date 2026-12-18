@@ -21,6 +21,7 @@ from .js import truthy
 class Selection:
     items: list = field(default_factory=list)                       # S.sel: ids of curves (later guides, walls, groups)
     anchors: list = field(default_factory=list)                     # S.asel: anchor ids
+    strand: tuple | None = None                                    # fork.36: (tube id, local ids, active last)
 
     def __bool__(self):
         return bool(self.items or self.anchors)
@@ -29,10 +30,31 @@ class Selection:
     def last_anchor(self):
         return self.anchors[len(self.anchors) - 1] if self.anchors else None
 
+    def strand_ok(self):
+        return self.strand is not None and self.items == [self.strand[0]] and not self.anchors and bool(self.strand_ids)
+
+    @property
+    def strand_ids(self):
+        return self.strand[1] if self.strand is not None else []
+
+    def select_strand(self, tube, ids, add=False):
+        old = self.strand_ids if add and self.strand and self.strand[0] == tube else []
+        ids = list(dict.fromkeys([*old, *ids]))
+        self.items = [tube]; self.anchors = []
+        self.strand = (tube, ids) if ids else None
+
+    def click_strand(self, tube, sid, shift=False, ctrl=False):
+        # Reuse the main click rules on a private list of this modifier's local ids.
+        local = Selection(anchors=self.strand_ids if self.strand and self.strand[0] == tube else [])
+        selected = local.click_anchor(sid, shift, ctrl)
+        self.select_strand(tube, local.anchors)
+        return selected
+
     def click_anchor(self, aid, shift=False, ctrl=False):
         """A click on anchor `aid` (5827-5831): Ctrl toggles it, Shift (or a click on an already selected anchor)
         makes it the last one, a plain click selects it alone; the items are cleared. Returns whether the anchor is
         selected afterwards (the drag starts only then, 5832)."""
+        self.strand = None                                         # fork.36: back to the main curve
         if ctrl:
             self.anchors = [x for x in self.anchors if x != aid] if aid in self.anchors else [*self.anchors, aid]
         elif shift or aid in self.anchors:
@@ -45,6 +67,7 @@ class Selection:
     def select_item(self, iid, add=False):
         """port of selectItem (11472): `add` (Shift) toggles the item, else it is the only selection; the anchors are
         cleared. A re-selected item moves to the end (the last selected is the one the panel shows)."""
+        self.strand = None                                         # fork.36: an item click ends strand selection
         self.anchors = []
         if not add:
             self.items = []
@@ -59,6 +82,8 @@ class Selection:
         """The marquee released (6049-6053): `inside` = ids of the anchors in the box (empty for a click or a box of
         3 px or less). With anchors inside they become the selection (Shift: added, in order, each once); a box with
         nothing inside clears everything unless Shift is held."""
+        if inside or not add:                                      # fork.36: Shift on empty space keeps the selection
+            self.strand = None
         if inside:
             self.anchors = list(dict.fromkeys([*self.anchors, *inside])) if add else list(inside)
             self.items = []
@@ -78,6 +103,7 @@ class Selection:
         have = [k for k in order if shown.get(k)]
         if not have:
             return None
+        self.strand = None                                         # fork.36: ordinary A
         kind_of = kind_of or {}
         if self.anchors:
             now = 'anchors'
@@ -123,6 +149,8 @@ class Selection:
                 self.items.append(iid); changed = True
             if mode == 'remove' and iid in self.items:
                 self.items.remove(iid); changed = True
+        if changed:                                                # fork.36: preserve a no-op stroke
+            self.strand = None
         return changed
 
     def circle(self, anchor_ids=(), curve_ids=(), deselect=False):
@@ -145,6 +173,8 @@ class Selection:
             else:
                 changed = self.paint(curve_ids, 'add') or bool(self.anchors)
                 self.anchors = []
+        if changed:                                                # fork.36: likewise for anchors
+            self.strand = None
         return changed
 
     def prune(self, P):
@@ -153,10 +183,19 @@ class Selection:
         self.items = [i for i in self.items if i in P.items]
         alive = {a.id for c in P.curves() for a in c.anchors}
         self.anchors = [a for a in self.anchors if a in alive]
+        if self.strand is not None:                                # fork.36: ids are local to one modifier
+            from . import tubesub as SUB
+            t = P.items.get(self.strand[0])
+            if self.strand_ok() and t is not None and t.type == 'tube' and SUB.has(t.p):
+                valid = {r[0] for r in SUB.rows(t.p)}
+                self.select_strand(self.strand[0], [i for i in self.strand_ids if i in valid])
+            else:
+                self.strand = None
         return self
 
     def copy(self):
-        return Selection(list(self.items), list(self.anchors))
+        strand = (self.strand[0], list(self.strand_ids)) if self.strand else None  # fork.36: own the id list
+        return Selection(list(self.items), list(self.anchors), strand)
 
 
 KINDS = ('anchors', 'curves', 'walls')                             # (the round of A, Selection.cycle_all)

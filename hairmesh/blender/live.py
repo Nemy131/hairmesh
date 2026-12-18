@@ -1364,6 +1364,13 @@ def _tube_key(P, t):
     return _stamp(whole)
 
 
+def _strand_moved(p):
+    if 'sub' not in p:                                              # fork.36: keep ordinary locks on the fast path
+        return False
+    from ..core import tubesub as SUB
+    return SUB.moved(p)
+
+
 def _tube_rows_mesh(P, t, m):
     """lot 4.7b, item 4 (the owner's decision): the modifier's surface with the loops its converted lock will have
     (TB.tubeRows: its own loop step, else its group's), not rebuildTube's 96 rings — what is seen is what comes out.
@@ -1374,7 +1381,7 @@ def _tube_rows_mesh(P, t, m):
         return {'pos': m.pos, 'faces': m.faces, 'n': m.n, 'colors': m.colors, 'rows': len(m.rings), 'nr': len(m.rings), 'fs': None}
     # fork.32: a sharp change at an anchor can fall between the display rings.
     c = P.items[t.src]
-    if TA.knots(c, t.p) is not None:
+    if TA.knots(c, t.p) is not None or _strand_moved(t.p):          # fork.36: sample the displaced frame at each loop
         fs = sorted(set(fs))
         rings = TB.ringsAt(P, t, c, fs)
     else:

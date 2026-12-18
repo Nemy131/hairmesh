@@ -36,10 +36,11 @@ from mathutils import Matrix, Vector
 
 from ..core import curves as CM, duplicate as DUP, edit, effects, groups as G, handlefollow as HF, ownslide as OS, weld as W
 from ..core.hairmesh_io import defaultStep
-from ..core.mat4 import applyQuaternion
+from ..core.mat4 import Mat4, applyQuaternion
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, live, modal_keys, owner, select, session, wording
+from . import strand_edit as SE
 from .coords import f32, to_blender
 from .ops_draw import NAV_EVENTS
 
@@ -56,6 +57,7 @@ UNIT = {'x': V3(1, 0, 0), 'y': V3(0, 1, 0), 'z': V3(0, 0, 1)}
 NEED_ANCHORS = 'The gizmo moves the selection: select anchors (click one, Shift+click adds, or drag a box), curves, walls or a group (the HairMesh Outliner, O)'
 NEED_SELECT = 'The gizmo works in the Select sub-tool (key 1)'
 HEADER = 'HairMesh Gizmo'
+STRAND_KEYS = ((('LMB Drag',), 'Move the Handle'), (('Ctrl',), 'Uniform Scale'), (('Shift',), '0.1 Steps'), (('RMB', 'Esc'), 'Cancel'))
 KEYS = ((('LMB Drag',), 'Move the Handle'), (('Ctrl',), 'Uniform Scale / Slide Along Its Own Curve'), (('Shift',), '0.1 Steps / Slide Along Curve'), (('RMB', 'Esc'), 'Cancel'))   # (fork: Ctrl on one or more anchors)
 OWN_HEADER = 'HairMesh Gizmo: Sliding Along Its Own Curve'         # fork (core/ownslide.py)
 OWN_NONE_MANY = 'HairMesh Gizmo: None of These Anchors Can Slide Along Their Own Curves'
@@ -102,6 +104,8 @@ def blocked_reason(context):
         return 'No HairMesh project in this scene'
     if not (sel.items or sel.anchors):
         return NEED_ANCHORS
+    if SE.is_strand(sel):
+        return None if SE.target(P, sel) is not None else NEED_ANCHORS
     return wording.core(edit.gizmoBlocked(select.gizmo_targets(P, sel)))
 
 
@@ -127,6 +131,11 @@ def still_modes(context):
     the gizmo cannot act at all (blocked_reason says that)"""
     try:
         _r, P, sel = select.current(context)
+        if SE.is_strand(sel):
+            tg = SE.target(P, sel)
+            if tg is None:
+                return set()
+            return {m for m in ('ROTATE', 'SCALE') if SE.still(m, len(tg[2]))}
         tg = select.gizmo_targets(P, sel) if P is not None and sel else None
     except Exception:                                               # (a tooltip or a redraw never raises)
         return set()
@@ -719,6 +728,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
     bl_idname = 'hairmesh.gizmo_drag'
     bl_label = 'HairMesh Gizmo'
     bl_options = {'REGISTER', 'UNDO'}
+    se = None                                                       # fork.36: strand offsets only
 
     mode: EnumProperty(name='Mode', items=MODES[1:], default='TRANSLATE', options={'SKIP_SAVE'})
     axis: EnumProperty(name='Axis', description='The handle: an axis of the gizmo (by the Blender axis it shows as), the view, or (non-modal) a vector of the model',
@@ -756,6 +766,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         if v is None:
             return self.execute(context)
         sel = select.load(context.scene.hairmesh).prune(v.P)
+        if SE.is_strand(sel):
+            return self._strand_invoke(context, event, v, sel)
         tg = targets(v.P, sel, self.report)
         if tg is None:
             return {'CANCELLED'}
@@ -784,6 +796,45 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         set_drag(self.st.pos, self.st.quat, v.root)
         context.window_manager.modal_handler_add(self)
         live.header(context.area, HEADER, KEYS)
+        return {'RUNNING_MODAL'}
+
+    def _strand_edit(self, P, sel):
+        e = SE.for_selection(P, sel)
+        if e is None or e.off:
+            self.report({'INFO'}, NEED_ANCHORS if e is None else SE.OFF)
+            return None
+        still = SE.still(self.mode, len(e.ids))
+        if still:
+            self.report({'INFO'}, ONE_ANCHOR if still == 'ROTATE' else SCALE_ONE_ANCHOR)
+            return None
+        return e
+
+    def _strand_invoke(self, context, event, v, sel):
+        e = self._strand_edit(v.P, sel)
+        if e is None:
+            return {'CANCELLED'}
+        hm = context.scene.hairmesh
+        self.view, self.P, self.sel, self.se = v, v.P, sel, e
+        space = hm.gizmo_space.lower()
+        self.st = edit.GizmoDrag(mode=CORE_MODE[self.mode], pos=e.pivot('median'), quat=e.quat(space),
+                                 list=[], starts=[], lastM=Mat4(), space=space)
+        self.mover = None; self.undo = None
+        self.lk = locks(hm)
+        self.m0 = (event.mouse_region_x, event.mouse_region_y)
+        self.pos = self.st.pos.clone(); self.quat = self.st.quat.clone(); self.sc = V3(1, 1, 1)
+        self.k = MODEL_AXIS.get(self.axis)
+        self.dir = applyQuaternion(edit.AXIS_LOCAL[self.axis].clone(), self.st.quat) if self.k else None
+        self.cam = v.cam().clone().normalize()
+        self.t0 = self._axis_param(event) if self.mode == 'TRANSLATE' and self.k else None
+        self.hit0 = edit.planeHit(v.ray(event), self.st.pos, self.cam) if self.mode == 'TRANSLATE' and not self.k else None
+        self.turn = 0.0; self.a_last = self._screen_angle(event) if self.mode == 'ROTATE' else None
+        self.level_h = defaultStep(v.P)
+        self.follow = None; self.M = None
+        self.own = None; self.own_snaps = []; self.own_no = False
+        self.own_armed = False; self.step_delta = V3()
+        set_drag(self.st.pos, self.st.quat, v.root)
+        context.window_manager.modal_handler_add(self)
+        live.header(context.area, HEADER, STRAND_KEYS)
         return {'RUNNING_MODAL'}
 
     def _axis_param(self, event):
@@ -855,6 +906,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             self.sc = self._scale_from_screen(event)
         self.mods = (event.ctrl, event.shift)
         set_drag(self.pos, st.quat)
+        if self.se is not None:
+            return self._strand_move(context, event)
         one = self.mode == 'TRANSLATE' and len(st.list) == 1 and len(self.sel.anchors) == 1
         many = self.mode == 'TRANSLATE' and not one and len(st.list) >= 1
         own_on = (one or many) and event.ctrl and not event.shift   # (fork: Shift wins)
@@ -929,6 +982,15 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             end_preview_clear(); attach_drag_end()                  # (fork: released on its own curve it neither attaches nor welds: no hint)
         context.area.tag_redraw()
 
+    def _strand_move(self, context, event):
+        M = edit.gizmoMatrix(self.st, self.pos, self.quat, self.sc, self.lk, event.ctrl, event.shift)
+        self.se.apply(M)
+        self.M = M
+        self.st.moved = self.se.moved
+        drawmod.weld_cand = None
+        live.schedule(self.view.root.name)
+        context.area.tag_redraw()
+
     def _scale_from_screen(self, event):
         """port of scaleFromScreen (6627), the screen in the original's convention (y down): the center (uniform):
         exp((dx - dy) / 250); an axis handle: its tip follows the pointer with a lever of at least 60 px"""
@@ -964,6 +1026,14 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
 
     def _finish(self, context):
         self._end(context)
+        if self.se is not None:
+            if not self.se.moved:
+                live.cancel(self.view.root.name)
+                return {'CANCELLED'}
+            self._remember(context)
+            self.se.commit(context, self.view.root)
+            context.area.tag_redraw()
+            return {'FINISHED'}
         st = self.st; v = self.view
         if not st.moved:
             live.cancel(v.root.name)
@@ -1020,6 +1090,10 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
     def _cancel(self, context):
         # Blender's convention, as the direct drag of 3.3 (the original has no cancel: a release always commits)
         self._end(context)
+        if self.se is not None:
+            self.se.cancel_preview(context, self.view.root)
+            context.area.tag_redraw()
+            return {'CANCELLED'}
         for snap in reversed(getattr(self, 'own_snaps', ())):      # fork: the handles a slide along its own curve froze
             OS.restore(self.P, snap)
         self.undo.restore(); self.follow.reset()
@@ -1031,6 +1105,15 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         # Blender ends the modal itself (a window closed, a file loaded): the model back in memory only — no area to
         # talk to, no datablock written while the window manager comes down
         modal_keys.clear(context)
+        if self.se is not None:
+            try:
+                self.se.restore(); live.cancel(self.view.root.name)
+            except Exception:
+                pass
+            drawmod.snap_curve = None; drawmod.weld_cand = None
+            attach_drag_end()
+            set_drag(None, None)
+            return
         try:
             for snap in reversed(getattr(self, 'own_snaps', ())):  # fork: as _cancel
                 OS.restore(self.P, snap)
@@ -1045,16 +1128,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         set_drag(None, None)
 
     # ---- non-modal (tests, scripts, the stress test): the harness's `gizmo` op ----
-    def execute(self, context):
-        root, P, sel = select.current(context)
-        tg = targets(P, sel, self.report)
-        if tg is None:
-            return {'CANCELLED'}
-        mode = CORE_MODE[self.mode]
-        mover = execute_mover(self, context, P) if mode == 'translate' else None
-        st = edit.startGizmo(P, tg, mode, self.space.lower())
-        if self.use_pivot:
-            st.pos = V3(*(f32(x) for x in self.pivot))
+    def _exec_proxy(self, st):
+        mode = st.mode
         lk = {'x': self.lock_model[0], 'y': self.lock_model[1], 'z': self.lock_model[2]}
         pos = st.pos.clone(); quat = st.quat.clone(); sc = V3(1, 1, 1)
         if mode == 'translate':
@@ -1067,6 +1142,41 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
                 quat = edit.gizmoRotation(st.quat, edit.AXIS_LOCAL[ax], f32(self.angle), 'local' if self.space == 'LOCAL' else 'world')
         else:
             sc = V3(*(f32(x) for x in self.scale))
+        return pos, quat, sc, lk
+
+    def _strand_execute(self, context, root, P, sel):
+        e = self._strand_edit(P, sel)
+        if e is None:
+            return {'CANCELLED'}
+        mode = CORE_MODE[self.mode]
+        space = self.space.lower()
+        st = edit.GizmoDrag(mode=mode, pos=e.pivot('median'), quat=e.quat(space),
+                            list=[], starts=[], lastM=Mat4(), space=space)
+        if self.use_pivot:
+            st.pos = V3(*(f32(x) for x in self.pivot))
+        pos, quat, sc, lk = self._exec_proxy(st)
+        M = edit.gizmoMatrix(st, pos, quat, sc, lk, self.ctrl, self.shift)
+        try:
+            e.apply(M)
+            e.commit(context, root)
+        except Exception:
+            e.restore()
+            raise
+        return {'FINISHED'}
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        if SE.is_strand(sel):
+            return self._strand_execute(context, root, P, sel)
+        tg = targets(P, sel, self.report)
+        if tg is None:
+            return {'CANCELLED'}
+        mode = CORE_MODE[self.mode]
+        mover = execute_mover(self, context, P) if mode == 'translate' else None
+        st = edit.startGizmo(P, tg, mode, self.space.lower())
+        if self.use_pivot:
+            st.pos = V3(*(f32(x) for x in self.pivot))
+        pos, quat, sc, lk = self._exec_proxy(st)
         M = edit.gizmoMatrix(st, pos, quat, sc, lk, self.ctrl, self.shift)
         one = mode == 'translate' and len(st.list) == 1 and not st.items
         ws = None; group = None
@@ -1232,6 +1342,11 @@ class HAIRMESH_OT_duplicate(bpy.types.Operator):
         if P is None:
             self.report({'INFO'}, 'No HairMesh project in this scene')
             return {'CANCELLED'}
+        if SE.is_strand(sel):                                       # fork.36: the menus and the pie too, not only Shift+D
+            from . import strands
+            from .ops_strand import NO_DUPLICATE
+            strands.say(self, NO_DUPLICATE)
+            return {'CANCELLED'}
         made, items, anchors = DUP.duplicateSelection(P, sel.items, sel.anchors)
         msg = DUP.duplicateMessage(made)
         if made is None:
@@ -1323,12 +1438,16 @@ class HAIRMESH_GGT_anchors(bpy.types.GizmoGroup):
             p, q = DRAG[1], DRAG[2]                                 # (while a drag of this project runs: the proxy it moves, nothing recomputed)
         else:
             sel = select.load(hm).prune(P) if P is not None else Selection()
-            tg = targets(P, sel)
-            if tg is None:
+            if SE.is_strand(sel):
+                fr = SE.gizmo_frame(P, sel, hm.gizmo_space)
+            else:
+                tg = targets(P, sel)
+                fr = frame(P, tg, hm.gizmo_space) if tg is not None else None
+            if fr is None:
                 for _m, _a, gz in self.handles:
                     gz.hide = True
                 return
-            p, q = frame(P, tg, hm.gizmo_space)
+            p, q = fr
         o = pivot_world(root, p)
         view = context.region_data.view_rotation if context.region_data is not None else None
         locked = {'X': hm.gizmo_lock_x, 'Y': hm.gizmo_lock_y, 'Z': hm.gizmo_lock_z}

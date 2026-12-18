@@ -581,7 +581,7 @@ def tube_rows(context, P, t, room):
     c = P.items.get(t.src)
     from .tool import named_on
     rows = [[('label', named_on(t.name, c.name if c else 'a deleted curve'), 'MOD_SCREW')],
-            [buttons(context, group_label(P, t), ('op', 'hairmesh.delete_selected', 'Delete Modifier', 'X', {'keep_shape': False}))]]
+            [buttons(context, group_label(P, t), ('op', 'hairmesh.delete_selected', 'Delete Modifier', 'X', {'keep_shape': False, 'item': True}))]]  # fork.36:
     for k, name in enumerate(('Start', 'Middle', 'End')):
         inner = [[field('Radius', ('prop', measure(P, f'tube_r{k}'), ''))], [field('Rotation', ('prop', f'tube_rot{k}', ''))]]
         if k > 0:
@@ -596,6 +596,8 @@ def tube_rows(context, P, t, room):
     if t.p.get('collapse'):
         rows.append([field('Tip Length', ('prop', 'tube_tip_len', ''))])
     rows += modifier_rows(context, P, t)
+    from .ops_strand import strand_rows                             # fork.36:
+    rows += strand_rows(context, P, t)
     # (item 8 of the lot: the rest as icons, their names in the tooltips and the list menu; lot 1.2b: Convert at the
     # width of its text, the icons apart from it, Copy and Paste a family)
     rows += [[GAP], [buttons(context, ('op', 'hairmesh.convert_tube', 'Convert to Curves & Walls', 'OUTLINER_OB_SURFACE', {}),
@@ -631,7 +633,7 @@ def tube_pie_items(context, P, t):
     the surface gives), Convert, Delete, the radii in the box, Edit Profiles, Copy / Paste, the HairMesh Menu"""
     from .tool import MENU_OP, pie_box, pie_slot
     return [('op', 'hairmesh.select', 'Its Curve', 'CURVE_DATA', {'curve': t.src}), ('op', 'hairmesh.convert_tube', 'Convert to Curves & Walls', 'OUTLINER_OB_SURFACE', {}),
-            ('op', 'hairmesh.delete_selected', 'Delete Modifier', 'X', {'keep_shape': False}),
+            ('op', 'hairmesh.delete_selected', 'Delete Modifier', 'X', {'keep_shape': False, 'item': True}),  # fork.36:
             pie_box(('prop', measure(P, 'tube_r0'), 'Start Radius'), ('prop', measure(P, 'tube_r1'), 'Middle Radius'), ('prop', measure(P, 'tube_r2'), 'End Radius')),
             ('op', 'hairmesh.profile_editor', 'Edit Profiles', 'CURVE_BEZCIRCLE', {'target': 'TUBE'}), MENU_OP,
             ('op', 'hairmesh.copy_modifier', 'Copy Modifier', 'COPYDOWN', {}),

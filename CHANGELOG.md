@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.0+fork.36 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.35 and were checked only in Blender 5.3.0.
+
+- **Strand Curve.** A sub-curve that follows the centre line of a Profile modifier's lock while the main (source)
+  curve stays as it is. It adjusts the shape of the lock after Curls and Noise, section by section.
+  - Select a Profile modifier (or its curve) and click **Add Strand Curve** in the **Strand Curve** block of the
+    modifier sheet. The anchor count follows the Curls turns and Noise (4 to 32).
+  - In Select, selecting that modifier, its Extra, its curve or an anchor of the curve shows the strand curve as a
+    teal line with square anchors.
+  - Click a square anchor (**Shift** adds, **Ctrl** toggles), drag it, box-select, or use **G**, **R** and **S**
+    (with axis locks and typed values) and the gizmo. **A** selects all anchors of the strand curve, **Numpad .**
+    frames the selected anchors, **RMB** on the line adds an anchor, and **X** / **Delete** removes anchors (a tip
+    anchor is not removed: it goes back to 0).
+  - The sheet offers **Anchors** (resamples to a new count), **Use the Adjustments** (off shows the lock without
+    them), **Reset Selected**, **Reset All** and **Remove Strand Curve**.
+  - An adjustment affects only the section between its neighbour anchors, and the root does not move. Adjustments
+    stay in place when you cut, join, reverse or extend the main curve. **Convert to Curves & Walls** uses the
+    adjusted shape, and **Apply Symmetry** gives the copy a mirrored strand curve as well.
+- Limits: the Brush does not move strand anchors yet (next version). **Shift+D** cannot duplicate strand anchors.
+  **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors. Changing the turns of
+  the Curls can put an adjustment on another coil.
+
 ## 1.2.0+fork.32 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.31 and were checked only in Blender 5.3.0.

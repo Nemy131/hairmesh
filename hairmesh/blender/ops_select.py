@@ -39,7 +39,7 @@ from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntPrope
 from ..core import crowntool as CT, curves as CM, edit, effects, guidetool as GT, handleedit as HE, handlefollow as HF, ownslide as OS, weld as W
 from ..core.selection import Selection
 from ..core.vec3 import V3
-from . import draw as drawmod, handles as handlesmod, live, modal_keys, owner, pick, pointer, select, session, slow
+from . import draw as drawmod, handles as handlesmod, live, modal_keys, owner, pick, pointer, select, session, slow, ops_strand, strands  # fork.36:
 from .coords import f32
 from .ops_draw import NAV_EVENTS, head_visible, model_cam, model_ray
 from .ops_gizmo import FOLLOW_DESCRIPTION, execute_mover, follow_attachment
@@ -489,13 +489,15 @@ class _AnchorDragMixin:
         return check_weld(v, v.P, sel, self.drag.list[0])
 
 
-class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
+class HAIRMESH_OT_select(ops_strand.StrandDragMixin, _AnchorDragMixin, bpy.types.Operator):  # fork.36:
     """Select anchors and curves of the HairMesh project: click an anchor (Shift adds, Ctrl toggles) and drag it; click a curve, a wall or a converted mesh (Shift adds); Ctrl + drag over curves paints their selection; drag in the empty space boxes anchors; a click in the empty space clears"""
     bl_idname = 'hairmesh.select'
     bl_label = 'HairMesh Select'
     bl_options = {'REGISTER', 'UNDO'}
 
     anchor: IntProperty(name='Anchor', description='Non-modal form: the anchor id clicked (with Toggle on a welded anchor of a selected curve: unweld, as Ctrl + click does)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
+    strand: IntProperty(name='Strand', description='Non-modal form: the Profile modifier whose strand anchor is clicked', default=-1, options={'HIDDEN', 'SKIP_SAVE'})  # fork.36:
+    strand_anchor: IntProperty(name='Strand Anchor', description='Non-modal form: the strand anchor id clicked', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
     curve: IntProperty(name='Curve', description='Non-modal form: the curve id clicked', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
     wall: IntProperty(name='Wall', description='Non-modal form: the wall (surface item) id clicked', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
     item: IntProperty(name='Item', description='Any item by id (a group row of the HairMesh Outliner, a curve, a wall): selectItem of the original', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
@@ -510,7 +512,7 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
     # ---- modal (the viewport) ----
     def invoke(self, context, event):
         global CURVE_CLICK
-        if any(self.properties.is_property_set(k) for k in ('anchor', 'curve', 'wall', 'item', 'deselect_all')):
+        if any(self.properties.is_property_set(k) for k in ('anchor', 'curve', 'wall', 'item', 'deselect_all', 'strand')):  # fork.36:
             return self.execute(context)                            # (lot 4.3, item 1: a button, a pie or a menu item that names what to select is the non-modal form — invoked from one, the click's modal started a box at the cursor)
         CURVE_CLICK = None                                          # (any press that is not a click on a curve ends a double click)
         hm = context.scene.hairmesh
@@ -524,6 +526,10 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         sel = select.load(hm).prune(v.P)
         a = pick.pick_anchor(v.anchors(sel), v.project, x, y, v.px(PICK_ANCHOR_PX))
         hd = handlesmod.pick(v, sel, x, y, a) if not event.ctrl and context.mode == 'OBJECT' else None
+        if hm.subtool == 'SELECT':                                  # fork.36: compare all three hits
+            got = ops_strand.click(self, context, event, v, sel, a, hd)
+            if got is not None:
+                return got
         if hd is not None:                                          # fork: a Bezier handle of a selected anchor (core/handleedit.py)
             return self._handle_start(context, event, hd)
         if a is None and hm.subtool == 'CROWN' and not event.ctrl:
@@ -637,6 +643,8 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
                 self._drag_restore()
             elif mode == 'handle':
                 self._handle_restore()
+            elif mode == 'strand':                                  # fork.36:
+                self._strand_restore()
         except Exception:
             pass
         try:
@@ -645,6 +653,8 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             pass
 
     def _modal(self, context, event):
+        if self.mode == 'strand':                                   # fork.36:
+            return self._strand_modal(context, event)
         if self.mode == 'handle':
             return self._handle_modal(context, event)
         if event.type == 'MOUSEMOVE':
@@ -712,6 +722,9 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         if inside:                                                  # (lot 1.4c, item 4: only what the view shows, unless X-Ray)
             with slow.part('box select: what the view shows'):
                 inside = pick.Sight(context, self.view.root, self.view.P, self.view.project).anchors(inside)
+        if boxed and ops_strand.boxed(self.view, self.sel, (bx0, by0, bx1, by1), self.add, inside):  # fork.36:
+            select.store(hm, self.sel); context.area.tag_redraw()
+            return {'FINISHED'}
         self.sel.box([a.id for a in inside], self.add)
         select.store(hm, self.sel); context.area.tag_redraw()
         return {'FINISHED'}
@@ -862,6 +875,8 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             from . import ops_guides
             if ops_guides.disc_excl_click(context, root, P, sel, tid, self.report):
                 return {'FINISHED'}
+        if self.strand >= 0:                                       # fork.36:
+            return ops_strand.click_execute(self, context)
         if self.anchor >= 0:
             if self.anchor not in P.anchors:
                 self.report({'ERROR'}, f'No anchor {self.anchor} in the project')
@@ -977,6 +992,9 @@ class HAIRMESH_OT_select_all(bpy.types.Operator):
         if P is None:
             self.report({'INFO'}, 'No HairMesh project in the scene: nothing to select')
             return {'CANCELLED'}
+        got = ops_strand.select_all(self, context, P, sel)           # fork.36:
+        if got is not None:
+            return got
         with slow.part('select all'):
             before = (list(sel.items), list(sel.anchors))
             got = sel.cycle_all(all_shown(P, sel), kinds_of(P, sel))
@@ -1027,6 +1045,8 @@ class HAIRMESH_OT_select_curve_anchors(bpy.types.Operator):
         if v is None:
             return {'PASS_THROUGH'}
         x, y = event.mouse_region_x, event.mouse_region_y
+        if ops_strand.pick_at(v, x, y):                             # fork.36:
+            return {'PASS_THROUGH'}
         late = max(1.0, 2 * context.preferences.inputs.mouse_double_click_time / 1000)
         near = max(v.px(DOUBLE_PX), drag_threshold(context))        # (Blender pairs the presses within its drag threshold)
         if (first['root'] != v.root.name or time.monotonic() - first['t'] > late
@@ -1093,7 +1113,7 @@ def rmb_picks_curve(subtool, cut_mode):
     return subtool == 'SCISSORS' and cut_mode != 'SURFACE'
 
 
-class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
+class HAIRMESH_OT_insert_anchor(ops_strand.StrandDragMixin, _AnchorDragMixin, bpy.types.Operator):  # fork.36:
     """Insert an anchor where the right button hits a curve and drag it; curves welded along that segment get it too"""
     bl_idname = 'hairmesh.insert_anchor'
     bl_label = 'Insert HairMesh Anchor'
@@ -1120,6 +1140,10 @@ class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
             return {'PASS_THROUGH'}
         x, y = event.mouse_region_x, event.mouse_region_y
         ch = pick.pick_curve(v.curves(), v.project, x, y, v.px(PICK_CURVE_PX))
+        self.view = v                                               # fork.36: insertion shares the drag's undo step
+        got = ops_strand.rmb(self, context, event, v, ch)
+        if got is not None:
+            return got
         if ch is None:
             return {'PASS_THROUGH'}                                 # (two or more curves selected: the walls pie, step 3.5) Blender's context menu meanwhile
         self.view = v
@@ -1137,7 +1161,10 @@ class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
         attach_drag_end(); drawmod.snap_curve = None; drawmod.weld_cand = None
         try:
             live.hold(self.view.root.name, False); live.cancel(self.view.root.name)
-            self._drag_restore()
+            if getattr(self, 'mode', None) == 'strand':             # fork.36:
+                self._strand_restore()
+            else:
+                self._drag_restore()
         except Exception:
             pass
 
@@ -1149,6 +1176,8 @@ class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
             raise
 
     def _modal(self, context, event):
+        if getattr(self, 'mode', None) == 'strand':                 # fork.36:
+            return self._strand_modal(context, event)
         if event.type == 'MOUSEMOVE':
             self._drag_move(context, event)
             return {'RUNNING_MODAL'}
@@ -1256,6 +1285,7 @@ class HAIRMESH_OT_delete_selected(bpy.types.Operator):
     bl_label = 'Delete HairMesh Selection'
     bl_options = {'REGISTER', 'UNDO'}
 
+    item: BoolProperty(name='Item', description='Delete the selected item itself (the Delete Modifier button), not the strand anchors selected on it', default=False, options={'HIDDEN', 'SKIP_SAVE'})  # fork.36:
     keep_shape: BoolProperty(name='Keep Shape', description="The curves keep their shape: the neighbors' handles are frozen to the arc the anchor was on (the pie's \"delete, keep shape\")", default=False)
 
     @classmethod
@@ -1270,6 +1300,8 @@ def delete_selection(op, context, keep_shape=False):
     """deleteSelected (11985): the selected anchors (deleteAnchors), else every selected item (deleteItem: curves, walls,
     guides, crowns, groups with everything inside, converted meshes) — Backspace, X (after its question) and Delete"""
     root, P, sel = select.current(context)
+    if sel.strand and not getattr(op, 'item', False):                # fork.36:
+        return ops_strand.delete_anchors(op, context, root, P, sel)
     anchors = select.anchors_of(P, sel)
     groups = False
     gone = []
@@ -1331,6 +1363,8 @@ def delete_selection(op, context, keep_shape=False):
 
 def delete_question(P, sel):
     """X's question (4.4): "Delete 3 anchors?", "Delete Curve 12?", "Delete 4 items?" """
+    if sel.strand:                                                  # fork.36:
+        return ops_strand.delete_question(P, sel)
     anchors = select.anchors_of(P, sel)
     if anchors:
         more = len(CT.symDeletePartners(P, anchors)[0])             # (fork: the symmetric crown's pairs said too)
@@ -1604,7 +1638,7 @@ class HAIRMESH_OT_frame_selection(bpy.types.Operator):
     def execute(self, context):
         root, P, sel = select.current(context)
         CM.rebuild_dirty(P)
-        got = edit.frameBox(P, sel.items, select.anchors_of(P, sel))
+        got = strands.frame_box(P, sel) if sel.strand else edit.frameBox(P, sel.items, select.anchors_of(P, sel))  # fork.36:
         if got is None:
             self.report({'INFO'}, 'Nothing to frame')
             return {'CANCELLED'}
