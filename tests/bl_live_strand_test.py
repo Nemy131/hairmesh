@@ -380,6 +380,51 @@ def guard_cases(f):
     yield from redraw(10)
 
 
+def ctrl_shift(f):
+    # fork.34's Ctrl+Shift handle brush starts only for selected curves; a strand selection is the modifier alone.
+    brush = m('blender.brush')
+    CS = dict(ctrl=True, shift=True)
+    yield from choose(f, f.ids[3])
+    p, q = xy(f, f.ids[3]), xy(f, f.ids[2])
+    before = snapshot(f), snapshot(f, True)
+    yield from move(p)
+    ev('LEFT_CTRL', 'PRESS', *p, ctrl=True)
+    ev('LEFT_SHIFT', 'PRESS', *p, **CS)
+    yield from redraw()
+    check('Ctrl+Shift held: no handle brush for a strand selection', brush.running('ANCHOR') is None)
+    press('LEFTMOUSE', *q, **CS)
+    yield from redraw()
+    check('Ctrl+Shift click adds a strand anchor (as Ctrl), no handle brush',
+          selection().strand == (f.tid, [f.ids[3], f.ids[2]]) and brush.running('ANCHOR') is None, selection())
+    check('Ctrl+Shift click leaves the model alone', before == (snapshot(f), snapshot(f, True)))
+    press('LEFTMOUSE', *q, **CS)
+    yield from redraw()
+    check('Second Ctrl+Shift click removes it again', selection().strand == (f.tid, [f.ids[3]]), selection())
+    with ov():
+        bpy.ops.ed.undo_push(message='Before Ctrl+Shift strand drag')
+    r = q + Vector((round(30 * ui()), 0))
+    ev('MOUSEMOVE', 'NOTHING', *q, **CS)
+    ev('LEFTMOUSE', 'PRESS', *q, **CS)
+    yield from wait()
+    for j in range(1, 5):
+        ev('MOUSEMOVE', 'NOTHING', *(q.lerp(r, j / 4)), **CS)
+        yield from wait()
+    yield from redraw(8)
+    check('Ctrl+Shift drag is a strand drag, not the handle brush', brush.running('ANCHOR') is None)
+    ev('LEFTMOUSE', 'RELEASE', *r, **CS)
+    yield from redraw()
+    ev('LEFT_SHIFT', 'RELEASE', *r, ctrl=True)
+    ev('LEFT_CTRL', 'RELEASE', *r)
+    yield from redraw()
+    after = snapshot(f)
+    check('Ctrl+Shift drag moves the strand only, main curve and its handles unchanged',
+          after[0] == before[0][0] and after[1] != before[0][1], after[1])
+    check('Ctrl+Shift drag keeps both strand anchors selected', selection().strand == (f.tid, [f.ids[3], f.ids[2]]))
+    check('Dragged strand anchor followed the pointer', (xy(f, f.ids[2]) - r).length < 2)
+    yield from undo()
+    check('One undo restores the strand', snapshot(f) == before[0])
+
+
 def sheet(f):
     wm = bpy.context.window_manager
     SUB = m('core.tubesub')
@@ -560,7 +605,7 @@ def test():
         yield from symmetry()
         return
     f = yield from fixture('Strand Curve')
-    for case in (drag_history, selection_cases, insert_delete, guard_cases, sheet, toon_drag, round_trip_and_convert):
+    for case in (drag_history, selection_cases, insert_delete, guard_cases, ctrl_shift, sheet, toon_drag, round_trip_and_convert):
         print('[LIVE] group', case.__name__, flush=True)
         yield from case(f)
     if os.environ.get('HM_STRAND_SYM') == '1':

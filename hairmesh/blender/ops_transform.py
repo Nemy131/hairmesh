@@ -232,11 +232,13 @@ class _Transform:
     def _strand_edit(self, P, sel):
         e = SE.for_selection(P, sel)
         if e is None or e.off:
-            self.report({'INFO'}, NEED if e is None else SE.OFF)
+            from . import strands
+            strands.say(self, NEED if e is None else SE.OFF)          # fork.36: one spy for the live tests
             return None
         still = SE.still(self.mode, len(e.ids))
         if still:
-            self.report({'INFO'}, ONE_ANCHOR if still == 'ROTATE' else SCALE_ONE_ANCHOR)
+            from . import strands
+            strands.say(self, ONE_ANCHOR if still == 'ROTATE' else SCALE_ONE_ANCHOR)
             return None
         return e
 

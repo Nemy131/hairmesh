@@ -480,7 +480,7 @@ anchors follows the **Curls** turns and **Noise** (4 to 32). You can resample th
 **Show it.** The strand curve appears and can be edited only in **Select**. Selecting the Profile modifier, one of
 its Extras, its source curve or an anchor of that curve draws the strand curve as a teal line with square anchors.
 
-Dragging a single strand anchor to the right reshapes only the stretch between its neighbours:
+Dragging a single strand anchor to the right reshapes the stretch between its neighbours:
 
 ![Before](img/strand-before.png)
 
@@ -508,7 +508,8 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
 
 **Rules.**
 
-- An adjustment affects only the section between its neighbour anchors.
+- An adjustment reaches as far as the neighbour anchors on each side while those are unmoved. Once a neighbour
+  has an adjustment of its own, the change can reach one anchor further, much smaller.
 - The root anchor does not move. On a closed curve, the end anchor sits on the seam and does not move either.
 - Adjustments stay in place when you cut, join, reverse or extend the main curve.
 - **Convert to Curves & Walls** uses the adjusted shape.
@@ -518,6 +519,8 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
 
 - The **Brush** does not move strand anchors yet (planned for the next version).
 - **Shift+D** cannot duplicate strand anchors and shows a notice instead.
+- While a strand curve is shown, **RMB** on its line adds a strand anchor. On a lock without **Curls** or **Noise**
+  the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).
 - **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors.
 - Changing the turns of **Curls** can place an existing adjustment on another coil; the sheet shows the same notice.
 
