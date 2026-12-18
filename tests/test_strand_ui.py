@@ -286,7 +286,7 @@ class StrandSheet(unittest.TestCase):
         with (patch.object(ops.bpy, 'context', ctx, create=True),
               patch.object(ops.deferred, 'ended', side_effect=lambda: ends[0], create=True),
               patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
-              patch.object(ops.deferred, 'on_restore', lambda _fn: None, create=True),
+              patch.object(ops.deferred, 'on_restore', lambda _fn, key=None: None, create=True),
               patch.object(ops, '_selected', return_value=(root, P, t))):
             for v in (*range(9, 21), *range(19, 7, -1)):
                 ops._set_count(None, v)
@@ -339,7 +339,7 @@ class StrandSheet(unittest.TestCase):
         with (patch.object(ops.bpy, 'context', ctx, create=True),
               patch.object(ops.deferred, 'ended', return_value=0, create=True),
               patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
-              patch.object(ops.deferred, 'on_restore', side_effect=cbs.append, create=True),
+              patch.object(ops.deferred, 'on_restore', side_effect=lambda fn, key=None: cbs.append(fn), create=True),
               patch.object(ops, '_selected', return_value=(root, P, t))):
             # Failure inside resampled must not clear the strand selection.
             with patch.object(SUB, 'resampled', side_effect=RuntimeError('boom')):
@@ -364,6 +364,44 @@ class StrandSheet(unittest.TestCase):
             # Same branch condition as ops_select.delete_selection (sel.strand and not item).
             self.assertTrue(bool(restored.strand))
 
+    def test_set_count_after_set_on_keeps_first_restore_and_original_scene(self):
+        # fork.36: _set_count -> _set_on -> _set_count keeps the first restore callback and restores to original scene.
+        P = edit.new_project()
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(0, y, 0)) for y in (0, 1, 2)]
+        P.gen += 1
+        curves.rebuild_dirty(P)
+        t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        base = t.p = SUB.made(P, t, 4)
+        root = NS(name='Root')
+        hm1 = NS(sel_curves='', sel_anchors='', sel_strand='')
+        hm2 = NS(sel_curves='[]', sel_anchors='[]', sel_strand='')
+        select.store(hm1, Selection([t.id], [], (t.id, [2])))
+        scene1 = NS(name='Scene1', hairmesh=hm1)
+        scene2 = NS(name='Scene2', hairmesh=hm2)
+        ctx = NS(scene=scene1, screen=None, window=None, workspace=None)
+        mod, _bpy_stub, _rec = DeferredRestore._load_deferred(None)
+        self.addCleanup(ops._SLIDE.clear)
+        ops._SLIDE.clear()
+
+        with (patch.object(ops.bpy, 'context', ctx, create=True),
+              patch.object(ops.deferred, 'ended', return_value=0, create=True),
+              patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
+              patch.object(ops.deferred, 'on_restore', side_effect=mod.on_restore, create=True),
+              patch.object(ops, '_selected', return_value=(root, P, t))):
+            ops._set_count(None, 6)
+            self.assertIsNone(select.load(hm1).strand)
+            ops._set_on(None, False)
+            ops._set_count(None, 8)
+            self.assertEqual(len(mod._S['on_restore']), 1)
+
+            # Switch active scene before restore runs: must still restore to scene1.
+            ctx.scene = scene2
+            t.p = base
+            mod._restore(ctx)
+            self.assertEqual(select.load(hm1).prune(P).strand, (t.id, [2]))
+            self.assertIsNone(select.load(hm2).strand)
+
     def test_set_count_preserves_inplace_keys(self):
         # fork.36: in-place keys (e.g. rRef from ensureTubeRef) added during a slider drag survive the next step.
         P = edit.new_project()
@@ -384,7 +422,7 @@ class StrandSheet(unittest.TestCase):
         with (patch.object(ops.bpy, 'context', ctx, create=True),
               patch.object(ops.deferred, 'ended', return_value=0, create=True),
               patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
-              patch.object(ops.deferred, 'on_restore', lambda _fn: None, create=True),
+              patch.object(ops.deferred, 'on_restore', lambda _fn, key=None: None, create=True),
               patch.object(ops, '_selected', return_value=(root, P, t))):
             ops._set_count(None, 6)
             t.p.update({'rRef': [1.0, 0.0, 0.0]})
@@ -508,6 +546,38 @@ class DeferredRestore(unittest.TestCase):
         mod.on_restore(lambda: calls.append('bg'))
         mod._restore(ctx)
         self.assertEqual(calls, [])
+
+    def test_on_restore_cancel_clears_and_key_dedups(self):
+        # fork.36: commit_setting.cancel clears on_restore without dropping pending state; duplicate keys keep the first.
+        mod, _bpy_stub, _recorded = self._load_deferred()
+        ctx = NS(window=None, workspace=None, screen=None,
+                 window_manager=NS(event_timer_remove=lambda _t: None))
+        calls = []
+
+        # (a) cancel clears on_restore while keeping pending roots/dirty.
+        mod._S['running'] = True
+        mod._S['roots'].add('Root')
+        mod._S['dirty'] = True
+        mod.on_restore(lambda: calls.append('leaked'))
+        op = mod.HAIRMESH_OT_commit_setting()
+        op._timer = object()
+        op.cancel(ctx)
+        self.assertFalse(mod._S['running'])
+        self.assertEqual(mod._S['on_restore'], [])
+        self.assertEqual(mod._S['roots'], {'Root'})
+        self.assertTrue(mod._S['dirty'])
+        mod._restore(ctx)
+        self.assertEqual(calls, [])
+
+        # (b) duplicate key keeps only the first callback; None keys are not deduplicated; order preserved.
+        mod.on_restore(lambda: calls.append('first'), key='k1')
+        mod.on_restore(lambda: calls.append('dup'), key='k1')
+        mod.on_restore(lambda: calls.append('other'), key='k2')
+        mod.on_restore(lambda: calls.append('none1'))
+        mod.on_restore(lambda: calls.append('none2'))
+        self.assertEqual(len(mod._S['on_restore']), 4)
+        mod._restore(ctx)
+        self.assertEqual(calls, ['first', 'other', 'none1', 'none2'])
 
 
 class InvokeRestore(unittest.TestCase):

@@ -12,7 +12,8 @@ GAP = 0.02
 CAP = 48
 _GAPTOL = GAP - 1e-9
 _ID_MAX = (1 << 31) - 1
-_OFF_MAX = 1e6
+_IN_MAX = 1e6
+_READ_MAX = 1e12
 _ZERO = (0.0, 0.0, 0.0)
 
 
@@ -27,7 +28,7 @@ def _row(r):
     return (isinstance(r, (list, tuple)) and len(r) == 5
             and type(r[0]) is int and 1 <= r[0] <= _ID_MAX
             and _finite(r[1]) and 0 < r[1] <= 1
-            and all(_finite(x) and abs(x) <= _OFF_MAX for x in r[2:]))
+            and all(_finite(x) and abs(x) <= _READ_MAX for x in r[2:]))
 
 
 def _read(p):
@@ -167,6 +168,16 @@ def _rounded(d):
     return tuple(float(f'{x:.9g}') + 0.0 for x in d)
 
 
+def _fit_read(d):
+    if not all(_finite(x) for x in d):
+        return _ZERO
+    m = max(abs(x) for x in d)
+    if m > _READ_MAX:
+        s = _READ_MAX / m
+        d = tuple(max(-_READ_MAX, min(_READ_MAX, x * s)) for x in d)
+    return _rounded(d)
+
+
 def resampled(p, count, closed):
     data = _read(p)
     if not data:
@@ -174,7 +185,7 @@ def resampled(p, count, closed):
     count = max(1, min(CAP, int(count)))
     f = _interp(data[0], closed); first = _next(data[0], count)
     shares = (i / count for i in range(1, count + 1))
-    return _write(p, ((aid, t, *_rounded(f(t))) for aid, t in enumerate(shares, first)))
+    return _write(p, ((aid, t, *_fit_read(f(t))) for aid, t in enumerate(shares, first)))
 
 
 def inserted(p, share, closed):
@@ -185,7 +196,7 @@ def inserted(p, share, closed):
     if len(R) >= CAP or any(abs(share - r[1]) < _GAPTOL for r in R):
         return p, None
     aid = _next(R); d = _interp(R, closed)(share)
-    return _write(p, sorted((*R, (aid, float(share), *_rounded(d))), key=lambda r: r[1])), aid
+    return _write(p, sorted((*R, (aid, float(share), *_fit_read(d))), key=lambda r: r[1])), aid
 
 
 def removed(p, ids):
@@ -204,7 +215,7 @@ def placed(p, offsets):
     out = []
     for r in data[0]:
         d = offsets.get(r[0])
-        if isinstance(d, (list, tuple)) and len(d) == 3 and all(_finite(x) and abs(x) <= _OFF_MAX for x in d):
+        if isinstance(d, (list, tuple)) and len(d) == 3 and all(_finite(x) and abs(x) <= _IN_MAX for x in d):
             r = (*r[:2], *_rounded(d))
         out.append(r)
     return _write(p, out)
@@ -351,7 +362,7 @@ def remap(P, t, cap, a0, a1, b0, b1, more=()):
             d = _ZERO
         else:
             N, B, T = tube._frameAt(E, u)[1:]
-            d = _rounded((v.dot(N), v.dot(B), v.dot(T)))
+            d = _fit_read((v.dot(N), v.dot(B), v.dot(T)))
         out.append((aid, u, *d))
     t.p = _write(t.p, out); t.dirty = True
 
@@ -376,9 +387,10 @@ def scaled(p, k):
             try:
                 d = (r[2] * k, r[3] * k, r[4] * k)
             except OverflowError:
-                d = None
-            if d is not None and all(_finite(x) and abs(x) <= _OFF_MAX for x in d):
-                out.append([r[0], r[1], d[0] + 0.0, d[1] + 0.0, d[2] + 0.0])
-                continue
-        out.append(copy.deepcopy(r))
+                return p
+            if not all(_finite(x) and abs(x) <= _READ_MAX for x in d):
+                return p
+            out.append([r[0], r[1], d[0] + 0.0, d[1] + 0.0, d[2] + 0.0])
+        else:
+            out.append(copy.deepcopy(r))
     return {**p, KEY: {**sub, 'a': out}}

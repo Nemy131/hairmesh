@@ -67,12 +67,14 @@ def ended():
     return _S['ends']
 
 
-def on_restore(fn):
+def on_restore(fn, key=None):
     """fork.36: register a callback to run if the current interaction is cancelled by Esc (_restore)."""
     if bpy.app.background:
         _S['on_restore'].clear()
         return
-    _S['on_restore'].append(fn)
+    if key is not None and any(k == key for k, _ in _S['on_restore']):
+        return
+    _S['on_restore'].append((key, fn))
 
 
 def decide(held, cancel, ev_type, ev_value, dirty, still, pending=False):
@@ -257,7 +259,7 @@ def _restore(context, op=None):
         _rebuild(context, op)                                       # (4.2c: the text read back is the state the tables were built from — nothing rebuilt when the drag rebuilt nothing)
     finally:
         _S['roots'].clear(); _S['on_restore'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
-        for fn in cbs:                                              # fork.36: run after model is restored and state cleared
+        for _, fn in cbs:                                           # fork.36: run after model is restored and state cleared
             try:
                 fn()
             except Exception:
@@ -308,6 +310,7 @@ class HAIRMESH_OT_commit_setting(bpy.types.Operator):
         except Exception:
             pass
         _S['running'] = False
+        _S['on_restore'].clear()                                    # fork.36: do not leak callbacks across cancelled modals
         _release_holds()
         _status(context, None)
 

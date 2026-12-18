@@ -69,7 +69,7 @@ class Data(unittest.TestCase):
         self.assertEqual(p, before)
 
     def test_extreme_values(self):
-        # fork.36: reject out-of-range ids (incl. bool, <=0, >2**31-1) and offsets > 1e6; keep field/resampled finite.
+        # fork.36: reject out-of-range ids (incl. bool, <=0, >2**31-1) and offsets > 1e12 on read (> 1e6 on placed); keep field/resampled finite.
         id_max = (1 << 31) - 1
         bad_rows = [
             [10**400, 0.1, 0.1, 0, 0],
@@ -80,17 +80,18 @@ class Data(unittest.TestCase):
             [id_max + 1, 0.19, 0.1, 0, 0],
             [10, 0.2, 1e308, 0, 0],
             [11, 0.25, 0, -1e308, 0],
-            [12, 0.3, 0, 0, 1e6 + 1],
-            [13, 0.35, -1e6 - 1, 0, 0],
+            [12, 0.3, 0, 0, 1e13],
+            [13, 0.35, -1e13, 0, 0],
         ]
         good_rows = [
             [1, 0.4, 1e6, -1e6, 0.5],
+            [2, 0.6, 1.5e6, -1e12, 1e12],
             [id_max, 1.0, -5e5, 1e6, -1e6],
         ]
         p = {'sub': {'v': 1, 'a': bad_rows + good_rows}}
         before = copy.deepcopy(p)
         rows = SUB.rows(p)
-        self.assertEqual(rows, ((1, 0.4, 1e6, -1e6, 0.5), (id_max, 1.0, -5e5, 1e6, -1e6)))
+        self.assertEqual(rows, ((1, 0.4, 1e6, -1e6, 0.5), (2, 0.6, 1.5e6, -1e12, 1e12), (id_max, 1.0, -5e5, 1e6, -1e6)))
         for closed in (False, True):
             f = SUB.field(p, closed)
             self.assertIsNotNone(f)
@@ -105,14 +106,14 @@ class Data(unittest.TestCase):
                 self.assertIs(type(aid), int)
                 self.assertTrue(1 <= aid <= id_max)
                 self.assertTrue(all(math.isfinite(x) for x in (t, n, b, u)))
-                self.assertTrue(all(abs(x) <= 1e6 for x in (n, b, u)))
+                self.assertTrue(all(abs(x) <= 1e12 for x in (n, b, u)))
         ins, aid = SUB.inserted(p, 0.7, False)
         self.assertIs(type(aid), int)
         self.assertTrue(1 <= aid <= id_max)
-        self.assertEqual(len(SUB.rows(ins)), 3)
-        # placed ignores out-of-range offsets without dropping the anchor.
-        pl = SUB.placed(p, {1: (1e308, 0, 0)})
-        self.assertEqual(SUB.rows(pl)[0], (1, 0.4, 1e6, -1e6, 0.5))
+        self.assertEqual(len(SUB.rows(ins)), 4)
+        # placed ignores offsets above the 1e6 input limit without dropping the anchor.
+        pl = SUB.placed(p, {1: (1e308, 0, 0), 2: (1e6 + 1, 0, 0), id_max: (0, -1e6 - 1, 0)})
+        self.assertEqual(SUB.rows(pl), rows)
         # All-unreadable v1 drops bad rows on next write and yields finite resampled output.
         only_bad = {'sub': {'v': 1, 'a': [[10**400, 0.5, 1, 0, 0], [True, 0.6, 1, 0, 0], [1, 0.7, 1e308, 0, 0]]}}
         self.assertEqual(SUB.rows(only_bad), ())
@@ -618,6 +619,44 @@ class Convert(unittest.TestCase):
             positions = {xyz(a.pos) for a in edge.anchors}
             for ring in expected:
                 self.assertIn(xyz(ring[j]), positions)
+
+    def test_convert_dedups_near_duplicate_must_sections(self):
+        # fork.36 [S14]: near-coincident main anchor arc shares and sub-curve knots merge within 1e-9.
+        for anchored in (False, True):
+            with self.subTest(anchored=anchored):
+                with patch.dict(SHAPES, four=[(1, 2 - i / 3, 0) for i in range(4)]):
+                    P, c, t = lock('four', collapse=False)
+                if anchored:
+                    values(c, t)
+                t.p = SUB.placed(SUB.made(P, t, 3), {1: (0.01, 0, 0)})
+                anc = TA.fractions(c)
+                self.assertNotEqual(anc[1], 1 / 3)
+                self.assertLess(abs(anc[1] - 1 / 3), 1e-9)
+                self.assertNotEqual(anc[2], 2 / 3)
+                self.assertLess(abs(anc[2] - 2 / 3), 1e-9)
+
+                want_ring = tube.ringsAt(P, t, c, [1 / 3], tube.CONVERT_NR)[0]
+                want_center = tube.strand(P, t, c).at[1]
+                edges, _ = tube.convertTube(P, t)
+
+                self.assertGreater(len(edges), 0)
+                for edge in edges:
+                    self.assertEqual([a.sec for a in edge.anchors], list(range(len(edge.anchors))))
+                    for a, b in zip(edge.anchors, edge.anchors[1:]):
+                        self.assertGreater(a.pos.distanceTo(b.pos), 1e-6)
+
+                sec_count = len(edges[0].anchors)
+                best_k = min(
+                    range(sec_count),
+                    key=lambda k: max(edges[j].anchors[k].pos.distanceTo(want_ring[j]) for j in range(len(edges))),
+                )
+                for j, edge in enumerate(edges):
+                    self.assertLess(edge.anchors[best_k].pos.distanceTo(want_ring[j]), 1e-6)
+                center = V3()
+                for edge in edges:
+                    center.add(edge.anchors[best_k].pos)
+                center.multiplyScalar(1 / len(edges))
+                self.assertLess(center.distanceTo(want_center), 1e-6)
 
 
 if __name__ == '__main__':

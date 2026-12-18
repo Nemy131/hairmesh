@@ -81,7 +81,10 @@ class StrandDragMixin:
         elif self.sinserted is not None:
             return select.commit(context, v.root, v.P)
         else:
-            live.cancel(v.root.name)
+            if self.sedit is not None and self.sedit.touched:       # fork.36: redraw live mesh back to p0 after back-in-place release
+                live.update(context, v.root, commit=False)
+            else:
+                live.cancel(v.root.name)
             select.redraw(context)
         return {'FINISHED'}
 
@@ -362,7 +365,8 @@ def _set_count(self, v):
     res = SUB.resampled(base, v, TA._loops(c.closed, c.anchors))
     out = {**t.p, 'sub': res['sub']} if 'sub' in res else dict(t.p)  # fork.36: preserve keys added in-place (e.g. rRef)
     _change(P, t, out)
-    hm = bpy.context.scene.hairmesh
+    scene = bpy.context.scene
+    hm = scene.hairmesh
     sel = select.load(hm)
     if starting:                                                    # fork.36: keep drag-start selection for Esc restore
         sel0 = sel.copy()
@@ -370,11 +374,11 @@ def _set_count(self, v):
     select.store(hm, Selection(sel.items, sel.anchors))
     deferred.changed(bpy.context, root)
     if starting:
-        def _restore_sel(sel0=sel0):
-            ctx = bpy.context
-            select.store(ctx.scene.hairmesh, sel0.copy())
-            select.redraw(ctx)
-        deferred.on_restore(_restore_sel)
+        sid = scene.as_pointer() if hasattr(scene, 'as_pointer') else getattr(scene, 'name', id(scene))
+        def _restore_sel(scene=scene, sel0=sel0):                   # fork.36: restore to the scene active at drag start
+            select.store(scene.hairmesh, sel0.copy())
+            select.redraw(bpy.context)
+        deferred.on_restore(_restore_sel, key=('strand_selection', sid))
 
 
 def _on(self):

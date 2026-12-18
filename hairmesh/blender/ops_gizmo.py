@@ -1030,7 +1030,11 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self._end(context)
         if self.se is not None:
             if not self.se.moved:
-                live.cancel(self.view.root.name)
+                if self.se.touched:                                 # fork.36: redraw live mesh back to p0 after back-in-place release
+                    live.update(context, self.view.root, commit=False)
+                    context.area.tag_redraw()
+                else:
+                    live.cancel(self.view.root.name)
                 return {'CANCELLED'}
             self._remember(context)
             self.se.commit(context, self.view.root)

@@ -1376,15 +1376,32 @@ def convertTube(P, it):
         knots = [0.0] + [r[1] for r in rows]
         if knots[-1] != 1:
             knots.append(1.0)
-        kept = set(anc)
+        # Keep anc over sub knots within 1e-9: TA.sections only evaluates ev(t), and anc matches TA.evaluator's exact knots.
+        tol = 1e-9
+        must = []
+
+        def add_must(t):
+            if all(abs(t - u) >= tol for u in must):
+                must.append(t)
+
+        for t in fr:
+            if t in (0, 1):
+                add_must(t)
+        for t in anc:
+            add_must(t)
         for k, (_, t, n0, b0, u0) in enumerate(rows, 1):
             if n0 or b0 or u0:
-                kept.update((knots[k - 1], (knots[k - 1] + t) / 2, t))
+                for u in (knots[k - 1], (knots[k - 1] + t) / 2, t):
+                    add_must(u)
                 if k + 1 < len(knots):
-                    kept.update(((t + knots[k + 1]) / 2, knots[k + 1]))
-        must = sorted(kept | {t for t in fr if t in (0, 1)})
-        gap = (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0
-        pool = [t for t in fr if all(abs(t - u) >= gap for u in must)]
+                    for u in ((t + knots[k + 1]) / 2, knots[k + 1]):
+                        add_must(u)
+        must.sort()
+        gap = max(tol, (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0)
+        pool = []
+        for t in sorted(fr):
+            if all(abs(t - u) >= gap for u in must) and (not pool or t - pool[-1] >= tol):
+                pool.append(t)
         room = 160 - len(must)
         if len(pool) > max(0, room):
             if room <= 0:
@@ -1407,6 +1424,8 @@ def convertTube(P, it):
                     best[2] += 1
                 picked = [pts[((2 * i + 1) * len(pts)) // (2 * cnt)] for _, pts, cnt in spans if cnt for i in range(cnt)]
                 fr = sorted((*must, *picked))
+        else:
+            fr = sorted((*must, *pool))
         fr = TA.sections(fr, must, ev if ev is not None else (lambda t: TA.DEFAULT), cap=160)
     elif ev is not None:
         fr = TA.sections(fr, anc, ev)

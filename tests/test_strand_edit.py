@@ -221,6 +221,38 @@ class StrandEdit(unittest.TestCase):
         self.assertTrue(e.moved)
         self.assertIsNot(self.t.p, e.p0)
 
+    def test_touched_tracks_prior_move(self):
+        # fork.36: touched turns True once moved and stays True after returning to start or restoring.
+        e = SE.for_selection(self.P, self.sel)
+        self.assertFalse(e.touched)
+        e.move((0, 0, 0))
+        self.assertFalse(e.moved)
+        self.assertFalse(e.touched)
+
+        e2 = SE.for_selection(self.P, self.sel)
+        self.assertFalse(e2.touched)
+        e2.move((.1, -.05, .2))
+        self.assertTrue(e2.moved)
+        self.assertTrue(e2.touched)
+        e2.move((0, 0, 0))
+        self.assertFalse(e2.moved)
+        self.assertTrue(e2.touched)
+        self.assertIs(self.t.p, e2.p0)
+        e2.restore()
+        self.assertFalse(e2.moved)
+        self.assertTrue(e2.touched)
+
+    def test_zero_move_ignores_9_sigfig_rounding(self):
+        # fork.36: unrounded offsets (e.g. from SUB.scaled) must not report moved=True on move((0, 0, 0)).
+        P, t, c = self.P, self.t, self.c
+        t.p = SUB.scaled(SUB.placed(SUB.made(P, t, 2), {1: (.1, 0, 0)}), 4 / 3)
+        ids = [r[0] for r in SUB.rows(t.p)]
+        e = SE.Edit(P, t, c, ids)
+        e.move((0, 0, 0))
+        self.assertFalse(e.moved)
+        self.assertFalse(e.touched)
+        self.assertIs(t.p, e.p0)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

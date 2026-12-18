@@ -549,6 +549,10 @@ class _Transform:
 
     def _unmoved(self, context):
         """a confirm that moved nothing: nothing to write"""
+        if self.se is not None and self.se.touched:                 # fork.36: redraw live mesh back to p0 after back-in-place release
+            live.update(context, self.view.root, commit=False)
+            context.area.tag_redraw()
+            return {'CANCELLED'}
         live.cancel(self.view.root.name)
         return {'CANCELLED'}
 

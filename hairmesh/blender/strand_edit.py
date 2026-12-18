@@ -52,14 +52,14 @@ def _quat_from_basis(x, y, z):
     return q.normalize()
 
 
-def _rows_moved(before, after, eps=1e-12):
-    # fork.36: ignore floating-point noise from round-tripping through world/frame coords
+def _rows_moved(before, after, atol=1e-12, rtol=1e-8):     # (9 significant digits: up to 5e-9 relative)
+    # fork.36: ignore floating-point and 9-sigfig rounding noise from round-tripping through placed()
     if len(before) != len(after):
         return True
     for r0, r1 in zip(before, after):
         if r0[0] != r1[0] or r0[1] != r1[1]:
             return True
-        if max(abs(a - b) for a, b in zip(r0[2:], r1[2:])) > eps:
+        if any(abs(a - b) > atol + rtol * max(abs(a), abs(b)) for a, b in zip(r0[2:], r1[2:])):
             return True
     return False
 
@@ -83,6 +83,7 @@ class Edit:
         closed = TA._loops(c.closed, c.anchors)
         self.fixed = {r[0] for r in SUB.rows(t.p) if closed and r[1] == 1}
         self.moved = False
+        self.touched = False                                        # fork.36: True once the model differed from p0
 
     def pivot(self, kind='median'):
         if kind == 'active':
@@ -118,7 +119,9 @@ class Edit:
 
     def _set(self, vals):
         p = SUB.placed(self.p0, vals)
-        self.moved = _rows_moved(SUB.rows(self.p0), SUB.rows(p))    # fork.36: ignore <= 1e-12 round-trip noise
+        self.moved = _rows_moved(SUB.rows(self.p0), SUB.rows(p))    # fork.36: ignore round-trip and 9-sigfig rounding noise
+        if self.moved:
+            self.touched = True
         self.t.p = p if self.moved else self.p0
         self.t.dirty = True
         self.P.rev += 1
