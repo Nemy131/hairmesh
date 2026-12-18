@@ -161,10 +161,164 @@ def _turn(u, v):
     return math.atan2(u.clone().cross(v).length(), u.dot(v))
 
 
-def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GRADE):
+class BendTape:
+    """fork.37: the discrete decisions of one Bend Angle lock, in the order its build takes them. Recording (play=None)
+    keeps what the lock decided; playing gives back the decisions of its mirror partner (Apply Symmetry's other half),
+    so both halves take the same counts, kept rows and inserted loops. A decision whose tag does not come where the
+    partner's did ends the playback: the lock decides on its own from there (`missed`)."""
+    __slots__ = ('log', 'play', 'i', 'missed')
+
+    def __init__(self, play=None):
+        self.log = []; self.play = play; self.i = 0; self.missed = False
+
+    def take(self, tag, fn):
+        if self.play is not None:
+            if self.i < len(self.play) and self.play[self.i][0] == tag:
+                v = self.play[self.i][1]; self.i += 1
+                self.log.append((tag, v))
+                return v
+            self.play = None; self.missed = True
+        v = fn()
+        self.log.append((tag, v))
+        return v
+
+    def played(self):
+        """the whole partner tape was used, in order"""
+        return self.play is not None and self.i == len(self.play) and not self.missed
+
+
+def _take(ctx, tag, fn):
+    """fork.37: a decision of the Bend Angle lock being built (its tape records or plays it), else fn()"""
+    tape = getattr(ctx, 'BEND_TAPE', None)
+    return tape.take(tag, fn) if tape is not None else fn()
+
+
+SHARE_TOL = 1e-7                                                    # fork.37: mirror match of two Bend Angle locks (share of the scale)
+
+
+def mirP(P, p, ax):
+    """fork.37: p mirrored across the symmetry plane through S.center (convert.mirrorPt, without its import)"""
+    q = p.clone(); setattr(q, ax, 2 * getattr(P.S.center, ax) - getattr(q, ax)); return q
+
+
+def shareTol(P, ext=0.0):
+    """fork.37: the distance within which two points count as one mirror image of the other"""
+    sc = P.S.scale if isinstance(P.S.scale, (int, float)) and math.isfinite(P.S.scale) else 1.0
+    return SHARE_TOL * max(1.0, abs(sc), ext if math.isfinite(ext) else 0.0)
+
+
+def mirSide(P, pts, ax, tol):
+    """fork.37: 1 / -1 when the mean of pts lies beyond tol on the positive / negative side of the plane, else 0"""
+    if not pts:
+        return 0
+    s = sum(getattr(p, ax) for p in pts) / len(pts) - getattr(P.S.center, ax)
+    return 1 if s > tol else -1 if s < -tol else 0
+
+
+def mirMap(P, A, B, ax, tol):
+    """fork.37: for each point list of B, the index of the point list of A whose mirror images match it point for
+    point (each used once), or None"""
+    used = set(); out = []
+    for pb in B:
+        hit = None
+        for i, pa in enumerate(A):
+            if i in used or len(pa) != len(pb):
+                continue
+            if all(mirP(P, p, ax).distanceTo(q) <= tol for p, q in zip(pa, pb)):
+                hit = i
+                break
+        if hit is None:
+            return None
+        used.add(hit); out.append(hit)
+    return out
+
+
+def nearly(a, b, rel=SHARE_TOL):
+    """fork.37: numbers within rel (relative, at least absolute rel), sequences element by element, the rest equal"""
+    if isinstance(a, bool) or isinstance(b, bool) or a is None or b is None or isinstance(a, str) or isinstance(b, str):
+        return a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        if not (math.isfinite(a) and math.isfinite(b)):
+            return a == b or (math.isnan(a) and math.isnan(b))
+        return abs(a - b) <= rel * max(1.0, abs(a), abs(b))
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(nearly(x, y, rel) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(nearly(a[k], b[k], rel) for k in a)
+    return a == b
+
+
+def _vals(x):
+    if isinstance(x, dict):
+        return tuple(sorted(float(v) for v in x.values() if isinstance(v, (int, float))))
+    if isinstance(x, (list, tuple)):
+        return tuple(sorted(float(v) for v in x if isinstance(v, (int, float))))
+    return ()
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+
+
+def bendSig(ctx, L, gRows, jRows, det, deg):
+    """fork.37: what the discrete decisions of a Bend Angle lock read, before it takes any: two locks whose signatures
+    are mirror images (bendSigFits) take the same decisions. Guide and junction planes are left out (their places and
+    the spine are in), the curves in any order."""
+    import json
+    TZ = ctx.TIPZ
+    return {'deg': deg, 'n': len(L.cs), 'N': len(L.sp), 'len': L.len, 'h': levelH(ctx),
+            'cp': json.dumps(ctx.CP, sort_keys=True, default=str),
+            'g': [(g['f'], _num(g.get('dens')), _num(g.get('rad')), _num(g.get('blend')), bool(g.get('local')),
+                   _num(g.get('prio')), _vals(g.get('fixed'))) for g in gRows],
+            'j': [(j['f'], _vals(j.get('fixed'))) for j in jRows],
+            'tip': (TZ['dens'], list(TZ['mw'])) if TZ else None,
+            'det': list(det['s']) if det else None,
+            'sp': L.sp, 'ps': L.Ps}
+
+
+def bendSigFits(P, a, b):
+    """fork.37: b (the lock on the negative side) may play the decisions of a (on the positive side): the same
+    settings and guide / junction / tip / detail inputs, and every curve and the spine mirror images of a's"""
+    if a is None or b is None:
+        return False
+    for k in ('deg', 'n', 'N', 'cp'):
+        if a[k] != b[k]:
+            return False
+    for k in ('h', 'g', 'j', 'tip', 'det'):
+        if not nearly(a[k], b[k]):
+            return False
+    tol = shareTol(P, max(a['len'], b['len']))
+    for ax in ('x', 'y', 'z'):
+        if mirSide(P, a['sp'], ax, tol) <= 0 or mirSide(P, b['sp'], ax, tol) >= 0:
+            continue
+        if all(mirP(P, p, ax).distanceTo(q) <= tol for p, q in zip(a['sp'], b['sp'])) and mirMap(P, a['ps'], b['ps'], ax, tol) is not None:
+            return True
+    return False
+
+
+def bendPairs(P, locks, cand):
+    """fork.37: {key of a Bend Angle lock on the negative side: key of its mirror partner on the positive side} among
+    the candidate locks (Apply Symmetry's two halves after Convert), by their anchors"""
+    out = {}
+    pts = {L.key: [[a.pos for a in c.anchors] for c in L.cs] for L in cand}
+    for b in cand:
+        for a in cand:
+            if a is b or a.key in out or _lockBend(a) != _lockBend(b) or len(a.cs) != len(b.cs):
+                continue
+            tol = shareTol(P, max(a.len, b.len))
+            flatA = [q for ps in pts[a.key] for q in ps]; flatB = [q for ps in pts[b.key] for q in ps]
+            if any(mirSide(P, flatA, ax, tol) > 0 and mirSide(P, flatB, ax, tol) < 0
+                   and mirMap(P, pts[a.key], pts[b.key], ax, tol) is not None for ax in ('x', 'y', 'z')):
+                out[b.key] = a.key
+                break
+    return out
+
+
+def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GRADE, force=False):
     """fork.37: loop step at every spine sample so the spine turns about `deg` degrees between two loops:
     min(base, deg / curvature), never under floor * h (scaled by sparse), growing by at most `grade` per unit length
-    away from a bend. Returns None when no bend asks for tighter spacing than `base`."""
+    away from a bend. Returns None when no bend asks for tighter spacing than `base` (`force`: the steps all the same,
+    for a lock playing its mirror partner's decision that one did)."""
     N = len(sp)
     if N < 3 or not (deg > 0):
         return None
@@ -187,7 +341,7 @@ def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GR
         if bLt(want, base[i], base[i]):
             hit = True
         s.append(min(base[i], want))
-    if not hit:
+    if not hit and not force:
         return None
     for i in range(1, N):
         s[i] = min(s[i], s[i - 1] + grade * (L[i] - L[i - 1]))
@@ -282,7 +436,7 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
             _br('spineRows.alignedDroppedByGuide'); del aligned[k]
     # Y junction loops — unless a guide with Priority ≥ 50% rules there
     jRows = [Row(f=j['f'], plane=j['plane'], jfix=j['fixed'], junc=True) for j in junctionRows
-             if (bLt(_dec('spineRows.juncPrio', prioAt(arcAt(j['f'])), 0.5), 0.5, 1.0) if use_stable
+             if (_take(ctx, 'j', lambda j=j: bLt(_dec('spineRows.juncPrio', prioAt(arcAt(j['f'])), 0.5), 0.5, 1.0)) if use_stable
                  else _dec('spineRows.juncPrio', prioAt(arcAt(j['f'])), 0.5) < 0.5)]
     rows = [Row(f=0), *aligned, *gRows, *jRows]
     rows.sort(key=lambda r: r.f)
@@ -293,20 +447,41 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
         last = kept[len(kept) - 1]; gap = arcAt(rows[r].f) - arcAt(last.f)
         wide = (rows[r].junc or last.junc) and not rows[r].guide and not last.guide and not rows[r].trunk and not last.trunk
         lim = js_max(minGap, 0.95 * stepAt(arcAt(rows[r].f))) if wide else minGap
+        if use_stable:                                              # fork.37: one taped decision per row (keep / replace / first / drop)
+            def keepWay(r=r, last=last, gap=gap, lim=lim):
+                if bGe(_dec('spineRows.keepGap', gap, lim), lim, max(abs(gap), abs(lim))):
+                    return 0
+                if pri(rows[r]) > pri(last) and len(kept) > 1:
+                    return 1
+                if (rows[r].guide or rows[r].junc) and len(kept) == 1 and \
+                        bGt(_dec('spineRows.firstGap', gap, 0.02 * h), 0.02 * h, max(abs(gap), abs(0.02 * h))):
+                    return 2
+                return 3
+            way = _take(ctx, 'k', keepWay)
+            if way in (0, 2):
+                kept.append(rows[r])
+            elif way == 1:
+                _br('spineRows.replacedByPriority'); kept[len(kept) - 1] = rows[r]
+            continue
         d_keep = _dec('spineRows.keepGap', gap, lim)
-        if bGe(d_keep, lim, max(abs(gap), abs(lim))) if use_stable else d_keep >= lim:
+        if d_keep >= lim:
             kept.append(rows[r])
         elif pri(rows[r]) > pri(last) and len(kept) > 1:
             _br('spineRows.replacedByPriority'); kept[len(kept) - 1] = rows[r]
-        elif (rows[r].guide or rows[r].junc) and len(kept) == 1 and (
-                bGt(_dec('spineRows.firstGap', gap, 0.02 * h), 0.02 * h, max(abs(gap), abs(0.02 * h))) if use_stable
-                else _dec('spineRows.firstGap', gap, 0.02 * h) > 0.02 * h):
+        elif (rows[r].guide or rows[r].junc) and len(kept) == 1 and _dec('spineRows.firstGap', gap, 0.02 * h) > 0.02 * h:
             kept.append(rows[r])
     while len(kept) > 1:
         l = kept[len(kept) - 1]; gap = tot - arcAt(l.f)
-        d_end = _dec('spineRows.endGap', gap, 0.02 * h)
-        if (bLt(d_end, 0.02 * h, max(abs(gap), abs(0.02 * h))) or (bLt(gap, minGap, max(abs(gap), abs(minGap))) and not l.guide and not l.junc)) if use_stable \
-                else (d_end < 0.02 * h or (gap < minGap and not l.guide and not l.junc)):
+        if use_stable:                                              # fork.37:
+            def endDrop(l=l, gap=gap):
+                d_end = _dec('spineRows.endGap', gap, 0.02 * h)
+                return bool(bLt(d_end, 0.02 * h, max(abs(gap), abs(0.02 * h)))
+                            or (bLt(gap, minGap, max(abs(gap), abs(minGap))) and not l.guide and not l.junc))
+            drop_end = _take(ctx, 'e', endDrop)
+        else:
+            d_end = _dec('spineRows.endGap', gap, 0.02 * h)
+            drop_end = d_end < 0.02 * h or (gap < minGap and not l.guide and not l.junc)
+        if drop_end:
             kept.pop()
         else:
             break
@@ -317,8 +492,11 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
     bs = None
     plan = {}
     if bend > 0:                                                    # fork.37: integer loop-count plan under BEND_CAP
-        bs = bendSteps(sp, L, h, [stepAt(L[i]) for i in range(N)], [prioAt(L[i]) for i in range(N)],
-                       [min(1, mult(L[i])) for i in range(N)], bend, BEND_FLOOR, BEND_GRADE)
+        bs_in = (sp, L, h, [stepAt(L[i]) for i in range(N)], [prioAt(L[i]) for i in range(N)],
+                 [min(1, mult(L[i])) for i in range(N)], bend, BEND_FLOOR, BEND_GRADE)
+        bs = bendSteps(*bs_in)
+        if _take(ctx, 'h', lambda: bs is not None) != (bs is not None):   # fork.37: the mirror partner's hit decides
+            bs = bendSteps(*bs_in, force=True) if bs is None else None
         if bs is None:
             ctx._bend_res = 'none'
         else:
@@ -339,11 +517,19 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
                 n1 = int(clamp(bCeil(G1 - min(0.25, dev)) - 1, 0, 1000)) if math.isfinite(G1) else 0
                 n0 = int(clamp(bRound(G0) - 1, 0, 1000)) if math.isfinite(G0) else 0
                 plan[r] = [n1, n0, G1, X, cu]
-            while len(kept) + sum(p[0] for p in plan.values()) > BEND_CAP:
-                c_ = [r for r, p in plan.items() if p[0] > p[1]]
-                if not c_:
-                    break
-                r = bArgLeast(c_, lambda r: plan[r][2] / plan[r][0], tie=lambda r: (-plan[r][0], r)); plan[r][0] -= 1
+            def capped():
+                while len(kept) + sum(p[0] for p in plan.values()) > BEND_CAP:
+                    c_ = [r for r, p in plan.items() if p[0] > p[1]]
+                    if not c_:
+                        break
+                    r = bArgLeast(c_, lambda r: plan[r][2] / plan[r][0], tie=lambda r: (-plan[r][0], r)); plan[r][0] -= 1
+                return tuple((r, p[0]) for r, p in plan.items())
+            counts = _take(ctx, 'p', capped)                        # fork.37: the loop count of every span, taped
+            if [r for r, _ in counts] == list(plan):
+                for r, n_ in counts:
+                    plan[r][0] = n_
+            else:
+                capped()
             if len(kept) + sum(p[0] for p in plan.values()) > BEND_CAP:
                 ctx._bend_res = 'off'
                 bs = None
@@ -375,7 +561,10 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
         # one-to-one with the neighbour — except across a local guide zone of the neighbour (both loops `open`)
         if a.aligned and b.aligned and not (a.open and b.open) and _dec('spineRows.alignedGapG', G, 1.5) < 1.5:
             continue
-        cnt = clamp((bRound(G) if use_stable else js_round(G)) - 1, 0, 1000) if math.isfinite(G) else 0   # safety net against runaway counts
+        if use_stable:                                              # fork.37: taped count
+            cnt = _take(ctx, 'c', lambda G=G: clamp(bRound(G) - 1, 0, 1000) if math.isfinite(G) else 0)
+        else:
+            cnt = clamp(js_round(G) - 1, 0, 1000) if math.isfinite(G) else 0   # safety net against runaway counts
         if math.isfinite(G):
             _dec('spineRows.roundG', G - math.floor(G), 0.5)        # how close the loop count is to flipping
         for q in range(1, cnt + 1):
@@ -419,30 +608,34 @@ def dropSlivers(ctx, rows, Fs, Ps, plen=None, stable=False):
     for _ in range(maxDrop):
         idx = [k for k, v in enumerate(keep) if v]
         if stable:                                                  # fork.37: tolerant comparisons & arg-min on Bend > 0
-            cands = []
-            for j in range(1, len(idx)):
-                for ci in range(len(Fs)):
-                    F = Fs[ci]; u = unit[ci]; a = idx[j - 1]; b = idx[j]
-                    if pri(a) == 3 and pri(b) == 3:
-                        continue                                    # neither may go
-                    g = (F[b] - F[a]) * u
-                    if bGe(g, 0.5 * h, max(abs(g), abs(0.5 * h))):
-                        continue
-                    ref = js_max(js_or(at(og[ci], a), 0), js_or(at(og[ci], b + 1), 0))
-                    if ref <= 1e-9:
-                        continue
-                    gp = (F[a] - F[idx[j - 2]]) * u if j > 1 else 0; gn = (F[idx[j + 1]] - F[b]) * u if j < len(idx) - 1 else 0
-                    ratio = g / ref
-                    if bLt(_dec('dropSlivers.ratio', ratio, 0.35), 0.35, 1.0):
-                        cands.append((ratio, j, gp, gn))
-            best = bArgLeast(cands, lambda x: x[0], tie=lambda x: x[1], s=1.0)
-            if best is None:
+            def pick(idx=idx):
+                cands = []
+                for j in range(1, len(idx)):
+                    for ci in range(len(Fs)):
+                        F = Fs[ci]; u = unit[ci]; a = idx[j - 1]; b = idx[j]
+                        if pri(a) == 3 and pri(b) == 3:
+                            continue                                # neither may go
+                        g = (F[b] - F[a]) * u
+                        if bGe(g, 0.5 * h, max(abs(g), abs(0.5 * h))):
+                            continue
+                        ref = js_max(js_or(at(og[ci], a), 0), js_or(at(og[ci], b + 1), 0))
+                        if ref <= 1e-9:
+                            continue
+                        gp = (F[a] - F[idx[j - 2]]) * u if j > 1 else 0; gn = (F[idx[j + 1]] - F[b]) * u if j < len(idx) - 1 else 0
+                        ratio = g / ref
+                        if bLt(_dec('dropSlivers.ratio', ratio, 0.35), 0.35, 1.0):
+                            cands.append((ratio, j, gp, gn))
+                best = bArgLeast(cands, lambda x: x[0], tie=lambda x: x[1], s=1.0)
+                if best is None:
+                    return -1
+                _, j, gp, gn = best
+                a = idx[j - 1]; b = idx[j]
+                if pri(a) == 3 and pri(b) == 3:
+                    return -1
+                return (a if pri(a) < pri(b) else b) if pri(a) != pri(b) else (a if bLt(gp, gn, max(abs(gp), abs(gn))) else b)
+            drop = _take(ctx, 'd', pick)                            # fork.37: the loop dropped (-1: none), taped
+            if not (0 <= drop < R) or not keep[drop]:
                 break
-            _, j, gp, gn = best
-            a = idx[j - 1]; b = idx[j]
-            if pri(a) == 3 and pri(b) == 3:
-                break
-            drop = (a if pri(a) < pri(b) else b) if pri(a) != pri(b) else (a if bLt(gp, gn, max(abs(gp), abs(gn))) else b)
             keep[drop] = False; _br('dropSlivers.dropped')
         else:
             worst = None; wr = 0.35
@@ -515,12 +708,13 @@ def enforceMaxGap(ctx, rows, Fs, Ps, sp, dev, spans, plen=None, spLen=None, L=No
                 lim = js_max(lim, 1.5)                              # fork.37: bend-spaced gap; guard only for a real hole
             elif bstate == 'none':
                 lim = js_max(lim, 1.15)                             # fork.37: no bend tightening; dev 0 must not split every gap
-        w_dec = _dec('enforceMaxGap.worst', worst, lim)
-        if bGt(w_dec, lim, lim) if bstate is not None else w_dec > lim:
-            if bstate is not None:
-                m = js_min(js_max(bCeil(worst / (1 + dev)), bRound(worst)), 200)   # fork.37: tolerant counts on Bend > 0
-            else:
-                m = js_min(js_max(math.ceil(worst / (1 + dev)), js_round(worst)), 200)   # capped: never runaway
+        if bstate is not None:                                      # fork.37: tolerant, taped count on Bend > 0 (0: no loop put in)
+            m = _take(ctx, 'g', lambda worst=worst, lim=lim: js_min(js_max(bCeil(worst / (1 + dev)), bRound(worst)), 200)
+                      if bGt(_dec('enforceMaxGap.worst', worst, lim), lim, lim) else 0)
+        else:
+            w_dec = _dec('enforceMaxGap.worst', worst, lim)
+            m = js_min(js_max(math.ceil(worst / (1 + dev)), js_round(worst)), 200) if w_dec > lim else 0   # capped: never runaway
+        if m:
             if room is not None:
                 need = m - 1
                 if need > 0:
@@ -1224,6 +1418,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     if trace_ids is not None:
         ctx.DBG['trace'] = set(trace_ids)
     T = {}; locks = []; ctx.MODEL_CHANGED = False; ctx.STALE_CURVES = set(); ctx.BEND_STATE = {}; ctx.BEND_COVERED = set()
+    ctx.BEND_TAPES = {}; ctx.BEND_TAPE = None                     # fork.37: curve id -> (signature, decisions) of its Bend Angle lock
     comps = [cs for cs in ([c for c in (P.items.get(i) for i in ids) if c and len(c.samples) >= 2] for ids in surfaceComponents(P)) if cs]
     keys = [_lock_key(cs) for cs in comps]; keyset = set(keys)
     dirty = None
@@ -1300,6 +1495,59 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         prev_sets = {}                                              # (another instance: an undo, a redo, a file opened — every set counts as new)
     ctx.SHELL_PREV = (prev_sets, {id(L) for L in ctx.locks}) if prev_sets else None   # (shell.reused: the locks of the build before, alive in ctx.locks until the end)
     ctx.SHELL_BUILT = []; ctx.SHELL_REUSED = []; ctx.SHELL_INP = {}
+    def newLock(cs, key):
+        """the lock descriptor of the curves cs (fork.37: a function, so that a cached Bend Angle lock whose mirror
+        partner changed is described anew)"""
+        own = [[s.p for s in c.samples] for c in cs]; lens = [polyLen(o) for o in own]; Lmax = js_max(*lens)
+        # a converted modifier (c.para on every curve, the same anchor count): anchor k of every curve is one cross-section
+        # (port of the `para` branch, hair-modeler.clean.html:2805-2826)
+        # — only while its tube is whole (every curve between two of its walls): a wall taken out and the gap filled by other
+        # locks (Unite's V, a bevel) makes it an open lock like any other; its loops are plane cuts then. Its sections are
+        # twisted a little (the tube follows its curve) — the locks filling the gap only had plane cuts to go on: the twist
+        # landed on them as a zigzag across the diagonal curves, while the same hair with one curve over the gap was even
+        secs = lockSecs(cs) if len(cs) > 1 and all(c.para for c in cs) and _whole(ctx, P, cs) else None; para = secs is not None
+        # a lock from a file without section numbers (numbered by index now): they are written down at once — an anchor put
+        # in later must not turn the others of its curve into ones counted by arc length
+        if para and all(a.sec is None for c in cs for a in c.anchors):
+            byId = {a.id: a for c in cs for a in c.anchors}
+            for aid, s in secs.items():
+                byId[aid].sec = s
+            P.gen += 1; ctx.MODEL_CHANGED = True                    # (anchors changed: the memos keyed on gen go; the caller saves them)
+            _br('buildRowTables.secsWritten')
+        places = None
+        if para:
+            _br('buildRowTables.para')
+            places = []
+            Ps = resampleParallel(cs, NS, secs, places)         # (no extendAlongHost: `!para && …`)
+            ref = Ps[0]
+        else:
+            src = [extendAlongHost(P, c, cs, Lmax - lens[i], byAnchor) or own[i] for i, c in enumerate(cs)]
+            ref = resample(src[0], NS)
+            Ps = []
+            for ci in range(len(cs)):
+                if ci == 0:
+                    Ps.append(ref); continue
+                Pc = resample(src[ci], NS)
+                if _dec('buildRowTables.reverse', (Pc[0].distanceTo(ref[0]) + Pc[NS - 1].distanceTo(ref[NS - 1])) - (Pc[0].distanceTo(ref[NS - 1]) + Pc[NS - 1].distanceTo(ref[0])), 0) > 0:
+                    Pc.reverse(); _br('buildRowTables.reversedCurve')
+                Ps.append(Pc)
+        sp = []
+        for i in range(len(ref)):
+            v = V3()
+            for Pc in Ps:
+                v.add(Pc[i])
+            sp.append(v.divideScalar(len(Ps)))
+        ln = 0; rad = 0
+        for i in range(1, len(sp)):
+            ln += sp[i].distanceTo(sp[i - 1])
+        for i in range(len(sp)):
+            for Pc in Ps:
+                rad = js_max(rad, Pc[i].distanceTo(sp[i]))
+        L = Lock(cs=cs, Ps=Ps, sp=sp, len=ln, rad=rad, topo=None, key=key, para=para, Pidx=[polyIndex(Pc) for Pc in Ps], spIdx=polyIndex(sp),
+                    plen=[polyLen(Pc) for Pc in Ps], spLen=polyLen(sp))
+        L.secs_ = secs; L.places_ = places
+        return L
+
     while True:                                                     # (ours, lot 1.4c: once more when a Proxy shell's set changed — its locks, described anew)
         locks = []
         for ci0, cs in enumerate(comps):
@@ -1310,54 +1558,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             if dirty is not None:
                 for c in cs:
                     ctx.LOCKS_REBUILT.add(c.id)
-            own = [[s.p for s in c.samples] for c in cs]; lens = [polyLen(o) for o in own]; Lmax = js_max(*lens)
-            # a converted modifier (c.para on every curve, the same anchor count): anchor k of every curve is one cross-section
-            # (port of the `para` branch, hair-modeler.clean.html:2805-2826)
-            # — only while its tube is whole (every curve between two of its walls): a wall taken out and the gap filled by other
-            # locks (Unite's V, a bevel) makes it an open lock like any other; its loops are plane cuts then. Its sections are
-            # twisted a little (the tube follows its curve) — the locks filling the gap only had plane cuts to go on: the twist
-            # landed on them as a zigzag across the diagonal curves, while the same hair with one curve over the gap was even
-            secs = lockSecs(cs) if len(cs) > 1 and all(c.para for c in cs) and _whole(ctx, P, cs) else None; para = secs is not None
-            # a lock from a file without section numbers (numbered by index now): they are written down at once — an anchor put
-            # in later must not turn the others of its curve into ones counted by arc length
-            if para and all(a.sec is None for c in cs for a in c.anchors):
-                byId = {a.id: a for c in cs for a in c.anchors}
-                for aid, s in secs.items():
-                    byId[aid].sec = s
-                P.gen += 1; ctx.MODEL_CHANGED = True                    # (anchors changed: the memos keyed on gen go; the caller saves them)
-                _br('buildRowTables.secsWritten')
-            places = None
-            if para:
-                _br('buildRowTables.para')
-                places = []
-                Ps = resampleParallel(cs, NS, secs, places)         # (no extendAlongHost: `!para && …`)
-                ref = Ps[0]
-            else:
-                src = [extendAlongHost(P, c, cs, Lmax - lens[i], byAnchor) or own[i] for i, c in enumerate(cs)]
-                ref = resample(src[0], NS)
-                Ps = []
-                for ci in range(len(cs)):
-                    if ci == 0:
-                        Ps.append(ref); continue
-                    Pc = resample(src[ci], NS)
-                    if _dec('buildRowTables.reverse', (Pc[0].distanceTo(ref[0]) + Pc[NS - 1].distanceTo(ref[NS - 1])) - (Pc[0].distanceTo(ref[NS - 1]) + Pc[NS - 1].distanceTo(ref[0])), 0) > 0:
-                        Pc.reverse(); _br('buildRowTables.reversedCurve')
-                    Ps.append(Pc)
-            sp = []
-            for i in range(len(ref)):
-                v = V3()
-                for Pc in Ps:
-                    v.add(Pc[i])
-                sp.append(v.divideScalar(len(Ps)))
-            ln = 0; rad = 0
-            for i in range(1, len(sp)):
-                ln += sp[i].distanceTo(sp[i - 1])
-            for i in range(len(sp)):
-                for Pc in Ps:
-                    rad = js_max(rad, Pc[i].distanceTo(sp[i]))
-            locks.append(Lock(cs=cs, Ps=Ps, sp=sp, len=ln, rad=rad, topo=None, key=key, para=para, Pidx=[polyIndex(Pc) for Pc in Ps], spIdx=polyIndex(sp),
-                              plen=[polyLen(Pc) for Pc in Ps], spLen=polyLen(sp)))
-            locks[-1].secs_ = secs; locks[-1].places_ = places
+            locks.append(newLock(cs, key))
         # longest locks first; a lock welded to an already built one takes over its loops on the common trunk
         locks.sort(key=lambda L: -L.len)
         # proxy shells: which locks each covers, its carrier (1.0.3, 3697), built with CP = S (the original's CP between two
@@ -1390,6 +1591,51 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         rec['inp'] = ctx.SHELL_INP.get(kid)                         # (what the set read: shell.reused, in the next build)
     ctx.SHELL_SETS = (P, shell_now); ctx.SHELL_PREV = None
     ctx.DBG['shellSets'] = SHS
+    # fork.37: Apply Symmetry's two halves of a Bend Angle lock — the one on the negative side plays the decisions of the
+    # one on the positive side (built first), so both halves get the same sample count, loops and inserted loops
+    bendPair = {}
+    bcand = [L for L in locks if L.para and _lockBend(L) > 0 and not SHS.get(L)]
+    if len(bcand) > 1:
+        def segsOf(L):
+            out = set()
+            for c in L.cs:
+                for k in range(len(c.anchors) - 1):
+                    a, b = c.anchors[k].id, c.anchors[k + 1].id
+                    out.add((a, b) if a < b else (b, a))
+            return out
+        segs = {L.key: segsOf(L) for L in locks}
+        bcand = [L for L in bcand if not any(D is not L and segs[L.key] & segs[D.key] for D in locks)]
+        bendPair = bendPairs(P, locks, bcand) if len(bcand) > 1 else {}
+        if bendPair:
+            byKey = {L.key: L for L in locks}; order = []; placed = set()
+
+            def put(L):
+                order.append(L); placed.add(L.key)
+                for b_, a_ in bendPair.items():
+                    if a_ == L.key and b_ not in placed:
+                        put(byKey[b_])
+            for L in locks:
+                if L.key not in bendPair and L.key not in placed:
+                    put(L)
+            order += [L for L in locks if L.key not in placed]
+            locks = order
+
+    def bendPlayOf(key, sig):
+        """fork.37: the decisions the lock `key` plays: its partner's (in this project, else the one the caller gave,
+        ctx.BEND_PLAY: a Profile modifier's preview) when the signatures fit, else None (it decides on its own)"""
+        if sig is None:
+            return None
+        ak = bendPair.get(key)
+        if ak is not None:
+            ea = ctx.LOCK_CACHE.get(ak)
+            if ea is not None and ea.get('tape') is not None and bendSigFits(P, ea.get('sig'), sig):
+                return ea['tape']
+            return None
+        bp = getattr(ctx, 'BEND_PLAY', None)
+        if bp is not None and bp[1] is not None and bendSigFits(P, bp[0], sig):
+            return bp[1]
+        return None
+
     done = []; loopPts = {}
     ctx.TRUNK_KEY = {}; ctx.TRUNK_LOCKS = done
     ctx.ANCHOR_CURVES = {}
@@ -1398,9 +1644,20 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             ctx.ANCHOR_CURVES.setdefault(a.id, []).append(c)
     ctx.DBG['locks'] = []
     progress = getattr(ctx, 'PROGRESS', None); built_n = 0          # (ours, 4.2c: the caller counts the locks built — the cursor's number)
-    for L in locks:
+    for li in range(len(locks)):
+        L = locks[li]
         if dirty is not None and L.key not in dirty:                # unchanged and linked to nothing that changed: cached
             e = ctx.LOCK_CACHE[L.key]
+            if (L.key in bendPair or e.get('play') is not None) and bendPlayOf(L.key, e.get('sig')) != e.get('play'):
+                L0 = L; L = locks[li] = newLock(L.cs, L.key)        # fork.37: its mirror partner's decisions changed: built again
+                if L0 in SHS:
+                    SHS[L] = SHS.pop(L0)
+                dirty[L.key] = True
+                ctx.LOCK_FP.pop(L.key, None)
+                ctx.LOCKS_REBUILT.update(c.id for c in L.cs)
+                ctx.LOCKS_RESTORED -= {c.id for c in L.cs}
+                e = None
+        if dirty is not None and L.key not in dirty:
             done.append(L)
             for k, q in enumerate(L.allPts):
                 ctx.TRUNK_KEY[q] = f'{len(done)}:{e["rowOf"][k]}'
@@ -1414,6 +1671,9 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             if e.get('bendCovered'):                                # fork.37: keep Even Loops / Proxy Shell cover across cache / history recall
                 for c in L.cs:
                     ctx.BEND_COVERED.add(c.id)
+            if e.get('tape') is not None:
+                for c in L.cs:
+                    ctx.BEND_TAPES[c.id] = (e['sig'], e['tape'])
             continue
         saved_ctx = set_ctx(L.key, None)
         ctx.CP = convOf(P, L.cs[0])                                 # this lock's group settings
@@ -1450,9 +1710,13 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         bendDeg = lock_bend if not weldedAny and not SHS.get(L) else 0.0
         bendState = None
         old_bend = None
+        bsig = bplay = tape = None
         if bendDeg > 0:
+            bsig = bendSig(ctx, L, gRowsL, jRowsL, det, bendDeg)    # fork.37: the decisions of its mirror partner, when it has one
+            bplay = bendPlayOf(L.key, bsig)
+            tape = ctx.BEND_TAPE = BendTape(bplay)
             old_bend = (L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, dict(L.grids), gRowsL, jRowsL, det, ctx.TIPZ)
-            n_ = int(clamp(bCeil(L.len / (0.1 * hL)), NS, 640)) if hL > 0 and math.isfinite(L.len / (0.1 * hL)) else NS
+            n_ = _take(ctx, 'n', lambda: int(clamp(bCeil(L.len / (0.1 * hL)), NS, 640)) if hL > 0 and math.isfinite(L.len / (0.1 * hL)) else NS)
             if n_ > NS:
                 pl_ = []
                 L.Ps = resampleParallel(L.cs, n_, L.secs_, pl_); L.places_ = pl_
@@ -1653,6 +1917,12 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         for i, c in enumerate(L.cs):
             v = RowTable(rows=pts[i], comp=comp); T[c.id] = v; te.append([c.id, v])
         entry = {'L': L, 'T': te, 'rowOf': rowOf, 'dbg': ctx.DBG['locks'][len(ctx.DBG['locks']) - 1]}
+        ctx.BEND_TAPE = None
+        if tape is not None:                                        # fork.37: what it read, decided and played
+            entry['sig'] = bsig; entry['tape'] = tuple(tape.log); entry['play'] = bplay
+            for c in L.cs:
+                ctx.BEND_TAPES[c.id] = (bsig, entry['tape'])
+                c.bendTape_ = ctx.BEND_TAPES[c.id]                  # (read by the preview of a mirrored half still a modifier: tube.bendDecisions' stash)
         if bendState is not None:
             entry['bendState'] = bendState
             for c in L.cs:

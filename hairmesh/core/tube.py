@@ -69,6 +69,7 @@ BEND_SEC_RATIO = 3                                                  # fork.37: m
 SEC_CAP = 160                                                       # fork.37: section budget for bendSections
 _PLAN_CACHE_MAX = 64                                                # fork.37: max cached TubePlan entries
 _PLAN_CACHE = {}                                                    # fork.37: LRU cache keyed by planKey(P, it)
+_DEC_CACHE = {}                                                     # fork.37: bendDecisions keyed by planKey(P, it) (LRU)
 PLAN_STATS = {'computed': 0, 'hits': 0}                             # fork.37: tubePlan cache counters
 _COVER_SHELL_VER = itertools.count(1)                               # fork.37: monotonic version for cover-shell memo entries
 
@@ -583,7 +584,7 @@ def _extrasKey(P, it, c, ex):
     import json
     # fork.32: tilt never changes the frames. Only crowding reads size, only a following curl reads share.
     # fork.37: bend never changes applyExtras (NR is already part of the memo slot).
-    p = {k: v for k, v in it.p.items() if k not in (TA.KEY, SUB.KEY, 'bend')}
+    p = {k: v for k, v in it.p.items() if k not in (TA.KEY, SUB.KEY, 'bend', 'bendShare')}
     sizes = shares = None
     if TA.KEY in it.p:
         thin = any(x.kind == 'curl' and _gt0(x.p.get('thin')) for x in ex)
@@ -1079,7 +1080,15 @@ class TubeMesh:
 
 
 def bendRingCount(P, it, c) -> int:
-    """fork.37: deformation frame count for a Bend Angle modifier (shared by preview wire, colours and Convert)."""
+    """fork.37: deformation frame count for a Bend Angle modifier (shared by preview wire, colours and Convert); a
+    mirrored half takes its partner's (bendDecisions)."""
+    if bendOf(it.p) > 0 and c is not None and len(c.samples) >= 2 and c.arc and len(c.anchors) >= 2 and len(it.profile or []) >= 3:
+        return bendDecisions(P, it, c)[0]
+    return _ownRingCount(P, it, c)
+
+
+def _ownRingCount(P, it, c) -> int:
+    """fork.37: the frame count bendRingCount works out from the modifier's own curve and loop step"""
     step = tubeStep(P, it)
     if not truthy(step) or isinstance(step, bool) or not isinstance(step, (int, float)) or not math.isfinite(step) or step <= 0:
         step = projectStep(P)
@@ -1327,6 +1336,7 @@ class TubePlan:
     state: str
     nr: int
     edge_of: list
+    tape: tuple | None = None                                       # fork.37: (signature, decisions) of its lock's rows (rows.BendTape)
 
 
 def bendSections(cl, fr, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGLES) -> list:
@@ -1622,8 +1632,9 @@ def _shellCovers(P, it, c) -> bool:
     return any(_boxesOverlap(sbox, box) for _k, box, _aids in shells)
 
 
-def planKey(P, it):
-    """fork.37: hashable fingerprint of every input that affects tubePlan(P, it)."""
+def planKey(P, it, share=True):
+    """fork.37: hashable fingerprint of every input that affects tubePlan(P, it) (`share`: with the mirror partners
+    whose decisions it may take, _shareKey)."""
     import json
     from .guides import discRings, guideExcludes, guideOn
     from .model import CONV_KEYS
@@ -1693,7 +1704,7 @@ def planKey(P, it):
             json.dumps(it.profile, default=str), json.dumps(it.profs, default=str),
             TA.knots(c, it.p), SUB.key(it.p), auto_r,
             c_key, ex_key, json.dumps(conv, sort_keys=True, default=str),
-            st_key, s_key, discs_key, ltip_key, even_key, shell_key)
+            st_key, s_key, discs_key, ltip_key, even_key, shell_key, _shareKey(P, it) if share else None)
 
 
 def _strictFs(out):
@@ -1768,10 +1779,12 @@ def _planFs(Q, made, T, fr, cl):
     return _strictFs(out)
 
 
-def _runPlan(P, it, c, conv, use_deg):
-    """fork.37: run _convertTube + settle + buildRowTables in a normalised temporary project Q."""
+def _runPlan(P, it, c, conv, use_deg, dec=None, play=None):
+    """fork.37: run _convertTube + settle + buildRowTables in a normalised temporary project Q. `dec` (nr, fr): the
+    sections of bendDecisions; `play`: the (signature, decisions) of the mirror partner's rows (rows.BendTape)."""
     import copy
     from .guides import discRings, guideExcludes, guideOn
+    from .rowbase import RowBuild
     from .rows import buildRowTables
     from .scene import settle
     memo = {}
@@ -1820,17 +1833,19 @@ def _runPlan(P, it, c, conv, use_deg):
                 Q.anchors[a.id] = a
         Q.items[d.id] = d
     Q.gen += 1
-    made, _msg, info = _convertTube(Q, t2, bend=use_deg, want_info=True)
+    made, _msg, info = _convertTube(Q, t2, bend=use_deg, want_info=True, dec=dec if use_deg > 0 else None)
     if not made:
         return None, None, None, None, None
     settle(Q)
-    ctx = buildRowTables(Q)
+    ctx0 = RowBuild(Q); ctx0.BEND_PLAY = play if use_deg > 0 else None
+    ctx = buildRowTables(Q, ctx=ctx0)
     if ctx.STALE_CURVES:                                        # fork.37: an old Tip item was painted into a mask (tipConvert):
         from .scene import spread_changed                       # build its locks again, as live.row_tables does
         ctx = buildRowTables(Q, changed=sorted(spread_changed(Q, sorted(ctx.STALE_CURVES))), ctx=ctx)
     T = [ctx.T.get(e.id) for e in made] if ctx.T is not None else []
     if not T or any(r is None or not r.rows for r in T) or len({len(r.rows) for r in T}) != 1:
         return None, None, None, None, None
+    info['tape'] = getattr(ctx, 'BEND_TAPES', {}).get(made[0].id)
     return Q, made, info, ctx, T
 
 
@@ -1858,7 +1873,16 @@ def tubePlan(P, it) -> TubePlan | None:
         state = 'off'
         actual_bend = 0.0
     else:
-        Q, made, info, ctx, T = _runPlan(P, it, c, conv, deg)
+        nr_, fr_, src = bendDecisions(P, it, c)                     # fork.37: a mirrored half takes its partner's decisions
+        play = None
+        if src is not None and src[0] == 'live':
+            px = P.items.get(src[1])
+            plan_x = tubePlan(P, px) if px is not None else None
+            play = plan_x.tape if plan_x is not None else None
+        elif src is not None and src[0] == 'stash':
+            e0 = P.items.get(src[1][0])
+            play = getattr(e0, 'bendTape_', None) if e0 is not None else None
+        Q, made, info, ctx, T = _runPlan(P, it, c, conv, deg, dec=(nr_, fr_), play=play)
         if Q is None:
             return None
         state = getattr(ctx, 'BEND_STATE', {}).get(made[0].id)
@@ -1878,7 +1902,8 @@ def tubePlan(P, it) -> TubePlan | None:
     loops = [[T[edge_of[j]].rows[k] for j in range(n)] for k in range(K)]
     faces = _planFaces(Q, surfs, made, edge_of, n, ctx.T)
     fs = _planFs(Q, made, T, fr, info.get('cl'))
-    plan = TubePlan(fs=fs, loops=loops, faces=faces, fr=list(fr), bend=actual_bend, state=state, nr=nr, edge_of=edge_of)
+    plan = TubePlan(fs=fs, loops=loops, faces=faces, fr=list(fr), bend=actual_bend, state=state, nr=nr, edge_of=edge_of,
+                    tape=info.get('tape') if actual_bend > 0 else None)
     _PLAN_CACHE[key] = plan
     while len(_PLAN_CACHE) > _PLAN_CACHE_MAX:
         _PLAN_CACHE.pop(next(iter(_PLAN_CACHE)))
@@ -2078,6 +2103,224 @@ def _bendFr(it, c, anc, fr6, ex, ev, moved, cl):
     return bendSections(cl, q, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGLES)
 
 
+# ---- fork.37: Apply Symmetry's two halves take the same decisions ----
+# A Profile modifier on the negative side of a symmetry plane (x, y or z through S.center) whose curve is the mirror
+# image of another's on the positive side takes that one's frame count and sections (bendDecisions) and, through the
+# preview's rows, its row decisions (rows.BendTape): the two halves always get the same loops. Its own inputs must match
+# the partner's (the same settings, and its rings at those sections the mirror images of the partner's); otherwise it
+# decides on its own. When the partner is converted first, its sections stay in this one's p['bendShare'] (with the
+# edges they made, which must still match).
+
+def _baseFr(c):
+    """the anchors' arc shares and the even grid (6 at least) Convert starts from"""
+    tot = js_or(c.arc[len(c.arc) - 1], 1)
+    fr = [c.arc[min(k * 24, len(c.arc) - 1)] / tot for k in range(len(c.anchors))]
+    anc = fr
+    while len(fr) < 6:
+        nx = [fr[0]]
+        for k in range(1, len(fr)):
+            nx.append((fr[k - 1] + fr[k]) / 2); nx.append(fr[k])
+        fr = nx
+    return fr, anc
+
+
+def _withRef(P, it, c):
+    """it, or (no automatic radius yet) a copy with the one ensureTubeRef gives it on Convert"""
+    if truthy(it.p.get('rRef')) or c is None or len(c.samples) < 2:
+        return it
+    import copy
+    t = copy.copy(it); r = autoTubeRadius(P, c)
+    t.p = {**it.p, 'rRef': r, 'r0': r, 'r1': r, 'r2': r}
+    t.cl = None
+    return t
+
+
+def _ownDecisions(P, it, c):
+    """(frame count, sections) of a Bend Angle conversion from the modifier's own inputs"""
+    t = _withRef(P, it, c)
+    nr = _ownRingCount(P, t, c)
+    fr6, anc = _baseFr(c)
+    ex = [x for x in activeExtras(P, t) if x.kind != 'mask']
+    ev = TA.evaluator(c, t.p)
+    F = _frames(P, t, c, nr, ev)[0]
+    return nr, _bendFr(t, c, anc, fr6, ex, ev, SUB.moved(t.p), [f.p for f in F])
+
+
+def _decInputs(P, it, c):
+    """the settings _bendFr reads besides the geometry (JSON-ready): two halves must have the same"""
+    ex = [x for x in activeExtras(P, it) if x.kind != 'mask']
+    moved = SUB.moved(it.p)
+    step = tubeStep(P, it)
+    return [bool(truthy(it.p.get('collapse'))), it.p.get('tipLen'), bool(c.closed), len(c.anchors), len(it.profile or []),
+            bendOf(it.p), [[x.kind, curlTurns(x) if x.kind == 'curl' else js_or(x.p.get('freq'), 1)] for x in ex],
+            bool(moved), [[r[1], bool(r[2]), bool(r[3]), bool(r[4])] for r in SUB.rows(it.p)] if moved else [],
+            TA.evaluator(c, it.p) is not None, list(_baseFr(c)[1]),
+            step if isinstance(step, (int, float)) and not isinstance(step, bool) else None]
+
+
+def _arcPts(c, k=33):
+    """k points of curve c evenly by arc length"""
+    from bisect import bisect_right
+    S = c.samples; arc = c.arc; tot = arc[-1]; out = []
+    for i in range(k):
+        d = tot * i / (k - 1)
+        j = min(max(bisect_right(arc, d) - 1, 0), len(S) - 2); g = arc[j + 1] - arc[j]
+        out.append(S[j].p.clone().lerp(S[j + 1].p, clamp((d - arc[j]) / g, 0, 1) if g > 0 else 0))
+    return out
+
+
+def _mirrorPair(P, x, cx, it, c):
+    """the axis across which modifier x (positive side) and modifier `it` (negative side) are mirror images, by their
+    curves; else None"""
+    from .rows import mirP, mirSide, shareTol
+    if x is it or cx is None or c is None or cx is c or bendOf(x.p) != bendOf(it.p) or len(x.profile or []) != len(it.profile or []):
+        return None
+    if cx.closed != c.closed or len(cx.anchors) != len(c.anchors) or len(cx.samples) < 2 or len(c.samples) < 2 or not cx.arc or not c.arc:
+        return None
+    tol = shareTol(P, max(cx.arc[-1], c.arc[-1]))
+    pa = [a.pos for a in cx.anchors]; pb = [a.pos for a in c.anchors]
+    for ax in ('x', 'y', 'z'):
+        if mirSide(P, pa, ax, tol) <= 0 or mirSide(P, pb, ax, tol) >= 0:
+            continue
+        if all(mirP(P, p, ax).distanceTo(q) <= tol for p, q in zip(pa, pb)) and \
+                all(mirP(P, p, ax).distanceTo(q) <= tol for p, q in zip(_arcPts(cx), _arcPts(c))):
+            return ax
+    return None
+
+
+def _partners(P, it, c):
+    """[(modifier, its curve, axis)]: the live Bend Angle modifiers whose decisions `it` may take"""
+    if not (bendOf(it.p) > 0) or c is None:
+        return []
+    out = []
+    for x in P.tubes():
+        if x.id == it.id:
+            continue
+        cx = P.items.get(x.src)
+        ax = _mirrorPair(P, x, cx, it, c)
+        if ax is not None:
+            out.append((x, cx, ax))
+    return out
+
+
+def _ringsFit(P, ra, rb, ax, tol):
+    """every section of rb holds the mirror images of the points of ra's, and only those (within tol)"""
+    from .rows import mirP
+    if len(ra) != len(rb):
+        return False
+    for A, B in zip(ra, rb):
+        MA = [mirP(P, p, ax) for p in A]
+        if not MA or not B:
+            return False
+        if any(min(q.distanceTo(p) for p in MA) > tol for q in B) or any(min(q.distanceTo(p) for q in B) > tol for p in MA):
+            return False
+    return True
+
+
+def _stashDecisions(P, it, c, sh):
+    """the sections p['bendShare'] keeps from the partner converted first, when its edges still match"""
+    from .rows import mirSide, nearly, shareTol
+    try:
+        nr = int(sh['nr']); fr = [float(v) for v in sh['fr']]; edges = [P.items.get(i) for i in sh['edges']]; inp = sh['inp']
+    except (KeyError, TypeError, ValueError):
+        return None
+    if len(fr) < 2 or not edges or any(e is None or getattr(e, 'type', None) != 'curve' or len(e.anchors) != len(fr) for e in edges):
+        return None
+    t = _withRef(P, it, c)
+    if not nearly(inp, _decInputs(P, t, c)):
+        return None
+    rb = ringsAt(P, t, c, fr, nr)
+    if len(rb) != len(fr):
+        return None
+    tol = shareTol(P, c.arc[-1])
+    pa = [a.pos for e in edges for a in e.anchors]; pb = [a.pos for a in c.anchors]
+    ra = [[e.anchors[k].pos for e in edges] for k in range(len(fr))]
+    for ax in ('x', 'y', 'z'):
+        if mirSide(P, pa, ax, tol) > 0 and mirSide(P, pb, ax, tol) < 0 and _ringsFit(P, ra, rb, ax, tol):
+            return nr, fr, ('stash', tuple(e.id for e in edges))
+    return None
+
+
+def _decide(P, it, c, seen):
+    from .rows import nearly, shareTol
+    tol = shareTol(P, c.arc[-1])
+    mine = None
+    for x, cx, ax in _partners(P, it, c):
+        if x.id in seen:
+            continue
+        nr, fr, _src = bendDecisions(P, x, cx, seen + (it.id,))
+        t = _withRef(P, it, c); tx = _withRef(P, x, cx)
+        if mine is None:
+            mine = _decInputs(P, t, c)
+        if nearly(_decInputs(P, tx, cx), mine) and _ringsFit(P, ringsAt(P, tx, cx, fr, nr), ringsAt(P, t, c, fr, nr), ax, tol):
+            return nr, list(fr), ('live', x.id)
+    sh = it.p.get('bendShare')
+    if isinstance(sh, dict):
+        got = _stashDecisions(P, it, c, sh)
+        if got is not None:
+            return got
+    nr, fr = _ownDecisions(P, it, c)
+    return nr, fr, None
+
+
+def bendDecisions(P, it, c, seen=()):
+    """(frame count, sections, source) of a Bend Angle conversion of `it`: its mirror partner's (source ('live', its id)
+    or ('stash', the partner's edge ids)) when it is the negative half of an Apply Symmetry pair, else its own (None)"""
+    key = planKey(P, it)
+    got = _DEC_CACHE.get(key)
+    if got is not None:
+        _DEC_CACHE.pop(key); _DEC_CACHE[key] = got
+        return got[0], list(got[1]), got[2]
+    got = _decide(P, it, c, seen)
+    _DEC_CACHE[key] = (got[0], tuple(got[1]), got[2])
+    while len(_DEC_CACHE) > _PLAN_CACHE_MAX:
+        _DEC_CACHE.pop(next(iter(_DEC_CACHE)))
+    return got[0], list(got[1]), got[2]
+
+
+def _shareKey(P, it):
+    """what bendDecisions reads besides `it` itself: the partners' own inputs, the kept partner edges and their rows"""
+    if not (bendOf(it.p) > 0):
+        return None
+    c = P.items.get(it.src)
+    if c is None or len(c.samples) < 2 or not c.arc:
+        return None
+    live = tuple((x.id, ax, planKey(P, x, share=False)) for x, _cx, ax in _partners(P, it, c))
+    st = None
+    sh = it.p.get('bendShare')
+    if isinstance(sh, dict) and isinstance(sh.get('edges'), list):
+        es = []
+        for i in sh['edges']:
+            e = P.items.get(i) if isinstance(i, int) else None
+            if e is None or getattr(e, 'type', None) != 'curve':
+                es.append((i, None)); continue
+            tp = getattr(e, 'bendTape_', None)
+            es.append((i, tuple((repr(a.pos.x), repr(a.pos.y), repr(a.pos.z)) for a in e.anchors), tp[1] if tp else None))
+        st = tuple(es)
+    return live, st
+
+
+def _stashFor(P, it, c, nr, fr, made):
+    """on Convert of `it` (positive half): its sections go to the live negative halves that take its decisions"""
+    from .rows import nearly, shareTol
+    inp = None
+    for y in list(P.tubes()):
+        if y.id == it.id:
+            continue
+        cy = P.items.get(y.src)
+        ax = _mirrorPair(P, it, c, y, cy)
+        if ax is None:
+            continue
+        ty = _withRef(P, y, cy)
+        if inp is None:
+            inp = _decInputs(P, it, c)
+        if not nearly(_decInputs(P, ty, cy), inp) or \
+                not _ringsFit(P, ringsAt(P, it, c, fr, nr), ringsAt(P, ty, cy, fr, nr), ax, shareTol(P, max(c.arc[-1], cy.arc[-1]))):
+            continue
+        y.p = {**y.p, 'bendShare': {'nr': int(nr), 'fr': [float(v) for v in fr], 'edges': [e.id for e in made], 'inp': inp}}
+        y.dirty = True
+
+
 def _convertCovered(P, it, deg) -> bool:
     """fork.37: exact one-off Even Loops / Proxy Shell cover check for real Convert (never mutates P)."""
     if not any(x.type in ('even', 'shell') and x.visible is not False and x.mask is not None
@@ -2124,7 +2367,7 @@ def convertTube(P, it, bend=None):
     return made, msg
 
 
-def _convertTube(P, it, bend=None, want_info=False):
+def _convertTube(P, it, bend=None, want_info=False, dec=None):
     c = P.items.get(it.src)
     if c is None or len(c.samples) < 2 or c.arc is None:           # (!c.arc: an empty array is truthy in JS)
         return None, 'The source curve is missing', None
@@ -2163,10 +2406,11 @@ def _convertTube(P, it, bend=None, want_info=False):
 
     cl = None; nr_used = CONVERT_NR
     if deg > 0:                                                     # fork.37: required sections first, optional within SEC_CAP, bendSections, exact rings
-        nrB = bendRingCount(P, it, c)
+        if dec is None:
+            dec = bendDecisions(P, it, c)                           # (a mirrored half: its partner's ring count and sections)
+        nrB = dec[0]; fr = list(dec[1])
         F = _frames(P, it, c, nrB, ev)[0]
         cl = [f.p for f in F]
-        fr = _bendFr(it, c, anc, fr, ex, ev, moved, cl)
         exact = True
         rings = ringsAt(P, it, c, fr, nrB)
         NR = len(rings)
@@ -2327,6 +2571,8 @@ def _convertTube(P, it, bend=None, want_info=False):
             s.p['bulge'] = 0
             if want_info:
                 surfs.append(s)
+    if deg > 0:
+        _stashFor(P, it, c, nrB, fr, made)                          # fork.37: the mirrored half still a modifier keeps these sections
     deleteItem(P, it.id); deleteItem(P, c.id)
     P.gen += 1; P.rev += 1
     glued = any(any(any(i != j and a in y.anchors and a is not tip for i, y in enumerate(made)) for a in x.anchors) for j, x in enumerate(made))
