@@ -346,6 +346,144 @@ def test():
         check('Mirror moves the unselected partner', delta.length() > 1e-9 and tip(partner).sub(q).distanceTo(delta) < 1e-9
               and geometry(state()[1])[0] == before[0] and selection() == sel, delta)
         bp.brush_mirror = False
+        bp.brush_radius = 170
+
+        # (a) Focus lost mid-drag: the stroke is kept as one undo step and the session ends.
+        root, P = state()
+        commit(root, P, items=[ids[2]])
+        yield from redraw()
+        x, y = pixel(P.items[ids[2]].anchors[1].pos)
+        before = geometry(P)
+        pushes.clear()
+        yield from keys(x, y, True)
+        ev('LEFTMOUSE', 'PRESS', x, y, **CS)
+        yield from wait()
+        for j in (1, 2, 3):
+            ev('MOUSEMOVE', 'NOTHING', x + 8*j, y + 3*j, **CS)
+            yield from wait()
+        ev('WINDOW_DEACTIVATE', 'PRESS', x + 24, y + 9, **CS)
+        yield from wait(6)
+        after = geometry(state()[1])
+        check('Focus loss mid-drag ends the session, one undo step', brush.STATE['op'] is None and pushes == [HANDLE]
+              and moved(before, after) and moved(before, after) <= selected and before[0] == after[0], (pushes, brush.STATE['op']))
+        ev('LEFTMOUSE', 'RELEASE', x + 24, y + 9)
+        yield from keys(x + 24, y + 9, False)
+        yield from wait()
+        check('Late release and keys change nothing', geometry(state()[1]) == after and brush.STATE['op'] is None
+              and pushes == [HANDLE], pushes)
+        yield from ctrl_z(x, y)
+        check('One Ctrl+Z restores the focus-loss stroke', geometry(state()[1]) == before, selection())
+
+        # (b) A lost release, keys up, then a plain LMB press: the stroke is closed and Select gets the press.
+        pushes.clear()
+        yield from keys(x, y, True)
+        ev('LEFTMOUSE', 'PRESS', x, y, **CS)
+        yield from wait()
+        ev('MOUSEMOVE', 'NOTHING', x + 14, y + 5, **CS)
+        yield from wait()
+        yield from keys(x + 14, y + 5, False)
+        stroked = geometry(state()[1])
+        op = brush.running('ANCHOR')
+        check('Stroke outlives the keys', op is not None and op.temporary and op.stroke is not None
+              and moved(before, stroked), op)
+        ev('LEFTMOUSE', 'PRESS', x + 14, y + 5)
+        yield from wait(6)
+        check('Plain press after a lost release closes the stroke and the session', brush.STATE['op'] is None
+              and pushes == [HANDLE] and geometry(state()[1]) == stroked, (pushes, brush.STATE['op']))
+        ev('LEFTMOUSE', 'RELEASE', x + 14, y + 5)
+        yield from wait(6)
+        check('The press is not a stroke of anchors', brush.STATE['op'] is None and geometry(state()[1])[0] == before[0]
+              and pushes == [HANDLE], pushes)
+        yield from ctrl_z(x, y)
+
+        # (c) Walls only, anchors only.
+        root, P = state()
+        walls = m('core.walls')
+        wall = walls.makeSurface(P, P.items[ids[1]], P.items[ids[2]])
+        P.gen += 1
+        commit(root, P, items=[wall.id])
+        yield from redraw()
+        wall_anchors = {a.id for k in (1, 2) for a in P.items[ids[k]].anchors}
+        before = geometry(state()[1]); pushes.clear()
+        yield from keys(x, y, True)
+        yield from drag(x, y, 18, 6)
+        after = geometry(state()[1])
+        got = moved(before, after)
+        check('Wall only: the two curves of the wall move', got and got <= wall_anchors and before[0] == after[0]
+              and pushes == [HANDLE], (got, pushes))
+        yield from ctrl_z(x, y)
+        root, P = state()
+        commit(root, P, items=[], anchors=[aid])
+        yield from redraw()
+        before = geometry(state()[1]); pushes.clear()
+        yield from keys(x, y, True)
+        yield from drag(x, y, -18, 6)
+        after = geometry(state()[1])
+        got = moved(before, after)
+        check('Anchor only: only its handles move', got and got <= {aid} and before[0] == after[0] and pushes == [HANDLE], (got, pushes))
+        yield from ctrl_z(x, y)
+
+        # (d) A group alone gives no anchors: Ctrl+Shift + drag paints the selection as before.
+        root, P = state()
+        group_id = P.parentOf(P.items[ids[0]]).id
+        commit(root, P, items=[group_id])
+        yield from redraw()
+        before = geometry(state()[1])
+        left = pixel(P.items[ids[0]].anchors[1].pos)[0] - 30
+        right = pixel(P.items[ids[-1]].anchors[1].pos)[0] + 30
+        row = (y + pixel(P.items[ids[2]].anchors[2].pos)[1]) / 2
+        ev('MOUSEMOVE', 'NOTHING', left, row)
+        yield from wait()
+        yield from keys(left, row, True)
+        check('Group only starts no session', brush.STATE['op'] is None, brush.STATE['op'])
+        ev('LEFTMOUSE', 'PRESS', left, row, **CS)
+        yield from wait()
+        ev('MOUSEMOVE', 'NOTHING', right, row, **CS)
+        yield from wait()
+        ev('LEFTMOUSE', 'RELEASE', right, row, **CS)
+        yield from wait()
+        yield from keys(right, row, False)
+        painted = select.load(bpy.context.scene.hairmesh).items
+        check('Group only: Ctrl+Shift drag paints the selection', set(ids) <= set(painted) and geometry(state()[1]) == before
+              and brush.STATE['op'] is None, painted)
+
+        # (e) Shift alone is Select's own click, with anchors given by the selection.
+        root, P = state()
+        commit(root, P, items=[ids[2]])
+        yield from redraw()
+        before = geometry(state()[1]); sel = selection()
+        ev('MOUSEMOVE', 'NOTHING', nx, ny)
+        yield from wait()
+        ev('LEFT_SHIFT', 'PRESS', nx, ny, shift=True)
+        yield from wait(4)
+        check('Shift alone starts no session', brush.STATE['op'] is None, brush.STATE['op'])
+        ev('LEFTMOUSE', 'PRESS', nx, ny, shift=True)
+        yield from wait()
+        ev('LEFTMOUSE', 'RELEASE', nx, ny, shift=True)
+        yield from wait(6)
+        ev('LEFT_SHIFT', 'RELEASE', nx, ny)
+        yield from wait()
+        now = select.load(bpy.context.scene.hairmesh)
+        check('Shift click selects as before, no handle edit', brush.STATE['op'] is None and geometry(state()[1]) == before
+              and selection() != sel and (P.items[ids[1]].anchors[1].id in now.anchors or ids[1] in now.items), (selection(), now.items, now.anchors))
+
+        # (f) Ctrl+Shift held, then a keymap shortcut (Ctrl+Shift+H, Isolate Group): the session ends, the key goes on.
+        root, P = state()
+        commit(root, P, items=[ids[2]])
+        yield from redraw()
+        iso = state()[1].iso
+        yield from keys(x, y, True)
+        check('Preview before Ctrl+Shift+H', brush.running('ANCHOR') is not None, brush.STATE['op'])
+        press('H', x, y, **CS)
+        yield from redraw(14)
+        iso2 = state()[1].iso
+        check('Ctrl+Shift+H ends the session and reaches Isolate Group', brush.STATE['op'] is None and iso2 is not iso, (iso, iso2))
+        yield from keys(x, y, False)
+        yield from keys(x, y, True)
+        press('H', x, y, **CS)
+        yield from redraw(14)
+        yield from keys(x, y, False)
+        check('Isolate Group toggled back', state()[1].iso is iso or state()[1].iso == iso, state()[1].iso)
 
     yield from redraw()
     modals = [o.bl_idname for w in bpy.context.window_manager.windows for o in w.modal_operators

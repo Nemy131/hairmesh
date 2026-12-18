@@ -12,6 +12,7 @@ These changes build on fork.32 and were checked only in Blender 5.3.0.
   the edit. Each drag is one **HairMesh Handle Brush** undo step. Select and the selection order stay the same.
 - A click without a drag changes nothing and adds no undo step. With no anchors in the selection,
   **Ctrl+Shift + LMB drag** still paints the selection. **Ctrl** alone and **Shift** alone work as before.
+- With a selection that gives anchors, Ctrl+Shift + click / drag is now this handle brush, so use **Ctrl** alone (without Shift) for what Ctrl + click did before: detaching welded anchors, sliding connected anchors, adding or removing a NURBS disc in the Groups list, and painting the selection.
 
 ## 1.2.0+fork.32 (unofficial fork, github.com/Nemy131/hairmesh)
 

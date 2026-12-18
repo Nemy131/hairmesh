@@ -517,7 +517,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
         if paints_meshes(self.kind):                                # (the ribbons' colours: the overlay alone, live.rib_colors)
             _colors_on(self, context)
         ensure_handlers()
-        if self.kind == 'ANCHOR':
+        if self.kind == 'ANCHOR' and not self.temporary:
             gc.collect()                                            # (here, with nothing waiting: Python's full collection of a model just read took ~50 ms from the first move of a first stroke)
         try:
             self._warm(context)
@@ -646,6 +646,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
                     return self._end(context) | {'PASS_THROUGH'}
             elif event.type == pointer.DEACTIVATE and self.stroke is not None:
                 self._end_stroke(context)                           # (focus lost mid-drag: kept as Esc keeps it)
+                return self._end(context) | {'PASS_THROUGH'}
+            elif (self.stroke is not None and event.type == 'LEFTMOUSE' and event.value in {'PRESS', 'DOUBLE_CLICK'}
+                  and not BR.selectHandleKeys(event.shift, event.ctrl, event.alt, event.oskey)):
+                self._end_stroke(context)                           # (the release was lost and the keys are up: a press of another kind is Select's)
                 return self._end(context) | {'PASS_THROUGH'}
         if self.kind == 'ANCHOR' and pointer.shows('brush'):        # (fork.28; a modal with its own circle above: its header stays)
             held = event.type != pointer.DEACTIVATE and event.shift and event.ctrl and not event.alt and not event.oskey

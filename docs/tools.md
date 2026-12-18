@@ -78,6 +78,7 @@ For picking and moving anchors, curves, walls, guides, crowns and converted mesh
   anchors or a NURBS disc (fork.34). **LMB drag** moves only the selected handle tips under the circle.
   Anchors stay put. The brush uses Radius, Hardness, Mode and Mirror and ignores **Affect** without changing it.
   If the selection gives no anchors, **Ctrl+Shift + LMB drag** paints the selection as **Ctrl + LMB drag** does.
+  With a selection that gives anchors, Ctrl+Shift + click / drag is now this handle brush, so use **Ctrl** alone (without Shift) for what Ctrl + click did before: detaching welded anchors, sliding connected anchors, adding or removing a NURBS disc in the Groups list, and painting the selection.
 - *(Unofficial fork)* **Drag a handle dot** of a selected anchor to edit its Bezier handle. Each selected anchor
   (up to 100) shows a line and a dot towards each neighbouring anchor: white while automatic, orange once edited.
   The handle on the other side stays on one line with the dragged one, keeping its length (3ds Max's Bezier); hold
