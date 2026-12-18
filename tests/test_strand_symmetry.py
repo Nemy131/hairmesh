@@ -147,6 +147,32 @@ class Apply(unittest.TestCase):
                     for i, p in at0.items():
                         self.assertLess(mirrorPt(P, p, axis).distanceTo(s1.at[i]), TOL)
 
+    def test_start_normal_with_more_rings(self):
+        # An Extra raises the ring count, and with it the first tangent: the sign follows the frames that are used.
+        import tube_baseline
+        from hairmesh.core.vec3 import V3
+        tube_baseline.SHAPES['flip'] = [(1, 0, 0), (1.0036, 0.001, 0), (1.0036, 1, 0)]
+        try:
+            P, c, t = lock('flip', extras=(('noise', {'freq': 11, 'amp': 0}, False),))
+        finally:
+            del tube_baseline.SHAPES['flip']
+        ctr = P.S.center
+        for a in c.anchors:
+            a.pos.add(V3(ctr.x, ctr.y, ctr.z))
+        c.dirty = True
+        curves.rebuild_dirty(P)
+        self.assertGreater(len(tube.editFrames(P, t, c)), tube.TUBE_NR)
+        edited(P, t, 4, {2: (0.1, 0.0, 0.0)})
+        at0 = {i: p.clone() for i, p in tube.strand(P, t, c).at.items()}
+        g = P.groups()[0]
+        g.sym = {'on': True, 'axis': 'y'}
+        symmetry.applySymmetry(P, g)
+        curves.rebuild_dirty(P)
+        n = next(x for x in P.tubes() if x.name == t.name + ' mirror')
+        s1 = tube.strand(P, n, P.items[n.src])
+        for i, p in at0.items():
+            self.assertLess(mirrorPt(P, p, 'y').distanceTo(s1.at[i]), TOL)
+
     def test_off_and_unreadable(self):
         P, c, t = lock('bend', extras=CASES['curl'])
         edited(P, t, off=True)

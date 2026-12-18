@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -255,6 +256,30 @@ def drag_history(f):
     check('One undo restores strand', snapshot(f) == before and snapshot(f, True)[1] == before[1])
     yield from redo()
     check('Redo restores drag', snapshot(f) == after and snapshot(f, True)[1] == after[1])
+    # fork.36: dragging away until the live preview rebuilds, then returning to the press point and releasing immediately.
+    cur_snap, cur_mem = snapshot(f), snapshot(f, True)
+    cur_centers = centers(f)
+    p0 = xy(f, sid)
+    q0 = p0 + Vector((round(35 * ui()), 0))
+    yield from move(p0)
+    ev('LEFTMOUSE', 'PRESS', *p0)
+    yield from wait()
+    yield from move(q0)
+    deadline = time.monotonic() + 0.35
+    yield from redraw(8)
+    while time.monotonic() < deadline:
+        yield from wait(1)
+    yield from redraw(4)
+    mid_centers = centers(f)
+    mid_err = max((a - b).length for a, b in zip(cur_centers, mid_centers))
+    check('Back-in-place drag builds an intermediate live preview', mid_err > 1e-4, mid_err)
+    ev('MOUSEMOVE', 'NOTHING', *p0)
+    ev('LEFTMOUSE', 'RELEASE', *p0)
+    yield from redraw()
+    end_err = max((a - b).length for a, b in zip(cur_centers, centers(f)))
+    check('Back-in-place release redraws the live mesh at the start',
+          end_err < 1e-6 and snapshot(f) == cur_snap and snapshot(f, True) == cur_mem,
+          (end_err, snapshot(f) == cur_snap, snapshot(f, True) == cur_mem))
 
 
 def selection_cases(f):

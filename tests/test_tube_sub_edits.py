@@ -245,6 +245,39 @@ class SubCurveEdits(unittest.TestCase):
             self.assertAlmostEqual(by_id[aid][1], 1.0 - s, places=7)
             self.assertLess(st.at[aid].distanceTo(old_places[aid]), 1e-7)
 
+    def test_reverse_reprojected_offset_above_input_limit(self):
+        # fork.36 [M10]: a valid <=1e6 offset can exceed 1e6 in one component after reprojection; rows still read it.
+        P, c, t = lock('two')
+        t.p = SUB.placed(SUB.made(P, t, 2), {1: (1e6, 1e6, 1e6)})
+        curves.rebuild_dirty(P)
+        old_cap = SUB.capture(P, t)
+        old_vecs = {aid: v for aid, _s, v in old_cap.rows}
+        old_shares = {aid: s for aid, s, _v in old_cap.rows}
+
+        edit.reverseCurves(P, [c])
+        curves.rebuild_dirty(P)
+        after = SUB.rows(t.p)
+        self.assertEqual(len(after), 2)
+        by_id = {r[0]: r for r in after}
+        self.assertIn(1, by_id)
+        self.assertAlmostEqual(by_id[1][1], 1.0 - old_shares[1], places=9)
+        self.assertTrue(any(abs(x) > 1e6 for x in by_id[1][2:]))
+        self.assertEqual(after[-1][1], 1.0)
+        self.assertEqual(after[-1][2:], ZERO)
+        new_vecs = {aid: v for aid, _s, v in SUB.capture(P, t).rows}
+        self.assertLess(new_vecs[1].distanceTo(old_vecs[1]), 1e-7 * old_vecs[1].length())
+        self.assertEqual(new_vecs[after[-1][0]].length(), 0.0)
+
+        # Even a row at the read limit (1e12) stays readable after remap.
+        Q, cq, tq = lock('two')
+        tq.p = {**tq.p, 'sub': {'v': 1, 'a': [[1, 0.5, 1e12, 1e12, 1e12], [2, 1.0, 0.0, 0.0, 0.0]]}}
+        curves.rebuild_dirty(Q)
+        edit.reverseCurves(Q, [cq])
+        curves.rebuild_dirty(Q)
+        q_rows = SUB.rows(tq.p)
+        self.assertEqual(len(q_rows), 2)
+        self.assertTrue(all(all(math.isfinite(x) and abs(x) <= 1e12 for x in r[2:]) for r in q_rows))
+
     def test_reverse_twice_with_curl(self):
         for tip_zero in (True, False):
             with self.subTest(tip_zero=tip_zero):
@@ -548,6 +581,23 @@ class SubCurveEdits(unittest.TestCase):
             out = SUB.scaled(raw, 2.0)
             self.assertEqual(out, before)
             self.assertEqual(raw, before)
+
+    def test_scaled_above_input_limit_no_partial(self):
+        # fork.36 [M10]: SUB.scaled checks the read limit (1e12), not the 1e6 input limit, and never scales partially.
+        p = {'sub': {'v': 1, 'a': [[1, 0.5, 600000, 1, 0], [2, 1.0, 10, 0, 0]]}}
+        before = copy.deepcopy(p)
+        out = SUB.scaled(p, 2)
+        self.assertEqual(p, before)
+        self.assertIsNot(out, p)
+        self.assertEqual(out['sub']['a'][0], [1, 0.5, 1200000.0, 2.0, 0.0])
+        self.assertEqual(SUB.rows(out), ((1, 0.5, 1200000.0, 2.0, 0.0), (2, 1.0, 20.0, 0.0, 0.0)))
+
+        # Exceeding the read limit leaves all rows untouched (no partial scaling).
+        near_max = {'sub': {'v': 1, 'a': [[1, 0.5, 10, 0, 0], [2, 1.0, 6e11, 1, 0]]}}
+        before_nm = copy.deepcopy(near_max)
+        out_nm = SUB.scaled(near_max, 2)
+        self.assertEqual(out_nm, before_nm)
+        self.assertEqual(near_max, before_nm)
 
     def test_shares_kept_on_other_edits(self):
         P, c, t = with_sub('bend')
