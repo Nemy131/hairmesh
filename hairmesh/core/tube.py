@@ -1376,13 +1376,24 @@ def convertTube(P, it):
         knots = [0.0] + [r[1] for r in rows]
         if knots[-1] != 1:
             knots.append(1.0)
-        # Keep anc over sub knots within 1e-9: TA.sections only evaluates ev(t), and anc matches TA.evaluator's exact knots.
+        # Keep anc over sub knots within 1e-9 when the evaluated rings match: TA.sections only evaluates ev(t), and anc matches TA.evaluator's exact knots.
         tol = 1e-9
+        eps = 1e-9 * max(1, P.S.scale)
         must = []
+        merged = False
 
         def add_must(t):
-            if all(abs(t - u) >= tol for u in must):
-                must.append(t)
+            nonlocal merged
+            if t in must:
+                return
+            near = [u for u in must if abs(t - u) < tol]
+            if near:
+                rs = ringsAt(P, it, c, [t, *near], CONVERT_NR)
+                rt = rs[0]
+                if any(max(p.distanceTo(q) for p, q in zip(rt, ru)) <= eps for ru in rs[1:]):
+                    merged = True
+                    return
+            must.append(t)
 
         for t in fr:
             if t in (0, 1):
@@ -1397,35 +1408,39 @@ def convertTube(P, it):
                     for u in ((t + knots[k + 1]) / 2, knots[k + 1]):
                         add_must(u)
         must.sort()
-        gap = max(tol, (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0)
-        pool = []
-        for t in sorted(fr):
-            if all(abs(t - u) >= gap for u in must) and (not pool or t - pool[-1] >= tol):
-                pool.append(t)
+        gap = (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0
         room = 160 - len(must)
-        if len(pool) > max(0, room):
-            if room <= 0:
-                fr = must
+        if not merged:
+            pool = [t for t in fr if all(abs(t - u) >= gap for u in must)]
+        if merged or len(pool) > max(0, room):
+            gap = max(tol, gap)
+            pool = []
+            for t in sorted(fr):
+                if all(abs(t - u) >= gap for u in must) and (not pool or t - pool[-1] >= tol):
+                    pool.append(t)
+            if len(pool) > max(0, room):
+                if room <= 0:
+                    fr = must
+                else:
+                    spans = []
+                    j = 0
+                    for a, b in zip(must, must[1:]):
+                        while j < len(pool) and pool[j] <= a:
+                            j += 1
+                        start = j
+                        while j < len(pool) and pool[j] < b:
+                            j += 1
+                        if j > start:
+                            spans.append([b - a, pool[start:j], 0])
+                    for _ in range(room):
+                        best = max((s for s in spans if s[2] < len(s[1])), key=lambda s: s[0] / (s[2] + 1), default=None)
+                        if best is None:
+                            break
+                        best[2] += 1
+                    picked = [pts[((2 * i + 1) * len(pts)) // (2 * cnt)] for _, pts, cnt in spans if cnt for i in range(cnt)]
+                    fr = sorted((*must, *picked))
             else:
-                spans = []
-                j = 0
-                for a, b in zip(must, must[1:]):
-                    while j < len(pool) and pool[j] <= a:
-                        j += 1
-                    start = j
-                    while j < len(pool) and pool[j] < b:
-                        j += 1
-                    if j > start:
-                        spans.append([b - a, pool[start:j], 0])
-                for _ in range(room):
-                    best = max((s for s in spans if s[2] < len(s[1])), key=lambda s: s[0] / (s[2] + 1), default=None)
-                    if best is None:
-                        break
-                    best[2] += 1
-                picked = [pts[((2 * i + 1) * len(pts)) // (2 * cnt)] for _, pts, cnt in spans if cnt for i in range(cnt)]
-                fr = sorted((*must, *picked))
-        else:
-            fr = sorted((*must, *pool))
+                fr = sorted((*must, *pool))
         fr = TA.sections(fr, must, ev if ev is not None else (lambda t: TA.DEFAULT), cap=160)
     elif ev is not None:
         fr = TA.sections(fr, anc, ev)
