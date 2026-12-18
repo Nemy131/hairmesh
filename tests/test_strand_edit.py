@@ -200,6 +200,27 @@ class StrandEdit(unittest.TestCase):
         self.assertIsNone(SE.still('translate', 1))
         self.assertIsNone(SE.still('rotate', 2))
 
+    def test_zero_and_tiny_move_not_moved(self):
+        # fork.36: zero move and <= 1e-12 offset noise leave moved False and t.p == p0; larger moves set moved True.
+        self.t.p = SUB.placed(self.t.p, {self.ids[0]: (0.05, -0.02, 0.01)})
+        e = SE.for_selection(self.P, self.sel)
+        e.move((0, 0, 0))
+        self.assertFalse(e.moved)
+        self.assertIs(self.t.p, e.p0)
+
+        rows0 = {r[0]: r[2:] for r in SUB.rows(e.p0)}
+        sid = self.ids[0]
+        dn, db, dt = rows0[sid]
+        zero = next(r[0] for r in SUB.rows(e.p0) if r[2:] == (0.0, 0.0, 0.0))
+        # (placed keeps 9 significant digits: noise on a zero offset, as a move by (0, 0, 0) leaves, survives it)
+        e._set({zero: (2e-17, -3e-17, 5e-13)})
+        self.assertFalse(e.moved)
+        self.assertIs(self.t.p, e.p0)
+
+        e._set({sid: (dn + 1e-6, db, dt)})
+        self.assertTrue(e.moved)
+        self.assertIsNot(self.t.p, e.p0)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

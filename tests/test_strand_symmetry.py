@@ -107,6 +107,46 @@ class Apply(unittest.TestCase):
                 n = self.mirrored(P, t, axis)
                 self.assertEqual(n.src, c.id)
 
+    def test_start_normal_on_a_fixed_axis(self):
+        # The start normal of these roots is a fixed axis, not the direction out from the model's vertical axis; the
+        # mirror that turns that axis needs the sign on n, not on b (without it the copy sits 0.06 to 0.2 away).
+        from hairmesh.core.vec3 import V3
+        roots = {
+            'out along x': [(1, 0, 0), (2, 0, 0)],
+            'out along z': [(0, 0, 1), (0, 0, 2)],
+            'out, diagonal': [(1, 0, 1), (2, 0, 2)],
+            'out, then down': [(1, 0, 0), (2, -0.8, 0)],
+            'down beside the axis': [(1, 1, 0), (1, -1, 0)],
+            'up on the axis': [(0, 0, 0), (0, 1, 0)],
+            'down on the axis': [(0, 1, 0), (0, -1, 0)],
+            'from the axis, leaning out': [(0, 1, 0), (0.6, 0, 0.2)],
+        }
+        for name, pts in roots.items():
+            for axis in 'xyz':
+                with self.subTest(root=name, axis=axis):
+                    P, c, t = lock('two')
+                    ctr = P.S.center
+                    for a, q in zip(c.anchors, pts):
+                        a.pos.copy(V3(ctr.x + q[0], ctr.y + q[1], ctr.z + q[2]))
+                    c.dirty = True
+                    curves.rebuild_dirty(P)
+                    edited(P, t, 4, {2: (0.1, 0.0, 0.0), 3: (0.0, 0.07, 0.02)})
+                    s0 = tube.strand(P, t, c); line0 = [p.clone() for p in s0.line]
+                    at0 = {i: p.clone() for i, p in s0.at.items()}
+                    g = P.groups()[0]
+                    g.sym = {'on': True, 'axis': axis}
+                    symmetry.applySymmetry(P, g)
+                    curves.rebuild_dirty(P)
+                    n = next(x for x in P.tubes() if x.name == t.name + ' mirror')
+                    s1 = tube.strand(P, n, P.items[n.src])
+                    # The centre line and the anchors: the profile's own turn in such a copy is not the strand curve's.
+                    self.assertEqual(len(s1.line), len(line0))
+                    for p, q in zip(line0, s1.line):
+                        self.assertLess(mirrorPt(P, p, axis).distanceTo(q), TOL)
+                    self.assertEqual(set(s1.at), set(at0))
+                    for i, p in at0.items():
+                        self.assertLess(mirrorPt(P, p, axis).distanceTo(s1.at[i]), TOL)
+
     def test_off_and_unreadable(self):
         P, c, t = lock('bend', extras=CASES['curl'])
         edited(P, t, off=True)

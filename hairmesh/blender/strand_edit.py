@@ -52,6 +52,18 @@ def _quat_from_basis(x, y, z):
     return q.normalize()
 
 
+def _rows_moved(before, after, eps=1e-12):
+    # fork.36: ignore floating-point noise from round-tripping through world/frame coords
+    if len(before) != len(after):
+        return True
+    for r0, r1 in zip(before, after):
+        if r0[0] != r1[0] or r0[1] != r1[1]:
+            return True
+        if max(abs(a - b) for a, b in zip(r0[2:], r1[2:])) > eps:
+            return True
+    return False
+
+
 class Edit:
     # fork.36: keep the press independent of the memoised strand and of every preview.
     def __init__(self, P, t, c, ids):
@@ -105,10 +117,11 @@ class Edit:
         self.apply(Mat4().makeTranslation(delta.x, delta.y, delta.z))
 
     def _set(self, vals):
-        self.t.p = SUB.placed(self.p0, vals)
+        p = SUB.placed(self.p0, vals)
+        self.moved = _rows_moved(SUB.rows(self.p0), SUB.rows(p))    # fork.36: ignore <= 1e-12 round-trip noise
+        self.t.p = p if self.moved else self.p0
         self.t.dirty = True
         self.P.rev += 1
-        self.moved = SUB.rows(self.t.p) != SUB.rows(self.p0)
 
     def restore(self):
         self.t.p = self.p0

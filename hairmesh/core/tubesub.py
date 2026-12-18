@@ -10,6 +10,9 @@ from .vec3 import V3
 KEY = 'sub'
 GAP = 0.02
 CAP = 48
+_GAPTOL = GAP - 1e-9
+_ID_MAX = (1 << 31) - 1
+_OFF_MAX = 1e6
 _ZERO = (0.0, 0.0, 0.0)
 
 
@@ -21,7 +24,10 @@ def _finite(x):
 
 
 def _row(r):
-    return isinstance(r, (list, tuple)) and len(r) == 5 and type(r[0]) is int and all(_finite(x) for x in r[1:]) and 0 < r[1] <= 1
+    return (isinstance(r, (list, tuple)) and len(r) == 5
+            and type(r[0]) is int and 1 <= r[0] <= _ID_MAX
+            and _finite(r[1]) and 0 < r[1] <= 1
+            and all(_finite(x) and abs(x) <= _OFF_MAX for x in r[2:]))
 
 
 def _read(p):
@@ -146,8 +152,15 @@ def made(P, t, count=None):
     return out
 
 
-def _next(R):
-    return max([0] + [r[0] for r in R]) + 1
+def _next(R, need=1):
+    hi = max((r[0] for r in R), default=0)
+    if hi + need <= _ID_MAX:
+        return hi + 1
+    used = {r[0] for r in R}
+    aid = 1
+    while any(aid + k in used for k in range(need)):
+        aid += 1
+    return aid
 
 
 def _rounded(d):
@@ -159,17 +172,17 @@ def resampled(p, count, closed):
     if not data:
         return p
     count = max(1, min(CAP, int(count)))
-    f = _interp(data[0], closed); first = _next(data[0])
+    f = _interp(data[0], closed); first = _next(data[0], count)
     shares = (i / count for i in range(1, count + 1))
     return _write(p, ((aid, t, *_rounded(f(t))) for aid, t in enumerate(shares, first)))
 
 
 def inserted(p, share, closed):
     data = _read(p)
-    if not data or not _finite(share) or not GAP <= share <= 1:
+    if not data or not _finite(share) or not _GAPTOL <= share <= 1:
         return p, None
     R = data[0]
-    if len(R) >= CAP or any(abs(share - r[1]) < GAP for r in R):
+    if len(R) >= CAP or any(abs(share - r[1]) < _GAPTOL for r in R):
         return p, None
     aid = _next(R); d = _interp(R, closed)(share)
     return _write(p, sorted((*R, (aid, float(share), *_rounded(d))), key=lambda r: r[1])), aid
@@ -191,7 +204,7 @@ def placed(p, offsets):
     out = []
     for r in data[0]:
         d = offsets.get(r[0])
-        if isinstance(d, (list, tuple)) and len(d) == 3 and all(_finite(x) for x in d):
+        if isinstance(d, (list, tuple)) and len(d) == 3 and all(_finite(x) and abs(x) <= _OFF_MAX for x in d):
             r = (*r[:2], *_rounded(d))
         out.append(r)
     return _write(p, out)
@@ -300,7 +313,7 @@ def remap(P, t, cap, a0, a1, b0, b1, more=()):
             if lo <= s <= hi:
                 cand.append((aid, _snap(y0 + (s - x0) * (y1 - y0) / (x1 - x0)), v))
     # fork.36: reserve the tip knot (u=1.0) first, inheriting the closest candidate within GAP.
-    tip_aid = None; tip_v = V3(); tip_d = GAP
+    tip_aid = None; tip_v = V3(); tip_d = _GAPTOL
     for u, v in ends:
         d = 1.0 - u
         if 0.0 <= d < tip_d:
@@ -311,19 +324,19 @@ def remap(P, t, cap, a0, a1, b0, b1, more=()):
             tip_d = d; tip_aid = aid; tip_v = v
     kept = [[tip_aid, 1.0, tip_v]]
     for u, v in sorted(ends, key=lambda e: e[0]):
-        if len(kept) < CAP and GAP <= u <= 1 and not any(abs(u - k[1]) < GAP for k in kept):
+        if len(kept) < CAP and _GAPTOL <= u <= 1 and not any(abs(u - k[1]) < _GAPTOL for k in kept):
             kept.append([None, u, v])
     used = {tip_aid} if tip_aid is not None else set(); rejected = []
     for aid, u, v in sorted(cand, key=lambda r: (-r[2].length(), r[1])):
-        if aid not in used and len(kept) < CAP and GAP <= u <= 1 and not any(abs(u - k[1]) < GAP for k in kept):
+        if aid not in used and len(kept) < CAP and _GAPTOL <= u <= 1 and not any(abs(u - k[1]) < _GAPTOL for k in kept):
             kept.append([aid, u, v]); used.add(aid)
         else:
             rejected.append((aid, u))
-    nxt = max((r[0] for r in cap.rows), default=0) + 1
+    nxt = _next(cap.rows, max(1, sum(1 for k in kept if k[0] is None)))
     for k in kept:
         if k[0] is not None:
             continue
-        u = k[1]; near = None; best = GAP
+        u = k[1]; near = None; best = _GAPTOL
         for aid, ru in rejected:
             d = abs(ru - u)
             if aid not in used and d < best:
@@ -364,7 +377,7 @@ def scaled(p, k):
                 d = (r[2] * k, r[3] * k, r[4] * k)
             except OverflowError:
                 d = None
-            if d is not None and all(_finite(x) for x in d):
+            if d is not None and all(_finite(x) and abs(x) <= _OFF_MAX for x in d):
                 out.append([r[0], r[1], d[0] + 0.0, d[1] + 0.0, d[2] + 0.0])
                 continue
         out.append(copy.deepcopy(r))

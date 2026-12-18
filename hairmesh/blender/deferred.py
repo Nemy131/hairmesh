@@ -53,7 +53,7 @@ CONTINUE = frozenset({'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'TIMER', 'TIMER0', 'TI
                       'WHEELOUTMOUSE', 'LEFT_CTRL', 'RIGHT_CTRL', 'LEFT_SHIFT', 'RIGHT_SHIFT', 'LEFT_ALT', 'RIGHT_ALT',
                       'OSKEY', 'NONE'})
 
-_S = {'roots': set(), 'last': 0.0, 'dirty': False, 'starting': False, 'running': False, 'gen': 0, 'win': 0, 'later': False, 'ends': 0}
+_S = {'roots': set(), 'last': 0.0, 'dirty': False, 'starting': False, 'running': False, 'gen': 0, 'win': 0, 'later': False, 'ends': 0, 'on_restore': []}  # fork.36: Esc restore callbacks
 
 
 def pending():
@@ -65,6 +65,14 @@ def ended():
     """how many interactions have ended (a release, an Esc, an undo or a load, a commit in background mode): what lasts
     one drag keys on it (ops_rib.reshape's costs)"""
     return _S['ends']
+
+
+def on_restore(fn):
+    """fork.36: register a callback to run if the current interaction is cancelled by Esc (_restore)."""
+    if bpy.app.background:
+        _S['on_restore'].clear()
+        return
+    _S['on_restore'].append(fn)
 
 
 def decide(held, cancel, ev_type, ev_value, dirty, still, pending=False):
@@ -95,6 +103,7 @@ def changed(context, root, rebuild=True):
     the interaction ends (at once in background mode). rebuild=False: nothing the preview builds reads the value (a
     dimmed slider): saved with its undo step, nothing rebuilt, nothing reported."""
     if bpy.app.background:
+        _S['on_restore'].clear()                                    # fork.36: no Esc restore in background mode
         _commit(context, root, rebuild)
         return
     _S['roots'].add(root.name); _S['last'] = time.perf_counter(); _S['dirty'] = _S['dirty'] or rebuild
@@ -125,7 +134,7 @@ def _discard():
         live.hold(n, False)
     if _S['later']:
         _status(bpy.context, None)
-    _S['roots'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
+    _S['roots'].clear(); _S['on_restore'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
 
 
 def _release_holds():
@@ -228,7 +237,7 @@ def _finish(context, op):
             session.save_project(root, session.get_project(root))
             changed_any = changed_any or txt is None or txt.as_string() != before
     finally:
-        _S['roots'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
+        _S['roots'].clear(); _S['on_restore'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
         select.redraw(context)
     return changed_any
 
@@ -237,6 +246,8 @@ def _restore(context, op=None):
     """Esc during a drag: the models read back from their texts (unsaved since the drag began: the model before it,
     exactly), the preview rebuilt from them; nothing to push"""
     roots = _roots()
+    cbs = list(_S['on_restore'])                                    # fork.36: snapshot restore callbacks before reset
+    _S['on_restore'].clear()
     _release_holds()
     _status(context, None)
     try:
@@ -245,7 +256,12 @@ def _restore(context, op=None):
         _S['dirty'] = True
         _rebuild(context, op)                                       # (4.2c: the text read back is the state the tables were built from — nothing rebuilt when the drag rebuilt nothing)
     finally:
-        _S['roots'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
+        _S['roots'].clear(); _S['on_restore'].clear(); _S['dirty'] = False; _S['later'] = False; _S['ends'] += 1
+        for fn in cbs:                                              # fork.36: run after model is restored and state cleared
+            try:
+                fn()
+            except Exception:
+                errorlog.record('deferred: on_restore')
         select.redraw(context)
 
 
@@ -332,4 +348,4 @@ def unregister():
     if bpy.app.timers.is_registered(_start):
         bpy.app.timers.unregister(_start)
     _release_holds()
-    _S['roots'].clear(); _S['dirty'] = False; _S['running'] = False; _S['starting'] = False; _S['later'] = False
+    _S['roots'].clear(); _S['on_restore'].clear(); _S['dirty'] = False; _S['running'] = False; _S['starting'] = False; _S['later'] = False

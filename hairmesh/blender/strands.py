@@ -64,7 +64,16 @@ def screen_d(view, p, x, y):
     return None
 
 
+def _view_flag(P, key):
+    # fork.36: match draw() visibility checks for showCurves / showAnchors
+    settings = getattr(P, 'settings', None)
+    view = getattr(settings, 'view', None) if settings is not None else None
+    return view.get(key) is not False if isinstance(view, dict) else True
+
+
 def pick(view, sel, x, y):
+    if not _view_flag(view.P, 'showAnchors'):                       # fork.36: do not pick hidden strand anchors
+        return None
     best = None
     for t, c, S in shown(view.P, sel):
         for sid, p in S.at.items():
@@ -75,6 +84,8 @@ def pick(view, sel, x, y):
 
 
 def pick_line(view, sel, x, y):
+    if not _view_flag(view.P, 'showCurves'):                        # fork.36: do not pick hidden strand curves
+        return None
     best = None
     for t, c, S in shown(view.P, sel):
         pts = [view.project(p) for p in S.line]
@@ -155,6 +166,12 @@ void main() {
     return _shader
 
 
+def _batch_key(root, P, sel, curves, anchors):
+    # fork.36: include P identity so a reloaded project with the same gen/rev misses the batch cache
+    strand = (sel.strand[0], tuple(sel.strand_ids)) if sel.strand else None
+    return (root.name, P, P.gen, P.rev, tuple(map(tuple, root.matrix_world)), tuple(sel.items), tuple(sel.anchors), strand, curves, anchors)
+
+
 def _build(root, P, sel, visible, curves, anchors):
     import gpu
     from gpu_extras.batch import batch_for_shader
@@ -164,7 +181,7 @@ def _build(root, P, sel, visible, curves, anchors):
     from .coords import to_blender
     matrix = root.matrix_world
     strand = (sel.strand[0], tuple(sel.strand_ids)) if sel.strand else None
-    key = (root.name, P.gen, P.rev, tuple(map(tuple, matrix)), tuple(sel.items), tuple(sel.anchors), strand, curves, anchors)
+    key = _batch_key(root, P, sel, curves, anchors)
     if key in _batches:
         return _batches[key]
 

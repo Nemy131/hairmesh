@@ -104,12 +104,22 @@ def click(op, context, event, view, sel, a, hd):
     other = [strands.screen_d(view, h.pos, x, y) for h in (a, hd) if h is not None]
     if not strands.strand_wins(d, min((v for v in other if v is not None), default=None), view):
         return None
-    selected = sel.click_strand(t.id, sid, event.shift, event.ctrl)
-    select.store(context.scene.hairmesh, sel)
-    if not selected:
-        select.redraw(context)
-        return {'FINISHED'}
-    return op._strand_start(context, event, view, t, sel.strand_ids, sid)
+    before = sel.copy()                                             # fork.36: restore selection if _strand_start fails
+    hm = context.scene.hairmesh
+    try:
+        selected = sel.click_strand(t.id, sid, event.shift, event.ctrl)
+        select.store(hm, sel)
+        if not selected:
+            select.redraw(context)
+            return {'FINISHED'}
+        return op._strand_start(context, event, view, t, sel.strand_ids, sid)
+    except Exception:
+        select.store(hm, before)
+        try:
+            live.header(context.area, None)
+        except Exception:
+            pass
+        raise
 
 
 def click_execute(op, context):
@@ -125,6 +135,11 @@ def click_execute(op, context):
 
 
 def boxed(view, sel, rect, add, main_inside):
+    ctx = getattr(view, 'context', None)
+    if ctx is not None and not strands.active(ctx):                 # fork.36: never box-select strands outside SELECT
+        return False
+    if not strands._view_flag(view.P, 'showAnchors'):               # fork.36: match draw() visibility
+        return False
     x0, y0, x1, y1 = rect
     best = []
     for t, c, S in strands.shown(view.P, sel):
@@ -165,10 +180,19 @@ def rmb(op, context, event, view, ch):
         strands.say(op, msg)
         return {'FINISHED'}
     op.sbefore = sel.copy()
-    _change(view.P, t, p)
-    sel.click_strand(t.id, sid)
-    select.store(hm, sel)
-    return op._strand_start(context, event, view, t, [sid], sid, inserted=p0)
+    try:                                                            # fork.36: restore model and selection if _strand_start fails
+        _change(view.P, t, p)
+        sel.click_strand(t.id, sid)
+        select.store(hm, sel)
+        return op._strand_start(context, event, view, t, [sid], sid, inserted=p0)
+    except Exception:
+        _change(view.P, t, p0)
+        select.store(hm, op.sbefore)
+        try:
+            live.header(context.area, None)
+        except Exception:
+            pass
+        raise
 
 
 def line_at(view, x, y):
@@ -240,6 +264,9 @@ class HAIRMESH_OT_strand_add(_StrandOperator, bpy.types.Operator):
             t = next((it for i in reversed(sel.items) for it in P.tubes() if it.src == i), None)
         if t is None:
             return self._refuse(NEED)
+        if 'sub' in t.p and not SUB.has(t.p):                       # fork.36: do not overwrite unknown/newer sub schema
+            strands.say(self, 'This strand curve was made by a newer version: it cannot be edited here')
+            return {'CANCELLED'}
         if SUB.has(t.p) and SUB.rows(t.p):                          # fork.36: allow replacing empty v1 sub
             return self._refuse('This modifier has a strand curve already')
         CM.rebuild_dirty(P)
@@ -276,7 +303,7 @@ class HAIRMESH_OT_strand_reset(_StrandOperator, bpy.types.Operator):
         ids = sel.strand_ids if self.scope == 'SELECTED' else None
         if ids == []:
             return self._refuse('Select strand anchors first')
-        if t is None or not (SUB.moved(t.p) if ids is None else any(any(r[2:]) for r in SUB.rows(t.p) if r[0] in ids)):
+        if t is None or not any(any(r[2:]) for r in SUB.rows(t.p) if ids is None or r[0] in ids):  # fork.36: reset off-mode offsets too
             return self._refuse('Nothing to reset')
         _change(P, t, SUB.reset(t.p, ids))
         return select.commit(context, root, P, sel, self.report, 'Strand adjustments reset')
@@ -322,20 +349,32 @@ def _set_count(self, v):
     key = (root.name, t.id)
     ends = deferred.ended()
     saved = _SLIDE.get(key)
-    if saved is not None and t.p is saved[1] and saved[2] == ends:  # fork.36: resample from drag-start base to avoid drift
+    starting = not (saved is not None and t.p is saved[1] and saved[2] == ends)
+    if not starting:                                                # fork.36: resample from drag-start base to avoid drift
         base = saved[0]
+        sel0 = saved[3]
     else:
         _SLIDE.clear()
         base = t.p
+        sel0 = None
     if len(SUB.rows(t.p)) == v:
         return
-    out = SUB.resampled(base, v, TA._loops(c.closed, c.anchors))
+    res = SUB.resampled(base, v, TA._loops(c.closed, c.anchors))
+    out = {**t.p, 'sub': res['sub']} if 'sub' in res else dict(t.p)  # fork.36: preserve keys added in-place (e.g. rRef)
     _change(P, t, out)
-    _SLIDE[key] = (base, out, ends)
     hm = bpy.context.scene.hairmesh
     sel = select.load(hm)
+    if starting:                                                    # fork.36: keep drag-start selection for Esc restore
+        sel0 = sel.copy()
+    _SLIDE[key] = (base, out, ends, sel0)
     select.store(hm, Selection(sel.items, sel.anchors))
     deferred.changed(bpy.context, root)
+    if starting:
+        def _restore_sel(sel0=sel0):
+            ctx = bpy.context
+            select.store(ctx.scene.hairmesh, sel0.copy())
+            select.redraw(ctx)
+        deferred.on_restore(_restore_sel)
 
 
 def _on(self):

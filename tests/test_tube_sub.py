@@ -68,6 +68,63 @@ class Data(unittest.TestCase):
         self.assertEqual(len(SUB.reset(p)['sub']['a']), 3)
         self.assertEqual(p, before)
 
+    def test_extreme_values(self):
+        # fork.36: reject out-of-range ids (incl. bool, <=0, >2**31-1) and offsets > 1e6; keep field/resampled finite.
+        id_max = (1 << 31) - 1
+        bad_rows = [
+            [10**400, 0.1, 0.1, 0, 0],
+            [True, 0.15, 0.1, 0, 0],
+            [False, 0.16, 0.1, 0, 0],
+            [0, 0.17, 0.1, 0, 0],
+            [-5, 0.18, 0.1, 0, 0],
+            [id_max + 1, 0.19, 0.1, 0, 0],
+            [10, 0.2, 1e308, 0, 0],
+            [11, 0.25, 0, -1e308, 0],
+            [12, 0.3, 0, 0, 1e6 + 1],
+            [13, 0.35, -1e6 - 1, 0, 0],
+        ]
+        good_rows = [
+            [1, 0.4, 1e6, -1e6, 0.5],
+            [id_max, 1.0, -5e5, 1e6, -1e6],
+        ]
+        p = {'sub': {'v': 1, 'a': bad_rows + good_rows}}
+        before = copy.deepcopy(p)
+        rows = SUB.rows(p)
+        self.assertEqual(rows, ((1, 0.4, 1e6, -1e6, 0.5), (id_max, 1.0, -5e5, 1e6, -1e6)))
+        for closed in (False, True):
+            f = SUB.field(p, closed)
+            self.assertIsNotNone(f)
+            for k in range(21):
+                vals = f(k / 20)
+                self.assertTrue(all(math.isfinite(x) for x in vals))
+            res = SUB.resampled(p, 8, closed)
+            self.assertEqual(len(res['sub']['a']), 8)
+            r_rows = SUB.rows(res)
+            self.assertEqual(len(r_rows), 8)
+            for aid, t, n, b, u in r_rows:
+                self.assertIs(type(aid), int)
+                self.assertTrue(1 <= aid <= id_max)
+                self.assertTrue(all(math.isfinite(x) for x in (t, n, b, u)))
+                self.assertTrue(all(abs(x) <= 1e6 for x in (n, b, u)))
+        ins, aid = SUB.inserted(p, 0.7, False)
+        self.assertIs(type(aid), int)
+        self.assertTrue(1 <= aid <= id_max)
+        self.assertEqual(len(SUB.rows(ins)), 3)
+        # placed ignores out-of-range offsets without dropping the anchor.
+        pl = SUB.placed(p, {1: (1e308, 0, 0)})
+        self.assertEqual(SUB.rows(pl)[0], (1, 0.4, 1e6, -1e6, 0.5))
+        # All-unreadable v1 drops bad rows on next write and yields finite resampled output.
+        only_bad = {'sub': {'v': 1, 'a': [[10**400, 0.5, 1, 0, 0], [True, 0.6, 1, 0, 0], [1, 0.7, 1e308, 0, 0]]}}
+        self.assertEqual(SUB.rows(only_bad), ())
+        self.assertIsNone(SUB.field(only_bad))
+        cleaned = SUB.resampled(only_bad, 4, False)
+        self.assertEqual(len(SUB.rows(cleaned)), 4)
+        self.assertTrue(all(all(math.isfinite(x) for x in r[1:]) for r in SUB.rows(cleaned)))
+        # Unknown version stays untouched.
+        v2 = {'sub': {'v': 2, 'a': [[10**400, 0.5, 1e308, 0, 0]]}}
+        self.assertIs(SUB.resampled(v2, 4, False), v2)
+        self.assertEqual(p, before)
+
     def test_made_empty_v1_and_v2(self):
         # fork.36: made populates empty v1 sub (preserving off=True) and leaves unknown v2 sub intact.
         P, c, t = lock('two')
@@ -259,6 +316,30 @@ class Evaluation(unittest.TestCase):
         t.p = SUB.placed(t.p, {1: DELTA})
         self.assertEqual(xyz(frames(P, c, t)[0][0].p), xyz(before[0].p))
         self.assertLess(math.hypot(*SUB.field(t.p)(1e-8)) / 1e-8, 2e-7)
+
+    def test_root_and_closed_seam_frame_preserved(self):
+        # fork.36: zero slope at the root (and closed seam) keeps the end frame direction unchanged.
+        P, c, t = lock('two')
+        before = {nr: frames(P, c, t, nr)[0][0] for nr in (NR, tube.CONVERT_NR)}
+        t.p = SUB.placed(SUB.made(P, t, 48), {1: (0.1, 0, 0)})
+        for nr in (NR, tube.CONVERT_NR):
+            f0 = before[nr]
+            f1 = frames(P, c, t, nr)[0][0]
+            self.assertEqual(f1.p.distanceTo(f0.p), 0.0)
+            self.assertGreaterEqual(f1.T.dot(f0.T), 1 - 1e-9)
+            self.assertGreaterEqual(f1.N.dot(f0.N), 1 - 1e-9)
+            self.assertGreaterEqual(f1.B.dot(f0.B), 1 - 1e-9)
+
+        Q, cq, tq = lock('bend', closed=True, collapse=False)
+        before_q = {nr: (frames(Q, cq, tq, nr)[0][0], frames(Q, cq, tq, nr)[0][-1]) for nr in (NR, tube.CONVERT_NR)}
+        tq.p = SUB.placed(SUB.made(Q, tq, 48), {1: (0.1, 0, 0), 47: (0.1, 0, 0)})
+        for nr in (NR, tube.CONVERT_NR):
+            F = frames(Q, cq, tq, nr)[0]
+            for f0, f1 in zip(before_q[nr], (F[0], F[-1])):
+                self.assertEqual(f1.p.distanceTo(f0.p), 0.0)
+                self.assertGreaterEqual(f1.T.dot(f0.T), 1 - 1e-9)
+                self.assertGreaterEqual(f1.N.dot(f0.N), 1 - 1e-9)
+                self.assertGreaterEqual(f1.B.dot(f0.B), 1 - 1e-9)
 
     def test_large_edit_does_not_turn_later_sections(self):
         P, c, t = lock(**CASES['curl_follow'])
@@ -489,6 +570,54 @@ class Convert(unittest.TestCase):
         print(f'Convert max edge distance {worst:.9g} ({worst / radius:.3%} of radius)')
         # Allow at most 1% of the full profile width, measured in both directions.
         self.assertLess(worst, 0.02 * radius)
+
+    def test_mid_ring_anchor_exact_rings_and_convert(self):
+        # fork.36: ringsAt and convertTube evaluate the offset field directly at t between rings.
+        P, c, t = lock('two', collapse=False)
+        p0, p1 = c.anchors[0].pos, c.anchors[1].pos
+        src_p = p0.clone().lerp(p1, 0.5)
+        src_T = p1.clone().sub(p0).normalize()
+        h = V3(p0.x - P.S.center.x, 0.0, p0.z - P.S.center.z)
+        src_N = tube._perp(h, src_T).normalize()
+        src_B = V3().crossVectors(src_N, src_T).normalize()
+        n0, b0, u0 = 0.1, 0.0, 0.0
+        want = src_p.clone().addScaledVector(src_N, n0).addScaledVector(src_B, b0).addScaledVector(src_T, u0)
+
+        t.p = SUB.placed(SUB.made(P, t, 48), {24: (n0, b0, u0)})
+        st = tube.strand(P, t, c)
+        self.assertLess(st.at[24].distanceTo(want), 1e-12)
+
+        def center(pts):
+            q = V3()
+            for p in pts:
+                q.add(p)
+            return q.multiplyScalar(1 / len(pts))
+
+        for nr in (NR, tube.CONVERT_NR):
+            ring = tube.ringsAt(P, t, c, [0.5], nr)[0]
+            c_ring = center(ring)
+            self.assertLess(c_ring.distanceTo(want), 1e-6)
+            self.assertLess(c_ring.distanceTo(st.at[24]), 1e-6)
+
+        edges, _ = tube.convertTube(P, t)
+        centers = [center([e.anchors[k].pos for e in edges]) for k in range(len(edges[0].anchors))]
+        nearest = min(centers, key=lambda q: q.distanceTo(want))
+        self.assertLess(nearest.distanceTo(want), 1e-6)
+        self.assertLess(nearest.distanceTo(st.at[24]), 1e-6)
+
+    def test_convert_section_cap_160(self):
+        # fork.36: moved strand knots + dense curl grid stay within the 160-section cap while keeping moved knots.
+        P, c, t = lock('two', collapse=False, extras=(('curl', {'d0': 5, 'd1': 5, 'd2': 5, 'd3': 5}, False),))
+        t.p = SUB.placed(SUB.made(P, t, 48), {i: (0.1, 0, 0) for i in range(1, 49)})
+        moved_shares = [r[1] for r in SUB.rows(t.p)]
+        expected = tube.ringsAt(P, t, c, moved_shares, tube.CONVERT_NR)
+        edges, _ = tube.convertTube(P, t)
+        for j, edge in enumerate(edges):
+            self.assertLessEqual(len(edge.anchors), 160)
+            self.assertEqual([a.sec for a in edge.anchors], list(range(len(edge.anchors))))
+            positions = {xyz(a.pos) for a in edge.anchors}
+            for ring in expected:
+                self.assertIn(xyz(ring[j]), positions)
 
 
 if __name__ == '__main__':

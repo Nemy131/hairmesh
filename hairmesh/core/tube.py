@@ -648,7 +648,8 @@ def _movedFrames(P, it, c, ex, NR, ev):
     if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
         return e[2]
     F0, twist, thick = _baseFrames(P, it, c, ex, NR, ev)
-    field = SUB.field(it.p, TA._loops(c.closed, c.anchors))
+    closed = TA._loops(c.closed, c.anchors)
+    field = SUB.field(it.p, closed)
     E = editFrames(P, it, c); last = len(F0) - 1
     Q = []
     for i, f in enumerate(F0):
@@ -656,10 +657,11 @@ def _movedFrames(P, it, c, ex, NR, ev):
         Q.append(f.p if d == (0, 0, 0) else _offset(f.p, _frameAt(E, t)[1:], d))
 
     # Turn each original frame locally. Transport along the edited line would twist every later section.
+    # The offset field has zero value and zero slope at the root (and at the seam of a closed curve).
     F = []
     for i, f in enumerate(F0):
         a = max(i - 1, 0); b = min(i + 1, last)
-        if Q[a] is F0[a].p and Q[i] is f.p and Q[b] is F0[b].p:
+        if i == 0 or (closed and i == last) or (Q[a] is F0[a].p and Q[i] is f.p and Q[b] is F0[b].p):
             F.append(f)
             continue
         T = Q[b].clone().sub(Q[a])
@@ -783,6 +785,11 @@ def _rings(P, it, c, NR, ts):
         return [ring(i / last, f.p, f.N, f.B, twist[i] if twist is not None else 0, thick[i] if thick is not None else 1)
                 for i, f in enumerate(F)]
     # Interpolate the frame, never the rotated corners (a whole turn can fit between frames).
+    # fork.36: for a moved strand, evaluate the offset field directly at t instead of lerping moved rings.
+    field = SUB.field(p, TA._loops(c.closed, c.anchors))
+    if field is not None:
+        F0 = _baseFrames(P, it, c, activeExtras(P, it), NR, ev)[0]
+        E = editFrames(P, it, c)
     out = []
     for t in ts:
         t = clamp(t, 0, 1); z = t * last
@@ -792,7 +799,13 @@ def _rings(P, it, c, NR, ts):
         size = thick[i] if thick is not None else 1
         if u:
             g = F[i + 1]
-            center = center.clone().lerp(g.p, u)
+            if field is not None:
+                center = F0[i].p.clone().lerp(F0[i + 1].p, u)
+                d = field(t)
+                if d != (0, 0, 0):
+                    center = _offset(center, _frameAt(E, t)[1:], d)
+            else:
+                center = center.clone().lerp(g.p, u)
             N = N.clone().lerp(g.N, u).normalize()
             B = _perp(B.clone().lerp(g.B, u), N)
             if N.lengthSq() < 1e-20 or B.lengthSq() < 1e-20:        # opposite frames at a fold
@@ -1369,7 +1382,32 @@ def convertTube(P, it):
                 kept.update((knots[k - 1], (knots[k - 1] + t) / 2, t))
                 if k + 1 < len(knots):
                     kept.update(((t + knots[k + 1]) / 2, knots[k + 1]))
-        fr = TA.sections(fr, sorted(kept), ev if ev is not None else (lambda t: TA.DEFAULT), cap=160)
+        must = sorted(kept | {t for t in fr if t in (0, 1)})
+        gap = (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0
+        pool = [t for t in fr if all(abs(t - u) >= gap for u in must)]
+        room = 160 - len(must)
+        if len(pool) > max(0, room):
+            if room <= 0:
+                fr = must
+            else:
+                spans = []
+                j = 0
+                for a, b in zip(must, must[1:]):
+                    while j < len(pool) and pool[j] <= a:
+                        j += 1
+                    start = j
+                    while j < len(pool) and pool[j] < b:
+                        j += 1
+                    if j > start:
+                        spans.append([b - a, pool[start:j], 0])
+                for _ in range(room):
+                    best = max((s for s in spans if s[2] < len(s[1])), key=lambda s: s[0] / (s[2] + 1), default=None)
+                    if best is None:
+                        break
+                    best[2] += 1
+                picked = [pts[((2 * i + 1) * len(pts)) // (2 * cnt)] for _, pts, cnt in spans if cnt for i in range(cnt)]
+                fr = sorted((*must, *picked))
+        fr = TA.sections(fr, must, ev if ev is not None else (lambda t: TA.DEFAULT), cap=160)
     elif ev is not None:
         fr = TA.sections(fr, anc, ev)
     if truthy(it.p.get('collapse')):

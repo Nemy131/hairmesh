@@ -231,6 +231,15 @@ def drag_history(f):
     yield from release(q, cancel=True)
     check('Esc restores memory, saved project and live rings', snapshot(f, True) == original
           and snapshot(f) == before and centers(f) == old)
+    # fork.36: dragging from modifier-only selection and pressing Esc restores model and keeps clicked strand anchor selected.
+    Selection = m('core.selection').Selection
+    m('blender.select').store(bpy.context.scene.hairmesh, Selection([f.tid], []))
+    yield from redraw()
+    yield from begin(p, q)
+    yield from release(q, cancel=True)
+    check('Esc from modifier-only drag keeps clicked strand anchor selected',
+          snapshot(f, True) == original and snapshot(f) == before and centers(f) == old
+          and selection().strand == (f.tid, [sid]), selection())
     yield from shot('before')
     with ov():
         bpy.ops.ed.undo_push(message='Before strand drag')
@@ -358,6 +367,7 @@ def guard_cases(f):
 
     brush = m('blender.brush')
     bp = brush.props()
+    old_limit = bp.brush_anchor_limit                               # fork.36: restore limit after test
     bp.brush_anchor_target = 'ANCHORS'
     bp.brush_anchor_limit = 'ANCHORS'
     bp.brush_anchor_mode = 'SCREEN'
@@ -377,6 +387,16 @@ def guard_cases(f):
             yield from release(q)
     check('Brush warns once', reports == [('INFO', warn)], reports)
     check('Brush leaves model and strand selection alone', before == (snapshot(f), snapshot(f, True), selection().strand))
+    # fork.36: also verify brush_anchor_limit='ALL' leaves model and strand selection untouched.
+    bp.brush_anchor_limit = 'ALL'
+    try:
+        q = p + Vector((45 * ui(), 0))
+        yield from begin(p, q)
+        yield from release(q)
+        check('Brush (limit ALL) leaves model and strand selection alone',
+              before == (snapshot(f), snapshot(f, True), selection().strand))
+    finally:
+        bp.brush_anchor_limit = old_limit
     bpy.context.scene.hairmesh.subtool = 'SELECT'
     yield from redraw(10)
 
@@ -617,6 +637,28 @@ def undo_steps(f):
     yield from redraw()
     check('Outliner row click clears strand selection',
           r == {'FINISHED'} and selection().strand is None and selection().items == [f.cid], selection())
+
+    # fork.36: Esc on the Anchors slider restores model and strand selection so Delete removes only the strand anchor.
+    # Assigning props.strand_count from Python starts the deferred watcher with held=False (no real UI slider drag),
+    # where an ESC key event ends/commits rather than cancels; invoke deferred._restore directly instead.
+    yield from choose(f, rows(f)[1][0])
+    n0 = len(rows(f))
+    before_esc = snapshot(f), snapshot(f, True)
+    sel_esc = selection().strand
+    with ov():
+        props.strand_count = n0 + 2
+        m('blender.deferred')._restore(bpy.context)
+    yield from wait_settings()
+    check('Slider Esc restores count, snapshot and strand selection',
+          len(rows(f)) == n0 and snapshot(f) == before_esc[0] and snapshot(f, True) == before_esc[1]
+          and selection().strand == sel_esc, (len(rows(f)), selection()))
+    with ov():
+        r = bpy.ops.hairmesh.delete_now()
+    yield from redraw()
+    check('Delete after slider Esc removes only the strand anchor',
+          r == {'FINISHED'} and f.tid in saved().items and f.tid in state()[1].items
+          and len(rows(f)) == n0 - 1 and selection().strand is None and selection().items == [f.tid],
+          (r, len(rows(f)), selection()))
 
     # Restore exact pre-group state for toon_drag and round_trip_and_convert.
     root, P = state()

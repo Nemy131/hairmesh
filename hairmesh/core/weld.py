@@ -476,16 +476,16 @@ def splitAtAnchor(P, J, silent=False):
                     for h in g.hits:
                         if h.get('c') == b.id:
                             h['c'] = a.id
-            rev_caps = []                                           # fork.36: opposite-direction trunk merge
-            if any(x is not y for x, y in zip(a.anchors, b.anchors)):
+            rev = any(x is not y for x, y in zip(a.anchors, b.anchors))
+            if rev:
                 TA.rename(P, b, {}, -1)                             # fork.32: same trunk, opposite direction
-                rev_caps = [(t, cap) for t in TA.tubesOf(P, b) if (cap := SUB.capture(P, t)) is not None]
+            move_caps = [(t, cap) for t in TA.tubesOf(P, b) if (cap := SUB.capture(P, t)) is not None]   # fork.36: reproject when source curve changes
             for t in TA.tubesOf(P, b):
                 t.src = a.id
-            for t, cap in rev_caps:                                 # fork.36:
-                SUB.remap(P, t, cap, 0, 1, 1, 0)
             P.merged_into[b.id] = a.id                              # 6537: (cutCurves finds the piece that stays)
             deleteItem(P, b.id)
+            for t, cap in move_caps:                                # fork.36:
+                SUB.remap(P, t, cap, 0, 1, 1 if rev else 0, 0 if rev else 1)
     _dropDuplicateWalls(P)
     from .patches import fixPatches                                 # fork.14: remap sides onto surviving piece or drop split patches
     fixPatches(P)

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 
 from tube_baseline import SHAPES, lock
-from hairmesh.core import curves, duplicate, edit, hairmesh_io, migrate, modifier, scissors, tube, weld
+from hairmesh.core import curves, duplicate, edit, hairmesh_io, migrate, model, modifier, scissors, tube, weld
 from hairmesh.core import tubeanchor as TA, tubesub as SUB
 from hairmesh.core.vec3 import V3
 
@@ -185,6 +185,41 @@ class SubCurveEdits(unittest.TestCase):
             self.assertIn(aid, st.at)
             self.assertLess(st.at[aid].distanceTo(old_places[aid]), 1e-3)
 
+    def test_split_same_direction_trunk_merge(self):
+        # fork.36: merging same-direction trunks with different handles reprojects sub offsets into the surviving frame.
+        P = edit.new_project()
+        g = edit.addItem(P, 'group', None)
+        A = edit.newAnchor(P, V3(1, 3, 0))
+        B = edit.newAnchor(P, V3(1, 2, 0))
+        J = edit.newAnchor(P, V3(1, 1, 0))
+        c1 = make_curve(P, g.id, [A, B, J, (2, 0, 0)])
+        c2 = make_curve(P, g.id, [A, B, J, (0, 0, 0)])
+        c2.ovr[B.id] = model.HandleOverride(in_=V3(0.5, 0, 0.3), out=V3(-0.5, 0, -0.3))
+        curves.rebuild_dirty(P)
+        t = tube.newTube(P, c2, tube.builtinProfile('Quad'))
+        t.p = SUB.placed(SUB.made(P, t, 8), {i: (0.1, 0.0, 0.0) for i in range(1, 9)})
+        curves.rebuild_dirty(P)
+
+        cf = c2.arc[2 * 24] / c2.arc[-1]
+        old_cap = SUB.capture(P, t)
+        old_vecs = {aid: v for aid, _s, v in old_cap.rows}
+        old_shares = {aid: s for aid, s, _v in old_cap.rows}
+
+        weld.splitAtAnchor(P, J)
+        curves.rebuild_dirty(P)
+        self.assertIn(t.id, P.items)
+        self.assertEqual(t.src, c1.id)
+
+        new_cap = SUB.capture(P, t)
+        self.assertGreaterEqual(len(new_cap.rows), 4)
+        new_vecs = {aid: v for aid, _s, v in new_cap.rows}
+        for aid, u, vec in new_cap.rows:
+            self.assertLess(vec.distanceTo(old_cap.at(u * cf)), 1e-6)
+        for aid, s in old_shares.items():
+            if s < cf - SUB.GAP * cf:
+                self.assertIn(aid, new_vecs)
+                self.assertLess(new_vecs[aid].distanceTo(old_vecs[aid]), 1e-6)
+
     def test_reverse_straight_line(self):
         P = edit.new_project()
         g = edit.addItem(P, 'group', None)
@@ -355,6 +390,32 @@ class SubCurveEdits(unittest.TestCase):
         self.assertEqual(after[-1][0], 6)
         new_tip_vec = SUB.capture(P, t).rows[-1][2]
         self.assertLess(new_tip_vec.distanceTo(want_vec), 1e-7)
+
+    def test_gap_boundary_tolerance(self):
+        # fork.36: anchors exactly GAP apart survive float rounding in reverse/remap and inserted.
+        P, c, t = lock('two')
+        t.p = {**t.p, 'sub': {'v': 1, 'a': [[1, 0.06, 0.1, 0.0, 0.0],
+                                            [2, 0.08, 0.2, 0.0, 0.0],
+                                            [3, 1.0, 0.0, 0.0, 0.0]]}}
+        curves.rebuild_dirty(P)
+        old_places = {r[0]: place(P, t, c, r[1]) for r in SUB.rows(t.p)}
+        edit.reverseCurves(P, [c])
+        curves.rebuild_dirty(P)
+        after = SUB.rows(t.p)
+        by_id = {r[0]: r for r in after}
+        self.assertIn(1, by_id)
+        self.assertIn(2, by_id)
+        self.assertAlmostEqual(by_id[2][1], 0.92, places=9)
+        self.assertAlmostEqual(by_id[1][1], 0.94, places=9)
+        self.assertEqual(after[-1][1], 1.0)
+        st = tube.strand(P, t, c)
+        for aid in (1, 2):
+            self.assertLess(st.at[aid].distanceTo(old_places[aid]), 1e-7)
+
+        p = SUB.made(P, t, 4)                                       # knots at 0.25, 0.5, 0.75, 1.0
+        out, aid = SUB.inserted(p, 0.23, False)
+        self.assertIsNotNone(aid)
+        self.assertIn(0.23, [r[1] for r in SUB.rows(out)])
 
     def test_reverse_then_weld(self):
         def setup():
