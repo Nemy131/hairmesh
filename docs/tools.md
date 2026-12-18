@@ -523,12 +523,14 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
   the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).
 - **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors.
 - Changing the turns of **Curls** can place an existing adjustment on another coil; the sheet shows the same notice.
-- The root keeps its direction. Moving the anchor next to the root by more than the lock's width pinches the lock
-  there: use a smaller move, or an anchor further from the root.
+- The root keeps its direction. A large sideways move of a strand anchor near the root can pinch the lock there,
+  more so when the strand anchors are close together: use a smaller move, or an anchor further from the root.
 - The lock follows the strand curve ring by ring. With many strand anchors (about 24 or more), one anchor moved far
   between unmoved neighbours is followed coarsely; moving its neighbours a little as well gives a smoother lock.
-- **Convert to Curves & Walls** keeps a section at every main anchor and every moved strand anchor. A lock with very
-  many of both can get more than the usual 160 sections.
+  Extras that add rings (Noise, Curls) make it finer.
+- **Convert to Curves & Walls** reserves sections for the main anchors and the adjusted stretches of the strand
+  curve. Sections that fall on the same place are merged, and a lock with very many of both can get more than the
+  usual 160 sections.
 
 ### Profile editor
 

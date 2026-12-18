@@ -28,10 +28,10 @@ These changes build on fork.35 and were checked only in Blender 5.3.0.
   line adds a strand anchor; on a lock without Curls or Noise that line lies on the main curve, so deselect first (**Alt+A**)
   to insert a main anchor there. **Shift+D** cannot duplicate strand anchors.
   **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors. Changing the turns of
-  the Curls can put an adjustment on another coil. The root keeps its direction, so a move larger than the lock's
-  width on the anchor next to it pinches the lock there. With about 24 strand anchors or more, one anchor moved far
-  between unmoved neighbours is followed coarsely. Convert keeps a section at every main anchor and every moved
-  strand anchor, which can pass the usual 160 sections on a lock with very many of both.
+  the Curls can put an adjustment on another coil. The root keeps its direction, so a large sideways move of a strand
+  anchor near it can pinch the lock there. With about 24 strand anchors or more, one anchor moved far between unmoved
+  neighbours is followed coarsely. Convert reserves sections for the main anchors and the adjusted stretches, which
+  can pass the usual 160 sections on a lock with very many of both.
 
 ## 1.2.0+fork.35 (unofficial fork, github.com/Nemy131/hairmesh)
 
