@@ -313,6 +313,49 @@ class SubCurveEdits(unittest.TestCase):
                     joint = next(r for r in after if abs(r[1] - LE / tot) < 1e-6)
                     self.assertEqual(joint[2:], ZERO)
 
+    def test_join_short_tail_keeps_tip(self):
+        # fork.36: joining a short tail (< GAP share) still produces a u=1.0 tip inheriting the near-tip offset.
+        P = edit.new_project()
+        g = edit.addItem(P, 'group', None)
+        c = make_curve(P, g.id, [(1, 0, 0), (1, 10, 0)])
+        h = make_curve(P, g.id, [(1, 10, 0), (1, 10.1, 0)])
+        curves.rebuild_dirty(P)
+        t = tube.newTube(P, c, tube.builtinProfile('Quad'))
+        t.p = SUB.placed(SUB.made(P, t, 6), OFFSETS)
+        curves.rebuild_dirty(P)
+        old_cap = SUB.capture(P, t)
+        old_tip_vec = old_cap.at(1.0)
+        old_tip_place = place(P, t, c, 1.0)
+
+        joined = weld.joinCurves(P, c.anchors[-1], h.anchors[0])
+        self.assertIs(joined, c)
+        curves.rebuild_dirty(P)
+
+        after = SUB.rows(t.p)
+        shares = [r[1] for r in after]
+        self.assertEqual(shares[-1], 1.0)
+        self.assertEqual(shares, sorted(shares))
+        self.assertLessEqual(len(after), SUB.CAP)
+        for a, b in zip(shares, shares[1:]):
+            self.assertGreaterEqual(b - a, SUB.GAP - 1e-12)
+        new_tip_vec = SUB.capture(P, t).rows[-1][2]
+        self.assertLess(new_tip_vec.distanceTo(old_tip_vec), 1e-7)
+        # The old tip's place moves by less than half the tip offset: the knot carried its value 0.1 further out,
+        # where a tip reset to zero would move it by the whole offset.
+        self.assertLess(place(P, t, c, 10.0 / 10.1).distanceTo(old_tip_place), .5 * old_tip_vec.length())
+
+    def test_remap_direct_near_tip(self):
+        # fork.36: direct remap with a knot landing at u=0.99 promotes it to u=1.0 with its offset.
+        P, c, t = with_sub('two')
+        cap = SUB.capture(P, t)
+        want_vec = cap.at(1.0)
+        SUB.remap(P, t, cap, 0.0, 1.0, 0.0, 0.99)
+        after = SUB.rows(t.p)
+        self.assertEqual(after[-1][1], 1.0)
+        self.assertEqual(after[-1][0], 6)
+        new_tip_vec = SUB.capture(P, t).rows[-1][2]
+        self.assertLess(new_tip_vec.distanceTo(want_vec), 1e-7)
+
     def test_reverse_then_weld(self):
         def setup():
             P = edit.new_project()
@@ -426,6 +469,24 @@ class SubCurveEdits(unittest.TestCase):
         huge = {'sub': {'v': 1, 'a': [[1, 0.5, 1e308, 0, 0]]}}
         self.assertEqual(SUB.scaled(huge, 2.0)['sub']['a'][0], [1, 0.5, 1e308, 0, 0])
         self.assertIs(SUB.scaled(huge, math.nan), huge)
+
+    def test_scaled_only_v1(self):
+        # fork.36: SUB.scaled multiplies only v==1 (int) and leaves unknown versions untouched.
+        v1 = {'sub': {'v': 1, 'a': [[1, 0.5, 0.1, -0.2, 0.3]]}}
+        v1_before = copy.deepcopy(v1)
+        out1 = SUB.scaled(v1, 2.0)
+        self.assertEqual(v1, v1_before)
+        self.assertIsNot(out1, v1)
+        for a, b in zip(out1['sub']['a'][0][2:], (0.2, -0.4, 0.6), strict=True):
+            self.assertAlmostEqual(a, b, places=12)
+
+        for raw in ({'sub': {'v': 2, 'a': [[1, 0.5, 0.1, -0.2, 0.3]]}},
+                    {'sub': {'a': [[1, 0.5, 0.1, -0.2, 0.3]]}},
+                    {'sub': {'v': True, 'a': [[1, 0.5, 0.1, -0.2, 0.3]]}}):
+            before = copy.deepcopy(raw)
+            out = SUB.scaled(raw, 2.0)
+            self.assertEqual(out, before)
+            self.assertEqual(raw, before)
 
     def test_shares_kept_on_other_edits(self):
         P, c, t = with_sub('bend')

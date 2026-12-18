@@ -167,20 +167,118 @@ class Viewport(unittest.TestCase):
 
     def test_box_and_frame(self):
         v = self.view
-        extra = NS(at={4: V3(1, 0, 0), 5: V3(5, 0, 0)})
+        extra = NS(at={4: V3(1, 0, 0), 5: V3(5, 0, 0), 6: V3(3, 0, 0)})  # fork.36: 3 anchors beat self.S's 2 (z<=1)
         rect = (-1, -1, 26, 1)
         s = Selection([8, 9])
         with patch.object(strands, 'shown', return_value=[(self.t, None, self.S), (NS(id=9), None, extra)]):
             self.assertFalse(ops.boxed(v, s, rect, False, [1]))
             self.assertTrue(ops.boxed(v, s, rect, False, []))
-            self.assertEqual(s.strand, (9, [4, 5]))
+            self.assertEqual(s.strand, (9, [4, 5, 6]))
             center, r = strands.frame_box(v.P, s)
             self.assertEqual(center.toArray(), [3, 0, 0])
             self.assertAlmostEqual(r, 2.4)
             s.click_strand(8, 2)
             self.assertTrue(ops.boxed(v, s, rect, True, [1]))
             self.assertEqual(s.strand, (8, [2, 1]))
+            # fork.36: z == 1 is included in boxed (matches screen_d).
+            s.select_strand(8, [1])
+            self.assertTrue(ops.boxed(v, s, (19, -1, 21, 1), True, [1]))
+            self.assertEqual(s.strand, (8, [1, 2]))
             self.assertFalse(ops.boxed(v, s, (0, 10, 10, 20), False, []))
+
+
+class StrandSheet(unittest.TestCase):
+    def test_strand_rows_empty_and_missing(self):
+        # fork.36: empty v1 sub shows Remove (not Add); missing or non-v1 sub shows Add.
+        tool_stub = NS(
+            GAP='GAP',
+            block=lambda key, title, icon, inner, *a: ('block', key, inner),
+            buttons=lambda ctx, *items: ('buttons', items),
+            dim_op=lambda item, enabled: ('dim', item, enabled),
+            field=lambda label, *items: ('field', label, items),
+            why_item=lambda text: ('why', text),
+        )
+        pkg = ModuleType('hairmesh.blender')
+        pkg.tool = tool_stub
+        ctx = NS(scene=NS(hairmesh=NS(sel_curves='[8]', sel_anchors='', sel_strand='')))
+        P = NS(of_type=lambda kind: [])
+
+        def ops_in(tree):
+            if isinstance(tree, tuple) and tree and tree[0] == 'op':
+                return [tree[1]]
+            if isinstance(tree, (list, tuple)):
+                return [op for x in tree for op in ops_in(x)]
+            return []
+
+        with patch.dict(sys.modules, {'hairmesh.blender': pkg, 'hairmesh.blender.tool': tool_stub}):
+            for p in ({'sub': {'v': 1, 'a': []}}, {'sub': {'v': 1, 'a': [['bad']]}}):
+                out = ops.strand_rows(ctx, P, NS(id=8, p=p))
+                found = ops_in(out)
+                self.assertIn('hairmesh.strand_remove', found)
+                self.assertNotIn('hairmesh.strand_add', found)
+                self.assertNotIn('hairmesh.strand_reset', found)
+            for p in ({}, {'sub': {'v': 2, 'a': []}}):
+                out = ops.strand_rows(ctx, P, NS(id=8, p=p))
+                found = ops_in(out)
+                self.assertIn('hairmesh.strand_add', found)
+                self.assertNotIn('hairmesh.strand_remove', found)
+            out = ops.strand_rows(ctx, P, NS(id=8, p={'sub': {'v': 1, 'a': [[1, 1.0, 0, 0, 0]]}}))
+            found = ops_in(out)
+            self.assertIn('hairmesh.strand_remove', found)
+            self.assertIn('hairmesh.strand_reset', found)
+            self.assertNotIn('hairmesh.strand_add', found)
+
+    def test_set_count_slider_no_drift_and_invalidation(self):
+        # fork.36: stepping strand_count 8->...->20->...->8 resamples from drag-start base; external edits or ended() reset it.
+        P = edit.new_project()
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(0, y, 0)) for y in (0, 1, 2)]
+        P.gen += 1
+        curves.rebuild_dirty(P)
+        t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        offs = {1: (0.04, -0.02, 0.01), 2: (0.09, -0.06, 0.03), 3: (-0.05, 0.08, -0.02),
+                5: (0.11, 0.04, -0.05), 6: (-0.08, -0.07, 0.04), 8: (0.05, 0.06, -0.01)}
+        base = t.p = SUB.placed(SUB.made(P, t, 8), offs)
+        root = NS(name='Root')
+        ctx = NS(scene=NS(hairmesh=NS(sel_curves=f'[{t.id}]', sel_anchors='', sel_strand='')))
+        ends = [0]
+        self.addCleanup(ops._SLIDE.clear)
+        ops._SLIDE.clear()
+
+        with (patch.object(ops.bpy, 'context', ctx, create=True),
+              patch.object(ops.deferred, 'ended', side_effect=lambda: ends[0], create=True),
+              patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
+              patch.object(ops, '_selected', return_value=(root, P, t))):
+            for v in (*range(9, 21), *range(19, 7, -1)):
+                ops._set_count(None, v)
+            want = SUB.rows(SUB.resampled(base, 8, False))
+            got = SUB.rows(t.p)
+            self.assertEqual(len(got), len(want))
+            for r1, r2 in zip(got, want, strict=True):
+                for a, b in zip(r1[1:], r2[1:], strict=True):
+                    self.assertAlmostEqual(a, b, delta=1e-9)
+
+            # External replacement of t.p invalidates the saved base.
+            t.p = base
+            ops._SLIDE.clear()
+            ops._set_count(None, 12)
+            t.p = SUB.reset(t.p)
+            ops._set_count(None, 8)
+            for r in SUB.rows(t.p):
+                self.assertEqual(r[2:], (0.0, 0.0, 0.0))
+
+            # Ending the deferred interaction invalidates the saved base.
+            t.p = base
+            ops._SLIDE.clear()
+            ops._set_count(None, 12)
+            mid = t.p
+            ends[0] += 1
+            ops._set_count(None, 8)
+            want_mid = SUB.rows(SUB.resampled(mid, 8, False))
+            for r1, r2 in zip(SUB.rows(t.p), want_mid, strict=True):
+                for a, b in zip(r1[1:], r2[1:], strict=True):
+                    self.assertAlmostEqual(a, b, delta=1e-12)
+            self.assertGreater(max(abs(a - b) for r1, r2 in zip(SUB.rows(t.p), want) for a, b in zip(r1[2:], r2[2:])), 1e-6)
 
 
 if __name__ == '__main__':

@@ -21,7 +21,7 @@ def active(context):
 def shown(P, sel):
     if not sel:
         return []
-    key = (id(P), P.gen, P.rev, tuple(sel.items), tuple(sel.anchors))
+    key = (P, P.gen, P.rev, tuple(sel.items), tuple(sel.anchors))       # fork.36: key on P identity, not id(P)
     if key in _shown:
         return _shown[key]
     CM.rebuild_dirty(P)

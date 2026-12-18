@@ -65,6 +65,22 @@ class StrandEdit(unittest.TestCase):
         self.assertIsNone(SE.target(P, sel))
         self.assertIsNone(SE.gizmo_frame(P, sel, 'LOCAL'))
 
+    def test_target_hidden_modifier(self):
+        # fork.36: hidden modifier or modifier inside a hidden group yields target=None.
+        P, t, sel = self.P, self.t, self.sel
+        self.assertIsNotNone(SE.target(P, sel))
+        t.visible = False
+        self.assertIsNone(SE.target(P, sel))
+        self.assertIsNone(SE.for_selection(P, sel))
+        self.assertIsNone(SE.gizmo_frame(P, sel, 'WORLD'))
+        t.visible = True
+        g = edit.addItem(P, 'group', None)
+        t.parent = g.id
+        g.visible = False
+        self.assertIsNone(SE.target(P, sel))
+        g.visible = True
+        self.assertIsNotNone(SE.target(P, sel))
+
     def test_move(self):
         before = deepcopy(self.t.p)
         starts = {i: p.clone() for i, p in self.strand().at.items()}

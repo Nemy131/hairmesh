@@ -68,6 +68,24 @@ class Data(unittest.TestCase):
         self.assertEqual(len(SUB.reset(p)['sub']['a']), 3)
         self.assertEqual(p, before)
 
+    def test_made_empty_v1_and_v2(self):
+        # fork.36: made populates empty v1 sub (preserving off=True) and leaves unknown v2 sub intact.
+        P, c, t = lock('two')
+        for raw, want_off in (({'v': 1, 'a': []}, False),
+                              ({'v': 1, 'a': [['bad']], 'off': True}, True),
+                              ({'v': 1, 'a': [], 'off': 1}, False)):
+            t.p = p = {'sub': raw}
+            before = copy.deepcopy(p)
+            out = SUB.made(P, t, 4)
+            self.assertEqual(p, before)
+            self.assertEqual(len(SUB.rows(out)), 4)
+            if want_off:
+                self.assertIs(out['sub'].get('off'), True)
+            else:
+                self.assertNotIn('off', out['sub'])
+        t.p = v2 = {'sub': {'v': 2, 'a': []}}
+        self.assertIs(SUB.made(P, t, 4), v2)
+
     def test_counts_and_limits(self):
         P, c, t = lock('two')
         self.assertEqual(SUB.suggested(P, t), 4)
