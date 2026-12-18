@@ -328,7 +328,7 @@ the other once more, for curves you added on one side.
 
 ## Brush
 
-For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
+For reshaping many anchors at once. Press **Alt+1**, or More Tools in the Q pie.
 
 **Brush** (fork.25), the first row: **Anchors** (as below) or **Handles**. With **Handles**, LMB drag moves the
 Bezier handle tips inside the circle in the drag direction, softer toward its rim, and the anchors stay put. The

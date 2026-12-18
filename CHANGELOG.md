@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **Brush key.** The Brush sub-tool (the anchor brush) is now on **Alt+1** instead of **M**, so **M** is Blender's
+  again while the tool is active. The Profile Editor's own **M** (Select / Brush inside the editor) is unchanged.
+
 ## 1.2.0+fork.36 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.35 and were checked only in Blender 5.3.0.
