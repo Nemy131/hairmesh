@@ -178,7 +178,8 @@ Model one side and let the group mirror it. The mirror plane goes through the he
 
 **Apply Symmetry** (same block) turns the mirrored half into real curves and walls now, in a new group named
 "<group> mirror", and turns the Symmetry off. Anchors on the plane stay shared between both halves; an anchor off the
-plane becomes two, one on each side.
+plane becomes two, one on each side. A Profile modifier is copied with its Extras: the copy's Noise and Curls wind the
+other way, and a Mask on the copy limits the copied Extras (fork.35).
 
 ## Duplication
 
