@@ -12,6 +12,7 @@ objects (setItemObj, renderOutliner) are the caller's."""
 from . import attach as AT
 from . import model as M
 from . import tubeanchor as TA
+from . import tubesub as SUB                                        # fork.36:
 from .conversion import new_token
 from .convert import curveOnPlane, mirrorPt, symOf, wallOnPlane
 from .curves import markAnchorsDirty
@@ -379,6 +380,7 @@ def _applyOne(P, g, later, pending, made=None):
     for t in [i for i in lst if i.type == 'tube' and (i.src in imap or i.src in flat)]:
         p = dict(TA.pruned(P.items.get(t.src), t.p))                # fork.32: an outside mirror can reuse a stale id
         p = TA.renamed(p, {} if t.src in flat else aid_map, -1)     # fork.32: shared anchors keep their ids
+        p = SUB.mirrored(p)                                         # fork.36: the strand curve's offsets, in the mirrored frame
         for k in ('rot0', 'rot1', 'rot2'):
             if p.get(k):
                 p[k] = -p[k]
