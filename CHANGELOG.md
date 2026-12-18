@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.2.0+fork.33 (unofficial fork, github.com/Nemy131/hairmesh)
+## 1.2.0+fork.35 (unofficial fork, github.com/Nemy131/hairmesh)
 
-These changes build on fork.32 and were checked only in Blender 5.3.0.
+These changes build on fork.34 and were checked only in Blender 5.3.0.
 
 - **Apply Symmetry mirrors the Extras of a Profile modifier.** The copy's Noise and Curls now wind the other way, so
   the applied half matches the mirrored half the live preview showed. Previously they wound the same way as the
@@ -15,6 +15,20 @@ These changes build on fork.32 and were checked only in Blender 5.3.0.
 - Locks you did not apply, and halves applied before this version, keep exactly the same surface. The original app and
   earlier forks wind an applied copy the right way, but they draw its Curls with fewer rings and convert them with
   fewer sections, so the coils can look coarse there.
+
+## 1.2.0+fork.34 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.32 and were checked only in Blender 5.3.0.
+
+- In **Select**, hold **Ctrl+Shift** to see the brush circle and the Bezier handles of selected curves,
+  walls, anchors or a NURBS disc. Release the keys to hide the preview.
+- **LMB drag** brushes only their handle tips under the circle, even if you start on an anchor or another curve.
+  Anchors stay put. Radius, Hardness, Mode and Mirror work as in Brush. **Affect** is ignored and stays unchanged.
+- Release the keys mid-drag and the stroke continues until you release LMB. **Esc** ends the stroke and keeps
+  the edit. Each drag is one **HairMesh Handle Brush** undo step. Select and the selection order stay the same.
+- A click without a drag changes nothing and adds no undo step. With no anchors in the selection,
+  **Ctrl+Shift + LMB drag** still paints the selection. **Ctrl** alone and **Shift** alone work as before.
+- With a selection that gives anchors, Ctrl+Shift + click / drag is now this handle brush, so use **Ctrl** alone (without Shift) for what Ctrl + click did before: detaching welded anchors, sliding connected anchors, adding or removing a NURBS disc in the Groups list, and painting the selection.
 
 ## 1.2.0+fork.32 (unofficial fork, github.com/Nemy131/hairmesh)
 

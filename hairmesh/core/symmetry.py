@@ -226,7 +226,7 @@ def _applyOne(P, g, later, pending, made=None):
       reversed, confirmed (pending false), with no source walls;
     - every Profile modifier of a mirrored curve (12526): "<name> mirror" on the mirrored curve, the profile mirrored
       across the lock (x negated, the order reversed so it keeps its winding; the three profiles of `profs` too), rot0 /
-      rot1 / rot2 negated, twist, noise and curls mirrored, masks retargeted to the copied extras (fork.33);
+      rot1 / rot2 negated, twist, noise and curls mirrored, masks retargeted to the copied extras (fork.35);
     - crowns, caps, fill holes, density items: not copied.
     Then the group's symmetry is switched off (g.sym = {...sym, on: false}) and every curve is dirty.
 
@@ -391,7 +391,7 @@ def _applyOne(P, g, later, pending, made=None):
             xmap[x.id] = nx.id
             if x.kind == 'mask' and xp.get('only') is not None:
                 masks.append(nx)
-    for m in masks:                                                 # fork.33: a mask can precede its targets
+    for m in masks:                                                 # fork.35: a mask can precede its targets
         m.p['only'] = [xmap.get(i, i) for i in onlyList(P, m)]
     for m in [i for i in lst if i.type == 'mesh' and not i.symBaked]:
         data = M.MeshData(pos=[mirrorPt(P, p, ax) for p in m.data.pos], faces=[list(reversed(f)) for f in m.data.faces])

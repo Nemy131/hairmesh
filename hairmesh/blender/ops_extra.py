@@ -66,7 +66,7 @@ def _set(key, conv=lambda v: v):
         if x is None:
             return
         v = conv(v)
-        # fork.33: the sliders edit magnitudes and keep the mirrored direction.
+        # fork.35: the sliders edit magnitudes and keep the mirrored direction.
         if key in TB.SIGNED_KEYS:
             v = TB.signedLike(x.p, key, v)
         if field_same(x.p.get(key), v):

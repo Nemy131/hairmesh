@@ -74,6 +74,26 @@ def anchorDragKey(shift, ctrl, alt, oskey=False):
     return 'radius' if ctrl else 'hardness'
 
 
+def selectHandleKeys(shift, ctrl, alt, oskey=False):
+    return shift and ctrl and not alt and not oskey
+
+
+SELECT_HANDLE_KEEP = frozenset(('LEFT_CTRL', 'RIGHT_CTRL', 'LEFT_SHIFT', 'RIGHT_SHIFT'))
+
+
+def selectHandleIdle(t, v, shift, ctrl, alt, oskey=False):
+    """fork.34: keep Select's handle preview or end it and pass the event on"""
+    if t.startswith('TIMER') or t == 'NONE':
+        return 'keep'
+    if t == 'WINDOW_DEACTIVATE' or not selectHandleKeys(shift, ctrl, alt, oskey):
+        return 'end'
+    if t in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE') or t in SELECT_HANDLE_KEEP:
+        return 'keep'
+    if t == 'LEFTMOUSE' or v == 'RELEASE':
+        return 'keep'
+    return 'end'
+
+
 def maxRadius(r0, dy_up):
     """fork: the radius after a Shift+Ctrl drag dy_up px upwards of the press (at 100 %): a pixel of radius a pixel"""
     return int(round(clamp(r0 + dy_up, R_MIN, R_MAX)))
