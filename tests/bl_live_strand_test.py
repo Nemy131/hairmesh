@@ -2,6 +2,7 @@
 """fork.36: run via tests/run_live.ps1 with HM_UI_SCALE=1 or 1.5.
 HM_SHOTS requests window captures. HM_STRAND_SYM=1 includes Apply Symmetry; HM_STRAND_SYM=only runs that group alone.
 """
+import copy
 import json
 import os
 import sys
@@ -486,6 +487,145 @@ def sheet(f):
           and strand(f).at[sid].distanceTo(moved) < 1e-6 and selection().strand == (f.tid, [sid]))
 
 
+def undo_steps(f):
+    # fork.36: single-step undo/redo for sheet actions, slider sweep without drift, delete modifier and outliner pick.
+    wm = bpy.context.window_manager
+    props = wm.hairmesh_strand
+    SUB = m('core.tubesub')
+    TA = m('core.tubeanchor')
+    orig_p = copy.deepcopy(tube(f).p)
+    # (bpy.ops from a script pushes an undo step only with undo=True: the second positional argument, as a click does)
+    orig_sel = selection().strand
+
+    # Move a second anchor so Reset Selected leaves another moved anchor for Reset All.
+    sid1 = rows(f)[1][0]
+    yield from choose(f, sid1)
+    p = xy(f, sid1)
+    q = p + Vector((round(25 * ui()), 0))
+    yield from begin(p, q)
+    yield from release(q)
+
+    before = snapshot(f), snapshot(f, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand reset selected')
+        r = bpy.ops.hairmesh.strand_reset('EXEC_DEFAULT', True, scope='SELECTED')
+    yield from redraw()
+    after = snapshot(f), snapshot(f, True)
+    check('Reset selected finished', r == {'FINISHED'} and after[0][1] != before[0][1]
+          and SUB.moved(saved().items[f.tid].p), r)
+    yield from undo()
+    check('Reset selected one undo', snapshot(f) == before[0] and snapshot(f, True) == before[1])
+    yield from redo()
+    check('Reset selected redo', snapshot(f) == after[0] and snapshot(f, True) == after[1])
+
+    before = snapshot(f), snapshot(f, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand reset all')
+        r = bpy.ops.hairmesh.strand_reset('EXEC_DEFAULT', True, scope='ALL')
+    yield from redraw()
+    after = snapshot(f), snapshot(f, True)
+    check('Reset all finished', r == {'FINISHED'} and not SUB.moved(saved().items[f.tid].p), r)
+    yield from undo()
+    check('Reset all one undo', snapshot(f) == before[0] and snapshot(f, True) == before[1])
+    yield from redo()
+    check('Reset all redo', snapshot(f) == after[0] and snapshot(f, True) == after[1])
+    yield from undo()
+
+    before = snapshot(f), snapshot(f, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand count')
+        props.strand_count = 8
+    yield from wait_settings()
+    after = snapshot(f), snapshot(f, True)
+    check('Anchors count changed to 8', len(rows(f)) == 8 and after[0][1] != before[0][1], len(rows(f)))
+    yield from undo()
+    check('Anchors count one undo', snapshot(f) == before[0] and snapshot(f, True) == before[1])
+    yield from redo()
+    check('Anchors count redo', snapshot(f) == after[0] and snapshot(f, True) == after[1])
+
+    before = snapshot(f), snapshot(f, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand off')
+        props.strand_on = False
+    yield from wait_settings()
+    after = snapshot(f), snapshot(f, True)
+    check('Use adjustments off', not SUB.on(saved().items[f.tid].p) and after[0][1] != before[0][1])
+    yield from undo()
+    check('Use adjustments off one undo', snapshot(f) == before[0] and snapshot(f, True) == before[1])
+    yield from redo()
+    check('Use adjustments off redo', snapshot(f) == after[0] and snapshot(f, True) == after[1])
+    yield from undo()
+
+    # Step 8->...->20->...->8 within one deferred interaction: must match single resample from start t.p.
+    c = state()[1].items[f.cid]
+    closed = TA._loops(c.closed, c.anchors)
+    want_rows = SUB.rows(SUB.resampled(tube(f).p, 8, closed))
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand slider sweep')
+    for n in (*range(9, 21), *range(19, 7, -1)):
+        with ov():
+            props.strand_count = n
+        yield from wait(1)
+    yield from wait_settings()
+    got_rows = rows(f)
+    err = (max(abs(a - b) for r1, r2 in zip(got_rows, want_rows) for a, b in zip(r1[1:], r2[1:]))
+           if len(got_rows) == len(want_rows) else 999.0)
+    check('Anchors slider sweep matches single resample', len(got_rows) == len(want_rows) and err < 1e-7, err)
+
+    before_rm = snapshot(f), snapshot(f, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand remove')
+        r = bpy.ops.hairmesh.strand_remove('EXEC_DEFAULT', True)
+    yield from redraw()
+    check('Remove strand curve', r == {'FINISHED'} and not SUB.has(saved().items[f.tid].p) and not SUB.has(tube(f).p), r)
+    yield from undo()
+    check('Remove strand curve one undo', snapshot(f) == before_rm[0] and snapshot(f, True) == before_rm[1])
+    yield from redo()
+    check('Remove strand curve redo', not SUB.has(saved().items[f.tid].p) and not SUB.has(tube(f).p))
+
+    with ov():
+        bpy.ops.ed.undo_push(message='Before strand add')
+        r = bpy.ops.hairmesh.strand_add('EXEC_DEFAULT', True)
+    yield from redraw()
+    after_add = snapshot(f), snapshot(f, True)
+    check('Add strand curve', r == {'FINISHED'} and SUB.has(saved().items[f.tid].p) and len(rows(f)) == 8, r)
+    yield from undo()
+    check('Add strand curve one undo', not SUB.has(saved().items[f.tid].p) and not SUB.has(tube(f).p))
+    yield from redo()
+    check('Add strand curve redo', snapshot(f) == after_add[0] and snapshot(f, True) == after_add[1])
+
+    # Sheet Delete Modifier and Outliner bar Delete both call delete_selected(keep_shape=False, item=True).
+    yield from choose(f, rows(f)[1][0])
+    before_del = snapshot(f), snapshot(f, True)
+    with ov():
+        bpy.ops.ed.undo_push(message='Before delete modifier')
+        r = bpy.ops.hairmesh.delete_selected('EXEC_DEFAULT', True, keep_shape=False, item=True)
+    yield from redraw()
+    check('Delete modifier removes tube with strand selected',
+          r == {'FINISHED'} and f.tid not in saved().items and f.tid not in state()[1].items, r)
+    yield from undo()
+    check('Delete modifier one undo restores tube and sub',
+          f.tid in saved().items and snapshot(f) == before_del[0] and snapshot(f, True) == before_del[1])
+    yield from redo()
+    check('Delete modifier redo', f.tid not in saved().items and f.tid not in state()[1].items)
+    yield from undo()
+
+    # Clicking another row in the Outliner (hairmesh.select_item) clears strand selection.
+    yield from choose(f, rows(f)[1][0])
+    with ov():
+        r = bpy.ops.hairmesh.select_item(item=f.cid)
+    yield from redraw()
+    check('Outliner row click clears strand selection',
+          r == {'FINISHED'} and selection().strand is None and selection().items == [f.cid], selection())
+
+    # Restore exact pre-group state for toon_drag and round_trip_and_convert.
+    root, P = state()
+    P.items[f.tid].p = orig_p
+    P.items[f.tid].dirty = True; P.rev += 1
+    commit(root, P, items=[f.tid])
+    yield from choose(f, orig_sel[1][0])
+
+
 def toon_drag(f):
     mesh = bpy.data.meshes.new('Shader source')
     mesh.from_pydata([(2, 0, 0), (3, 0, 0), (2, 0, 1)], [], [(0, 1, 2)])
@@ -605,7 +745,7 @@ def test():
         yield from symmetry()
         return
     f = yield from fixture('Strand Curve')
-    for case in (drag_history, selection_cases, insert_delete, guard_cases, ctrl_shift, sheet, toon_drag, round_trip_and_convert):
+    for case in (drag_history, selection_cases, insert_delete, guard_cases, ctrl_shift, sheet, undo_steps, toon_drag, round_trip_and_convert):
         print('[LIVE] group', case.__name__, flush=True)
         yield from case(f)
     if os.environ.get('HM_STRAND_SYM') == '1':

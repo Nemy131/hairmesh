@@ -1343,7 +1343,7 @@ def _draw_bar(layout, context, hm, P, sel, units_x, W, d):
     g = select.selected_group(P, sel) if P is not None else None
     op = _bar_op(b, 'hairmesh.outliner_paste', 'PASTEDOWN', bool(clipboard(context))); op.group = g.id if g is not None else -1
     b.separator(factor=0.5)
-    _bar_op(b, 'hairmesh.delete_selected', 'X', picked).keep_shape = False
+    op = _bar_op(b, 'hairmesh.delete_selected', 'X', picked); op.keep_shape = False; op.item = True  # fork.36: delete item even with strand anchors selected
 
 
 class HAIRMESH_PT_outliner(bpy.types.Panel):

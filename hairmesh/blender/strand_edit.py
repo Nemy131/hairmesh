@@ -2,7 +2,7 @@
 """Move strand-curve anchors by drag, G / R / S or the gizmo (spec section 2, class Edit)."""
 from math import sqrt
 
-from ..core import tube as TB, tubeanchor as TA, tubesub as SUB
+from ..core import edit, tube as TB, tubeanchor as TA, tubesub as SUB
 from ..core.mat4 import Mat4, Quat, applyMatrix4
 from ..core.vec3 import V3
 
@@ -15,7 +15,7 @@ def target(P, sel):
     if not s or P is None:
         return None
     t = P.items.get(s[0])
-    if t is None or t.type != 'tube' or not SUB.has(t.p):
+    if t is None or t.type != 'tube' or not SUB.has(t.p) or not edit.isVisible(P, t):  # fork.36: ignore hidden modifiers
         return None
     c = P.items.get(t.src)
     if c is None:

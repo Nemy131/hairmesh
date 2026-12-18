@@ -197,6 +197,26 @@ def test():
     refused(tid, 'scale_anchors', gz.SCALE_ONE_ANCHOR, scale=(1.5, 1.5, 1.5))
     yield from select_strand(tid, ids)
     yield from change(tid, ids, 'S 1.5', 'scale_anchors', scale=(1.5, 1.5, 1.5))
+    # fork.36: Adjust Last Operation (G delta -> undo -> re-EXEC with new delta) moves only strand anchors.
+    before = snapshot(tid)
+    want_y = expected(strand(tid), ids, 'grab_anchors', {'delta': (0, .05, 0)})
+    with ov():
+        bpy.ops.ed.undo_push(message='Before G adjust last op')
+        r1 = bpy.ops.hairmesh.grab_anchors('EXEC_DEFAULT', True, delta=(.05, 0, 0))
+    yield from redraw(10)
+    check('G before adjust finished', r1 == {'FINISHED'}, r1)
+    yield from undo()
+    with ov():
+        r2 = bpy.ops.hairmesh.grab_anchors('EXEC_DEFAULT', True, delta=(0, .05, 0))
+    yield from redraw(10)
+    after = snapshot(tid)
+    actual = strand(tid).at
+    errors = {i: actual[i].distanceTo(p) for i, p in want_y.items()}
+    sel = m('blender.select').current(bpy.context)[2]
+    check('G adjust last op finished', r2 == {'FINISHED'}, r2)
+    check('G adjust last op anchor positions', max(errors.values()) < 1e-6, errors)
+    check('G adjust last op main curve unchanged', after[0] == before[0] and after[1] != before[1])
+    check('G adjust last op keeps strand selection', getattr(sel, 'strand', None) == (tid, ids), sel)
     yield from change(tid, ids, 'G local X', 'grab_anchors', axis='X', local=True, value=.05)
     yield from change(tid, ids, 'Gizmo move', 'gizmo_drag', mode='TRANSLATE', delta=(0, .05, 0))
     key = ('TRANSLATE', 'X')

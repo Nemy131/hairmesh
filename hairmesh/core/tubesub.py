@@ -299,11 +299,21 @@ def remap(P, t, cap, a0, a1, b0, b1, more=()):
         for aid, s, v in cap.rows:
             if lo <= s <= hi:
                 cand.append((aid, _snap(y0 + (s - x0) * (y1 - y0) / (x1 - x0)), v))
-    kept = []
+    # fork.36: reserve the tip knot (u=1.0) first, inheriting the closest candidate within GAP.
+    tip_aid = None; tip_v = V3(); tip_d = GAP
+    for u, v in ends:
+        d = 1.0 - u
+        if 0.0 <= d < tip_d:
+            tip_d = d; tip_aid = None; tip_v = v
+    for aid, u, v in cand:
+        d = 1.0 - u
+        if 0.0 <= d < tip_d:
+            tip_d = d; tip_aid = aid; tip_v = v
+    kept = [[tip_aid, 1.0, tip_v]]
     for u, v in sorted(ends, key=lambda e: e[0]):
         if len(kept) < CAP and GAP <= u <= 1 and not any(abs(u - k[1]) < GAP for k in kept):
             kept.append([None, u, v])
-    used = set(); rejected = []
+    used = {tip_aid} if tip_aid is not None else set(); rejected = []
     for aid, u, v in sorted(cand, key=lambda r: (-r[2].length(), r[1])):
         if aid not in used and len(kept) < CAP and GAP <= u <= 1 and not any(abs(u - k[1]) < GAP for k in kept):
             kept.append([aid, u, v]); used.add(aid)
@@ -322,8 +332,6 @@ def remap(P, t, cap, a0, a1, b0, b1, more=()):
             k[0] = near; used.add(near)
         else:
             k[0] = nxt; nxt += 1
-    if len(kept) < CAP and not any(abs(1.0 - k[1]) < GAP for k in kept):
-        kept.append([nxt, 1.0, V3()])
     out = []
     for aid, u, v in sorted(kept, key=lambda k: k[1]):
         if not (v.x or v.y or v.z):
@@ -346,7 +354,8 @@ def scaled(p, k):
     if not isinstance(p, dict) or not _finite(k):
         return p
     sub = p.get(KEY)
-    if not isinstance(sub, dict) or not isinstance(sub.get('a'), list):
+    # fork.36: only scale known v==1 sub-curve data
+    if not isinstance(sub, dict) or type(sub.get('v')) is not int or sub['v'] != 1 or not isinstance(sub.get('a'), list):
         return p
     out = []
     for r in sub['a']:

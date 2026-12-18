@@ -22,6 +22,8 @@ def _change(P, t, p):
 class StrandDragMixin:
     def _strand_start(self, context, event, view, t, ids, sid, inserted=None):
         from ..core import tube as TB, tubesub as SUB
+        if not edit.isVisible(view.P, t):                           # fork.36: ignore hidden modifiers
+            return {'CANCELLED'}
         self.view = view; self.mode = 'strand'
         self.stube = t; self.sids = list(ids)
         self.sedit = None; self.sinserted = inserted
@@ -126,7 +128,7 @@ def boxed(view, sel, rect, add, main_inside):
     x0, y0, x1, y1 = rect
     best = []
     for t, c, S in strands.shown(view.P, sel):
-        ids = [i for i, p in S.at.items() if (q := view.project(p)) is not None and q[2] < 1
+        ids = [i for i, p in S.at.items() if (q := view.project(p)) is not None and q[2] <= 1  # fork.36: match screen_d depth
                and x0 <= q[0] <= x1 and y0 <= q[1] <= y1]
         if ids and sel.strand and t.id == sel.strand[0]:
             sel.select_strand(t.id, ids, add)
@@ -148,13 +150,19 @@ def rmb(op, context, event, view, ch):
     got = strands.pick_line(view, sel, x, y)
     if got is None or (ch is not None and not strands.strand_wins(got[0], strands.screen_d(view, ch['point'], x, y), view)):
         return None
-    from ..core import tubesub as SUB
+    from ..core import tubeanchor as TA, tubesub as SUB
     d, t, share, point = got
+    c = view.P.items[t.src]
     p0 = t.p
-    p, sid = SUB.inserted(p0, share, view.P.items[t.src].closed)
+    p, sid = SUB.inserted(p0, share, TA._loops(c.closed, c.anchors))  # fork.36: match tube.py closed rule
     if sid is None:
-        op.report({'INFO'}, f'At most {SUB.CAP} anchors on a strand curve' if len(SUB.rows(p0)) >= SUB.CAP else
-                  'Too near another strand anchor: add it a little further away')
+        if share < SUB.GAP:                                         # fork.36: distinct message near the fixed root
+            msg = 'Too near the root: the strand curve starts there'
+        elif len(SUB.rows(p0)) >= SUB.CAP:
+            msg = f'At most {SUB.CAP} anchors on a strand curve'
+        else:
+            msg = 'Too near another strand anchor: add it a little further away'
+        strands.say(op, msg)
         return {'FINISHED'}
     op.sbefore = sel.copy()
     _change(view.P, t, p)
@@ -232,7 +240,7 @@ class HAIRMESH_OT_strand_add(_StrandOperator, bpy.types.Operator):
             t = next((it for i in reversed(sel.items) for it in P.tubes() if it.src == i), None)
         if t is None:
             return self._refuse(NEED)
-        if SUB.has(t.p):
+        if SUB.has(t.p) and SUB.rows(t.p):                          # fork.36: allow replacing empty v1 sub
             return self._refuse('This modifier has a strand curve already')
         CM.rebuild_dirty(P)
         _change(P, t, SUB.made(P, t))
@@ -290,6 +298,9 @@ class HAIRMESH_OT_strand_no_duplicate(bpy.types.Operator):
         return {'CANCELLED'}
 
 
+_SLIDE = {}                                                         # fork.36: drag-start base for strand_count slider
+
+
 def _count(self):
     root, P, t = _selected(bpy.context)
     if t is None or 'sub' not in t.p:
@@ -299,14 +310,28 @@ def _count(self):
 
 
 def _set_count(self, v):
-    from ..core import tubesub as SUB
+    from ..core import tubeanchor as TA, tubesub as SUB
     root, P, t = _selected(bpy.context)
-    if t is None or not SUB.has(t.p) or len(SUB.rows(t.p)) == v:
+    if t is None or not SUB.has(t.p):
+        _SLIDE.clear()
         return
     c = P.items.get(t.src)
     if c is None:
+        _SLIDE.clear()
         return
-    _change(P, t, SUB.resampled(t.p, v, c.closed))
+    key = (root.name, t.id)
+    ends = deferred.ended()
+    saved = _SLIDE.get(key)
+    if saved is not None and t.p is saved[1] and saved[2] == ends:  # fork.36: resample from drag-start base to avoid drift
+        base = saved[0]
+    else:
+        _SLIDE.clear()
+        base = t.p
+    if len(SUB.rows(t.p)) == v:
+        return
+    out = SUB.resampled(base, v, TA._loops(c.closed, c.anchors))
+    _change(P, t, out)
+    _SLIDE[key] = (base, out, ends)
     hm = bpy.context.scene.hairmesh
     sel = select.load(hm)
     select.store(hm, Selection(sel.items, sel.anchors))
@@ -323,6 +348,7 @@ def _on(self):
 
 def _set_on(self, v):
     from ..core import tubesub as SUB
+    _SLIDE.clear()                                                  # fork.36: another setter invalidates slider base
     root, P, t = _selected(bpy.context)
     if t is None or not SUB.has(t.p) or SUB.on(t.p) == v:
         return
@@ -342,23 +368,27 @@ STRAND_ATTRS = frozenset(HairMeshStrandProps.__annotations__)
 
 def strand_rows(context, P, t):
     from .tool import GAP, block, buttons, dim_op, field, why_item
+    has = False
     rows = ()
     if 'sub' in t.p:
         from ..core import tubesub as SUB
+        has = SUB.has(t.p)
         rows = SUB.rows(t.p)
-    if not rows:
+    if not has:                                                     # fork.36: branch on SUB.has so empty v1 sub can be removed
         inner = [[buttons(context, ('op', 'hairmesh.strand_add', 'Add Strand Curve', 'ADD', {}))]]
     else:
-        sel = select.load(context.scene.hairmesh)
-        k = len(sel.strand_ids) if sel.strand and sel.strand[0] == t.id else 0
-        note = ()
-        if SUB.moved(t.p) and any(x.tube == t.id and x.visible is not False and x.kind in ('curl', 'noise') for x in P.of_type('xmod')):
-            note = ((1.0, [why_item(CURL_NOTE)]),)
-        inner = [[field('Anchors', ('prop', 'strand_count', ''), *note)], [('prop', 'strand_on', 'Use the Adjustments')]]
-        if k:
-            inner.append([('label', f'{k} of {len(rows)} Anchors Selected', 'NONE')])
-        reset = ('op', 'hairmesh.strand_reset', 'Reset Selected', 'LOOP_BACK', {'scope': 'SELECTED'})
-        inner.append([buttons(context, dim_op(reset, bool(k)), ('op', 'hairmesh.strand_reset', 'Reset All', 'LOOP_BACK', {'scope': 'ALL'}))])
+        inner = []
+        if rows:
+            sel = select.load(context.scene.hairmesh)
+            k = len(sel.strand_ids) if sel.strand and sel.strand[0] == t.id else 0
+            note = ()
+            if SUB.moved(t.p) and any(x.tube == t.id and x.visible is not False and x.kind in ('curl', 'noise') for x in P.of_type('xmod')):
+                note = ((1.0, [why_item(CURL_NOTE)]),)
+            inner = [[field('Anchors', ('prop', 'strand_count', ''), *note)], [('prop', 'strand_on', 'Use the Adjustments')]]
+            if k:
+                inner.append([('label', f'{k} of {len(rows)} Anchors Selected', 'NONE')])
+            reset = ('op', 'hairmesh.strand_reset', 'Reset Selected', 'LOOP_BACK', {'scope': 'SELECTED'})
+            inner.append([buttons(context, dim_op(reset, bool(k)), ('op', 'hairmesh.strand_reset', 'Reset All', 'LOOP_BACK', {'scope': 'ALL'}))])
         inner.append([buttons(context, ('op', 'hairmesh.strand_remove', 'Remove Strand Curve', 'X', {}))])
     return [[GAP], block('strand_curve', 'Strand Curve', 'CURVE_DATA', inner, True)]
 
