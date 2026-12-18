@@ -365,9 +365,11 @@ groups of the selection (a selected group with its nested groups, or the group r
 anchor). **Selected Anchors** moves only the selected anchors. With nothing that fits selected, these two move nothing.
 **All** (fork.13) ignores the selection: every anchor shown in the viewport moves (not a NURBS disc's ring), whatever
 is selected; curves a group's display mode hides are not shown and stay out. The header shows the Affect when it is not
-Selection.
+Selection. **Alt+4** (fork.38) switches Affect between **Selection** and **All**; from **Selected Groups** or
+**Selected Anchors** it goes to **All**.
 
-**Mirror** (fork.14), under Affect: a checkbox and an axis (**X**, **Y**, **Z**; off and X by default). With it on,
+**Mirror** (fork.14), under Affect: a checkbox and an axis (**X**, **Y**, **Z**; off and X by default; **Alt+2**,
+fork.38, turns it on or off). With it on,
 painting one side also moves the anchors on the other side: for each anchor the stroke moves, the anchor nearest its
 mirror image across the plane through the head center (within 0.5 % of the project's scale) moves by the mirrored step.
 This is for halves that are separate curves: the ones Apply Symmetry made real, or curves made symmetric by hand. (A
@@ -714,6 +716,13 @@ Blender while a pop-up is open). The tabs on the left:
   clicked, the selected ones neither), **Isolate**, **Group**, **With Head** and **Solo**, and **Guide Opacity**.
 - **Project:** the project's file, **Set Head**, **Save** / **Save As...**, **Import...**, **New...**, **Migrate Hair
   from .hairmesh...**.
+
+**Viewport Wireframe** (fork.38): turning the 3D View overlay **Wireframe** off (the header's Overlays, or the **`**
+key of Max PolyTools) hides **Anchors** and **Curves** and the wire of the live and pending preview meshes; turning it
+on shows them again. Previews made while it is off have no wire. **Sync with Viewport Wireframe** in the add-on's
+Preferences turns this off. Blender starts with the overlay's Wireframe off, so nothing is hidden until you turn it on
+and then off. Turning it on shows Anchors and Curves again, even ones you hid in Display yourself. While it is off,
+Live Shader's **Wireframe** checkbox has no effect.
 
 **Live Shader** (fork.27) lets you model hair with the body's EEVEE shading. In **Viewport > Shader From**,
 pick a mesh in the scene, then click **Live Shader**. The current 3D View switches to Material Preview.

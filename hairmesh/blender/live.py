@@ -82,7 +82,7 @@ from ..core.meshdata import clean_mesh
 from ..core.model import MeshData
 from ..core.hairmesh_io import defaultStep
 from ..core.names import group_name, unique_names
-from . import errorlog, modal_keys, naming, owner, session, slow
+from . import errorlog, modal_keys, naming, owner, session, slow, wire_sync
 from .coords import to_blender
 from .smoothing import apply_smoothing, option_on
 
@@ -1737,7 +1737,7 @@ def rebuild(context, root, P=None):
                     ob = bpy.data.objects.new(name, me)
                     ob.parent = root
                     ob.hide_select = True
-                    ob.show_wire = True
+                    ob.show_wire = wire_sync.wire_allowed(root)    # fork.38: off while the overlay's Wireframe is off
                     ob['hairmesh_type'] = 'live'
                     ob['hairmesh_group_id'] = key
                     ob['hairmesh_root'] = root.name
