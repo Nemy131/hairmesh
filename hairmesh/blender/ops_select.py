@@ -516,6 +516,10 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         hm = context.scene.hairmesh
         if hm.subtool not in ('SELECT', 'CROWN') or event.alt or event.oskey:
             return {'PASS_THROUGH'}                                 # Draw / Scissors own the click; Alt+LMB is Blender's (emulated 3-button mouse)
+        if event.ctrl and event.shift and hm.subtool == 'SELECT':
+            from . import brush as brushmod
+            if brushmod.start_select_handle(context, event, press=True):
+                return {'CANCELLED'}                                # fork.34: the handles of the selected curves, the brush's stroke (no Select undo step)
         v = View.of(context)
         if v is None:
             return {'PASS_THROUGH'}

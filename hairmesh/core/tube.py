@@ -25,7 +25,7 @@ no bpy; selection, toasts, undo steps (commit) and display objects are the calle
 The Extra modifiers (item type 'xmod', step 4.7: the core; 4.7b: the weight brush's dab):
   MASK_N / XKIND / PAINTED / SIGNED (6431-6434), TWIST_CW (9806)
   extrasOf / activeExtras / curlTurns (6435-6437)   the extras of a modifier, the turns of a curl
-  mirroredExtra / curlHand / signedLike (fork.33)   mirror an extra across a reversed frame; keep a slider's direction
+  mirroredExtra / curlHand / signedLike (fork.35)   mirror an extra across a reversed frame; keep a slider's direction
   extraRings (9660)             more rings when the lock curls or waves a lot (at most 900)
   maskAt / onlyList / extraWeight (6443-6457)   the painted weights at t, "Affects only", how much of an extra works at t
   four / rootIn (6459-6463)     a value through 4 control values; the root stays where it is
@@ -227,7 +227,7 @@ SIGNED_KEYS = ('d0', 'd1', 'd2', 'd3', 'sy', 'deg')
 
 
 def mirroredExtra(kind, p) -> dict:
-    # fork.33: the mirrored curve's frame is the reflection of N and the reversed reflection of B: every angle from N
+    # fork.35: the mirrored curve's frame is the reflection of N and the reversed reflection of B: every angle from N
     # towards B turns the other way.
     q = p.copy()
 
@@ -256,12 +256,12 @@ def mirroredExtra(kind, p) -> dict:
 
 
 def curlHand(p):
-    # fork.33: zero quarters take their direction from the rest of the curl.
+    # fork.35: zero quarters take their direction from the rest of the curl.
     return -1 if any(math.copysign(1, nullish(p.get('d' + str(k)), 1)) < 0 for k in range(4)) else 1
 
 
 def signedLike(p, key, v):
-    # fork.33: a slider edits the size of a value and keeps its direction (d0..d3 turns, sy, deg); a zero quarter
+    # fork.35: a slider edits the size of a value and keeps its direction (d0..d3 turns, sy, deg); a zero quarter
     # takes the curl's handedness (curlHand).
     cur = nullish(p.get(key), 180 if key == 'deg' else 1)
     neg = curlHand(p) < 0 if cur == 0 and key in ('d0', 'd1', 'd2', 'd3') else math.copysign(1, cur) < 0
@@ -275,7 +275,7 @@ def curlTurns(x):
     s = 0
     for k in range(4):
         s = s + nullish(x.p.get('d' + str(k)), 1)
-    return abs(s)   # fork.33: sampling is independent of handedness
+    return abs(s)   # fork.35: sampling is independent of handedness
 
 
 def curlTwist(p):

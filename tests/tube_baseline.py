@@ -3,7 +3,7 @@
 converted curves of a set of locks, written from the code BEFORE the per-anchor thickness and tilt. The unit test
 compares every float bit for bit (float.hex), so a modifier without per-anchor values cannot change.
 
-The 'symmetry' digests of noise, curl, curl_thin, curl_follow, curl_still and curl_masked are from fork.33, after the
+The 'symmetry' digests of noise, curl, curl_thin, curl_follow, curl_still and curl_masked are from fork.35, after the
 fix of Apply Symmetry (the copy of Noise and Curls now turns the other way). Every other digest is from 3894239.
 
 Do not run --write from 3894239 any more: it would bring back the six digests of the wrong copies.

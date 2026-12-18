@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Apply Symmetry with Profile extras (fork.33), using Blender 5.3's bundled Python."""
+"""Apply Symmetry with Profile extras (fork.35), using Blender 5.3's bundled Python."""
 from copy import deepcopy
 import json
 import math
