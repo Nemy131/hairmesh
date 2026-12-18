@@ -130,7 +130,7 @@ class SceneStorage(unittest.TestCase):
 
 class Viewport(unittest.TestCase):
     def setUp(self):
-        self.view = NS(P=NS(S=NS(scale=5)), project=lambda p: p.toArray() if p else None, px=lambda n: 1.5 * n)
+        self.view = NS(P=NS(S=NS(scale=5), settings=NS(view={})), project=lambda p: p.toArray() if p else None, px=lambda n: 1.5 * n)
         line = [V3(0, 0, 0), V3(20, 0, 1), V3(25, 0, 2)]
         self.t = NS(id=8)
         self.S = NS(line=line, share=[0, .8, 1], at={1: line[0], 2: line[1], 3: line[2]})
@@ -149,6 +149,20 @@ class Viewport(unittest.TestCase):
             self.assertIs(strands.shown(P, s.copy()), shown)
         t.visible = False; P.rev += 1
         self.assertEqual(strands.shown(P, s), [])
+
+    def test_batch_key_distinguishes_project_instance(self):
+        # fork.36: two distinct Project objects with identical gen/rev must not share a batch cache key.
+        P1 = edit.new_project()
+        P2 = edit.new_project()
+        P1.gen = P2.gen = 3
+        P1.rev = P2.rev = 7
+        root = NS(name='Root', matrix_world=((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
+        sel = Selection([8], [], (8, [1]))
+        k1 = strands._batch_key(root, P1, sel, True, True)
+        k2 = strands._batch_key(root, P2, sel, True, True)
+        self.assertNotEqual(k1, k2)
+        self.assertEqual(k1, strands._batch_key(root, P1, sel.copy(), True, True))
+        self.assertEqual(hash(k1), hash(strands._batch_key(root, P1, sel.copy(), True, True)))
 
     def test_pick_and_line(self):
         v = self.view
@@ -185,6 +199,30 @@ class Viewport(unittest.TestCase):
             self.assertTrue(ops.boxed(v, s, (19, -1, 21, 1), True, [1]))
             self.assertEqual(s.strand, (8, [1, 2]))
             self.assertFalse(ops.boxed(v, s, (0, 10, 10, 20), False, []))
+
+    def test_hidden_and_inactive_not_picked(self):
+        # fork.36: pick/boxed respect showAnchors, pick_line respects showCurves, boxed respects strands.active.
+        v = self.view
+        rect = (-1, -1, 26, 1)
+        with patch.object(strands, 'shown', return_value=[(self.t, None, self.S)]):
+            v.P.settings.view['showAnchors'] = False
+            self.assertIsNone(strands.pick(v, None, 20, 15))
+            s = Selection([8])
+            self.assertFalse(ops.boxed(v, s, rect, False, []))
+            self.assertIsNone(s.strand)
+            self.assertIsNotNone(strands.pick_line(v, None, 5, 10))
+
+            v.P.settings.view['showAnchors'] = True
+            v.P.settings.view['showCurves'] = False
+            self.assertIsNone(strands.pick_line(v, None, 5, 10))
+            self.assertIsNotNone(strands.pick(v, None, 20, 15))
+
+            v.P.settings.view['showCurves'] = True
+            v_ctx = NS(P=v.P, project=v.project, px=v.px, context=NS())
+            with patch.object(strands, 'active', return_value=False):
+                s = Selection([8])
+                self.assertFalse(ops.boxed(v_ctx, s, rect, False, []))
+                self.assertIsNone(s.strand)
 
 
 class StrandSheet(unittest.TestCase):
@@ -248,6 +286,7 @@ class StrandSheet(unittest.TestCase):
         with (patch.object(ops.bpy, 'context', ctx, create=True),
               patch.object(ops.deferred, 'ended', side_effect=lambda: ends[0], create=True),
               patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
+              patch.object(ops.deferred, 'on_restore', lambda _fn: None, create=True),
               patch.object(ops, '_selected', return_value=(root, P, t))):
             for v in (*range(9, 21), *range(19, 7, -1)):
                 ops._set_count(None, v)
@@ -279,6 +318,237 @@ class StrandSheet(unittest.TestCase):
                 for a, b in zip(r1[1:], r2[1:], strict=True):
                     self.assertAlmostEqual(a, b, delta=1e-12)
             self.assertGreater(max(abs(a - b) for r1, r2 in zip(SUB.rows(t.p), want) for a, b in zip(r1[2:], r2[2:])), 1e-6)
+
+    def test_set_count_cancel_restores_selection(self):
+        # fork.36: Esc on the Anchors slider restores the drag-start strand selection; failure keeps it too.
+        P = edit.new_project()
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(0, y, 0)) for y in (0, 1, 2)]
+        P.gen += 1
+        curves.rebuild_dirty(P)
+        t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        base = t.p = SUB.made(P, t, 4)
+        root = NS(name='Root')
+        hm = NS(sel_curves='', sel_anchors='', sel_strand='')
+        select.store(hm, Selection([t.id], [], (t.id, [2])))
+        ctx = NS(scene=NS(hairmesh=hm), screen=None)
+        cbs = []
+        self.addCleanup(ops._SLIDE.clear)
+        ops._SLIDE.clear()
+
+        with (patch.object(ops.bpy, 'context', ctx, create=True),
+              patch.object(ops.deferred, 'ended', return_value=0, create=True),
+              patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
+              patch.object(ops.deferred, 'on_restore', side_effect=cbs.append, create=True),
+              patch.object(ops, '_selected', return_value=(root, P, t))):
+            # Failure inside resampled must not clear the strand selection.
+            with patch.object(SUB, 'resampled', side_effect=RuntimeError('boom')):
+                with self.assertRaises(RuntimeError):
+                    ops._set_count(None, 6)
+            self.assertEqual(select.load(hm).strand, (t.id, [2]))
+            self.assertEqual(cbs, [])
+
+            ops._set_count(None, 6)
+            self.assertIsNone(select.load(hm).strand)
+            self.assertEqual(len(cbs), 1)
+            ops._set_count(None, 7)
+            self.assertEqual(len(cbs), 1)
+
+            # Deferred Esc restores the model and runs registered restore callbacks.
+            t.p = base
+            for fn in list(cbs):
+                cbs.clear()
+                fn()
+            restored = select.load(hm).prune(P)
+            self.assertEqual(restored.strand, (t.id, [2]))
+            # Same branch condition as ops_select.delete_selection (sel.strand and not item).
+            self.assertTrue(bool(restored.strand))
+
+    def test_set_count_preserves_inplace_keys(self):
+        # fork.36: in-place keys (e.g. rRef from ensureTubeRef) added during a slider drag survive the next step.
+        P = edit.new_project()
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(0, y, 0)) for y in (0, 1, 2)]
+        P.gen += 1
+        curves.rebuild_dirty(P)
+        t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        offs = {1: (0.04, -0.02, 0.01), 2: (0.09, -0.06, 0.03), 4: (-0.05, 0.08, -0.02)}
+        base = SUB.placed(SUB.made(P, t, 4), offs)
+        base.pop('rRef', None)
+        t.p = base
+        root = NS(name='Root')
+        ctx = NS(scene=NS(hairmesh=NS(sel_curves=f'[{t.id}]', sel_anchors='', sel_strand='')), screen=None)
+        self.addCleanup(ops._SLIDE.clear)
+        ops._SLIDE.clear()
+
+        with (patch.object(ops.bpy, 'context', ctx, create=True),
+              patch.object(ops.deferred, 'ended', return_value=0, create=True),
+              patch.object(ops.deferred, 'changed', lambda _ctx, _root: None, create=True),
+              patch.object(ops.deferred, 'on_restore', lambda _fn: None, create=True),
+              patch.object(ops, '_selected', return_value=(root, P, t))):
+            ops._set_count(None, 6)
+            t.p.update({'rRef': [1.0, 0.0, 0.0]})
+            ops._set_count(None, 7)
+            self.assertEqual(t.p.get('rRef'), [1.0, 0.0, 0.0])
+            self.assertEqual(t.p['sub'], SUB.resampled(base, 7, False)['sub'])
+
+    def test_strand_add_refuses_newer_version(self):
+        # fork.36: strand_add refuses unknown/newer sub schema without overwriting t.p.
+        P = edit.new_project()
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(0, y, 0)) for y in (0, 1, 2)]
+        P.gen += 1
+        curves.rebuild_dirty(P)
+        t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        future = {'sub': {'v': 2, 'a': [[1, 1.0, 0, 0, 0]]}}
+        t.p = future
+        root = NS(name='Root')
+        ctx = NS(scene=NS(hairmesh=NS(sel_curves=f'[{t.id}]', sel_anchors='', sel_strand='')))
+        reports = []
+        op = ops.HAIRMESH_OT_strand_add()
+        op.report = lambda lvl, msg: reports.append((lvl, msg))
+        with (patch.object(ops, '_selected', return_value=(root, P, t)),
+              patch.object(select, 'commit') as commit_mock):
+            res = op.execute(ctx)
+        self.assertEqual(res, {'CANCELLED'})
+        self.assertIs(t.p, future)
+        commit_mock.assert_not_called()
+        self.assertTrue(any('newer version' in msg for _, msg in reports))
+
+    def test_strand_reset_all_when_off(self):
+        # fork.36: Reset All clears non-zero offsets even when Use the Adjustments is off.
+        P = edit.new_project()
+        c = edit.makeCurve(P, None)
+        c.anchors = [edit.newAnchor(P, V3(0, y, 0)) for y in (0, 1, 2)]
+        P.gen += 1
+        curves.rebuild_dirty(P)
+        t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        t.p = SUB.switched(SUB.placed(SUB.made(P, t, 4), {2: (0.1, 0.0, 0.0)}), False)
+        root = NS(name='Root')
+        ctx = NS(scene=NS(hairmesh=NS(sel_curves=f'[{t.id}]', sel_anchors='', sel_strand='')))
+        reports = []
+        op = ops.HAIRMESH_OT_strand_reset()
+        op.scope = 'ALL'
+        op.report = lambda lvl, msg: reports.append((lvl, msg))
+        with (patch.object(ops, '_selected', return_value=(root, P, t)),
+              patch.object(select, 'commit', return_value={'FINISHED'}) as commit_mock):
+            self.assertEqual(op.execute(ctx), {'FINISHED'})
+            commit_mock.assert_called_once()
+            self.assertFalse(any(any(r[2:]) for r in SUB.rows(t.p)))
+            # With all offsets now zero, a second Reset All refuses.
+            self.assertEqual(op.execute(ctx), {'CANCELLED'})
+            self.assertTrue(any('Nothing to reset' in msg for _, msg in reports))
+
+
+class DeferredRestore(unittest.TestCase):
+    def _load_deferred(self):
+        package = ModuleType('hairmesh.blender')
+        package.__path__ = [os.path.join(sys.path[0], 'hairmesh', 'blender')]
+        recorded = []
+        bpy_stub = NS(
+            types=NS(Operator=object),
+            app=NS(background=False, timers=NS(register=lambda *a, **kw: None, is_registered=lambda *a: False, unregister=lambda *a: None)),
+            data=NS(objects={}),
+            context=NS(screen=None),
+        )
+        stubs = {
+            'hairmesh.blender': package,
+            'bpy': bpy_stub,
+            'hairmesh.blender.errorlog': NS(record=recorded.append),
+            'hairmesh.blender.live': NS(hold=lambda *a: None, held=lambda *a: False, update=lambda *a, **kw: None,
+                                        last_rebuild={}, _said_n=[0]),
+            'hairmesh.blender.modal_keys': NS(current=lambda: None),
+            'hairmesh.blender.owner': NS(visible=lambda _ctx: True),
+            'hairmesh.blender.select': NS(redraw=lambda _ctx: None),
+            'hairmesh.blender.session': NS(forget_model=lambda _n: None, get_project=lambda _r: None,
+                                           save_project=lambda _r, _p: None, is_root=lambda _r: False,
+                                           _text=lambda _r, _k: None),
+            'hairmesh.blender.slow': NS(timed=lambda *a, **kw: (lambda fn: fn)),
+        }
+        sys.modules.pop('hairmesh.blender.deferred', None)
+        with patch.dict(sys.modules, stubs):
+            from hairmesh.blender import deferred as mod
+        return mod, bpy_stub, recorded
+
+    def test_on_restore_lifecycle(self):
+        # fork.36: on_restore fires on _restore (catching errors), clears on _finish/_discard, skipped in background.
+        mod, bpy_stub, recorded = self._load_deferred()
+        ctx = NS(window=None, workspace=None, screen=None)
+        calls = []
+
+        def bad():
+            calls.append('bad')
+            raise RuntimeError('cb boom')
+
+        mod.on_restore(bad)
+        mod.on_restore(lambda: calls.append('ok'))
+        mod._restore(ctx)
+        self.assertEqual(calls, ['bad', 'ok'])
+        self.assertEqual(len(recorded), 1)
+
+        # Already cleared after _restore.
+        calls.clear()
+        mod._restore(ctx)
+        self.assertEqual(calls, [])
+
+        # _finish clears without calling.
+        mod.on_restore(lambda: calls.append('finish'))
+        mod._finish(ctx, None)
+        mod._restore(ctx)
+        self.assertEqual(calls, [])
+
+        # _discard clears without calling.
+        mod.on_restore(lambda: calls.append('discard'))
+        mod._discard()
+        mod._restore(ctx)
+        self.assertEqual(calls, [])
+
+        # Background mode does not register callbacks.
+        bpy_stub.app.background = True
+        mod.on_restore(lambda: calls.append('bg'))
+        mod._restore(ctx)
+        self.assertEqual(calls, [])
+
+
+class InvokeRestore(unittest.TestCase):
+    def test_click_and_rmb_restore_on_start_error(self):
+        # fork.36: exception inside _strand_start rolls back selection (and inserted anchor for rmb) and re-raises.
+        hm = NS(sel_curves='', sel_anchors='', sel_strand='')
+        before = Selection([8], [], (8, [1]))
+        select.store(hm, before)
+        area = NS()
+        ctx = NS(scene=NS(hairmesh=hm), area=area)
+        ev = NS(mouse_region_x=10, mouse_region_y=20, shift=False, ctrl=False)
+        p0 = {'sub': {'v': 1, 'a': [[1, 0.5, 0, 0, 0], [2, 1.0, 0, 0, 0]]}}
+        p1 = {'sub': {'v': 1, 'a': [[1, 0.5, 0, 0, 0], [3, 0.75, 0, 0, 0], [2, 1.0, 0, 0, 0]]}}
+        c = NS(closed=False, anchors=[])
+        t = NS(id=8, src=1, p=p0, dirty=False)
+        P = NS(items={1: c, 8: t}, rev=0)
+        view = NS(P=P)
+        headers = []
+
+        class BoomOp:
+            def _strand_start(self, *_a, **_kw):
+                raise RuntimeError('start failed')
+
+        with (patch.object(strands, 'active', return_value=True),
+              patch.object(strands, 'pick', return_value=(1.0, t, 2)),
+              patch.object(strands, 'pick_line', return_value=(1.0, t, 0.75, V3(0, 0, 0))),
+              patch.object(strands, 'strand_wins', return_value=True),
+              patch.object(ops.live, 'header', side_effect=lambda a, text: headers.append((a, text)), create=True),
+              patch.object(SUB, 'inserted', return_value=(p1, 3))):
+            with self.assertRaises(RuntimeError):
+                ops.click(BoomOp(), ctx, ev, view, select.load(hm), None, None)
+            self.assertEqual(select.load(hm).strand, (8, [1]))
+            self.assertIs(t.p, p0)
+            self.assertEqual(headers[-1], (area, None))
+
+            headers.clear()
+            with self.assertRaises(RuntimeError):
+                ops.rmb(BoomOp(), ctx, ev, view, None)
+            self.assertIs(t.p, p0)
+            self.assertEqual(select.load(hm).strand, (8, [1]))
+            self.assertEqual(headers[-1], (area, None))
 
 
 if __name__ == '__main__':
