@@ -1010,7 +1010,7 @@ def surface_lines(root_name, t, profs):
             preview.p = dict(t.p)
             preview.profs = profs
             preview.profile = profs[0]
-            m, _w = TB.rebuildTube(session.get_project(root), preview)
+            m, _w = TB.rebuildTube(session.get_project(root), preview, nr=TB.TUBE_NR)  # fork.37: fixed wire ring count
     except Exception:                                               # (one surface must not take the editor down)
         return None
     if m is None:

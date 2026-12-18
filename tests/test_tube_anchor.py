@@ -62,7 +62,7 @@ def line(ys=(0, 1, 2)):
     c = curve(P, [(1, y, 0) for y in ys])
     curves.rebuild_dirty(P)
     t = tube.newTube(P, c, tube.builtinProfile('Diamond'))
-    t.p.update(collapse=False, r0=0.2, r1=0.2, r2=0.2)
+    t.p.update(collapse=False, r0=0.2, r1=0.2, r2=0.2, bend=0)     # fork.37: these tests pin the fork.36 path (Bend Angle 0)
     return P, c, t
 
 
@@ -463,6 +463,7 @@ class Curls(unittest.TestCase):
 def profiled(P, c, *vals):
     curves.rebuild_dirty(P)
     t = tube.newTube(P, c, tube.builtinProfile('Triangle'))
+    t.p['bend'] = 0                                                 # fork.37: the fork.36 path
     set_values(c, t, *vals)
     return t
 
