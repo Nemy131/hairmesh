@@ -75,7 +75,9 @@ The Action column is the name in the list of shortcuts in the preferences.
 | O | Any sub-tool | HairMesh Outliner | Open the pop-up |
 | 4 | Any sub-tool | HairMesh Guides Sub-tool | Guides: guide lines — drag a line across curves, place a NURBS disc or draw one with the pencil |
 | 5 | Any sub-tool | HairMesh Crown Sub-tool | Crown: place the whorl on the head, the parting, the connector and the crown curves |
-| M | Any sub-tool | HairMesh Brush Sub-tool | Brush: move, smooth, inflate or shrink the anchors under a circle |
+| Alt+1 | Any sub-tool | HairMesh Brush Sub-tool | Brush: move, smooth, inflate or shrink the anchors under a circle |
+| Alt+2 | Any sub-tool | Context Toggle | Brush: turn Mirror on or off |
+| Alt+4 | Any sub-tool | Context Toggle Values | Brush: switch Affect between Selection and All (Selected Groups or Selected Anchors go to All) |
 | V | Any sub-tool | HairMesh Edges Sub-tool | Edges: pick edges of a converted mesh and turn the path into curves |
 | 6 | Any sub-tool | HairMesh Modifiers Tab | Open the HairMesh Menu on the Modifiers tab: Profile, Extra and Topology, with any sub-tool |
 
@@ -106,7 +108,7 @@ These keys switch sub-tools directly, without opening a pie. In the Q pie each s
 | 3 | Scissors | Drag a line across curves to cut them, or cut a wall in two |
 | 4 | Guides | Guide lines — drag a line across curves, place a NURBS disc or draw one with the pencil |
 | 5 | Crown | Place the whorl on the head, the parting, the connector and the crown curves |
-| M | Brush | Move, smooth, inflate or shrink the anchors under a circle |
+| Alt+1 | Brush | Move, smooth, inflate or shrink the anchors under a circle |
 | V | Edges | Pick edges of a converted mesh and turn the path into curves |
 
 ## In a modal

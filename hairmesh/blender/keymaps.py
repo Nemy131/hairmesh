@@ -41,6 +41,10 @@ TOOL_ITEMS = (
     ('hairmesh.subtool_select', {'type': 'ONE', 'value': 'PRESS'}, {'pass_through': False}),   # 1: select
     ('hairmesh.subtool_draw', {'type': 'TWO', 'value': 'PRESS'}, {'pass_through': False}),     # 2: draw a curve (KeyC in the original; C is the Circle Select below)
     ('hairmesh.subtool_scissors', {'type': 'THREE', 'value': 'PRESS'}, {'pass_through': False}),   # 3: scissors
+    # fork.38 (the owner's request): the anchor Brush's Mirror on Alt+2, its Affect between Selection and All on Alt+4 —
+    # Blender's own context toggles on the brush settings (their update redraws the brush header)
+    ('wm.context_toggle', {'type': 'TWO', 'value': 'PRESS', 'alt': True}, {'data_path': 'window_manager.hairmesh_brush.brush_mirror'}),
+    ('wm.context_toggle_enum', {'type': 'FOUR', 'value': 'PRESS', 'alt': True}, {'data_path': 'window_manager.hairmesh_brush.brush_anchor_limit', 'value_1': 'SELECTION', 'value_2': 'ALL'}),
     ('hairmesh.select_circle', {'type': 'C', 'value': 'PRESS'}, {}),                           # C: Circle Select of anchors and curves (ops_select, 3.3)
     ('hairmesh.subtool_scissors', {'type': 'K', 'value': 'PRESS'}, {'pass_through': False}),   # K: scissors too (the original's key)
     ('hairmesh.guide_pencil_cancel', {'type': 'ESC', 'value': 'PRESS'}, {}),                   # Esc with a pencil loop being drawn (4.2): drop it (passes through otherwise)

@@ -27,7 +27,7 @@ from ..core import crown as CR
 from ..core import edit
 from ..core.meshdata import clean_mesh
 from ..core.names import unique_names
-from . import errorlog, naming, session, slow
+from . import errorlog, naming, session, slow, wire_sync
 from .coords import to_blender
 from .smoothing import apply_smoothing, option_on
 
@@ -191,7 +191,7 @@ def sync(context, root, P, commit=True):
                     for k, s in enumerate(mats):
                         if s is not None and s.name == MAT_PREVIEW and s.get('hairmesh_material'):
                             mats[k] = mat
-                ob.show_wire = pend
+                ob.show_wire = pend and wire_sync.wire_allowed(root)   # fork.38: off while the overlay's Wireframe is off
                 ob.hide_select = pend                               # a preview is not a deliverable yet
                 ob['hairmesh_pending'] = pend
             object_tint(ob, P, m)
