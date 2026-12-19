@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0+fork.39 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **The Brush moves strand anchors.** With a [Strand Curve](docs/tools.md#strand-curve) shown, the anchor Brush
+  (**Alt+1**, **Brush: Anchors**) moves its square anchors inside the circle too, with the same Screen / Surface Mode,
+  Radius and Hardness, and saves them as strand adjustments, the same as a drag in Select (the root and a closed
+  curve's seam stay). A strand anchor under the circle moves by the brush's step once, also when the main anchors
+  under the circle move the lock beneath it. **Shift+Alt** smooths strand anchors along the strand curve. **Affect**:
+  Selection and All take every strand anchor shown, Selected Anchors the selected ones, Selected Groups those of the
+  locks in the groups of the selection. **Mirror** moves the strand anchors of the other side (an Apply Symmetry copy).
+  Inflate, shrink and the Handles target leave strand anchors alone; a strand curve whose Use the Adjustments is off
+  stays. One stroke is one undo step. The strand curve is now drawn in the Brush sub-tool as well (picked and
+  edited in Select as before). The Brush no longer refuses a stroke while strand anchors are selected.
+
 ## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
 
 Checked only in Blender 5.3.0.

@@ -357,6 +357,20 @@ of this section is about **Anchors**.
 
 With curves, walls (their two curves), anchors or a NURBS disc selected, only those anchors move (walls and anchors: fork.11). **Esc** goes back to Select.
 
+**Strand anchors** (fork.39). The square anchors of a [Strand Curve](#strand-curve) shown (select its Profile
+modifier, an Extra, its curve or an anchor of it) move with the Brush as well, with the same Mode, Radius and
+Hardness. The result is saved as a strand adjustment, the same as a drag in Select: the root stays, the end anchor of a
+closed curve stays on the seam, and an adjustment reaches as far as the neighbour anchors. A strand anchor under the
+circle moves by the brush's step once, also when the main anchors under the circle move the lock beneath it; the
+strand anchors outside the circle follow the main curve as before. **Shift+Alt** smooths a strand anchor towards its
+neighbours on the strand curve (the root for the first one; the tip stays). Inflate, shrink and the **Handles**
+target leave strand anchors alone. **Affect**: **Selection** and **All** move every strand anchor shown inside the
+circle; **Selected Anchors** only the selected strand anchors; **Selected Groups** the strand anchors of a lock whose
+curve is in the groups of the selection. The main anchors follow the Affect as before, so with only the modifier
+selected, **Selection** moves the main anchors inside the circle too: use **Selected Anchors** to move strand anchors
+alone. A strand curve whose **Use the Adjustments** is off stays. **Mirror** pairs strand anchors with the strand
+anchors of the other side (the copy **Apply Symmetry** made), as it pairs main anchors.
+
 In a quad view or with more than one 3D View or window (3ds Max PolyTools' split view and Floating Viewport), the
 brush goes with the pointer to the 3D View it is over (fork.10).
 
@@ -477,8 +491,9 @@ below the Extra list and above **Convert to Curves & Walls**. Click **Add Strand
 anchors follows the **Curls** turns and **Noise** (4 to 32). You can resample the count between 2 and 48 with
 **Anchors** on the sheet.
 
-**Show it.** The strand curve appears and can be edited only in **Select**. Selecting the Profile modifier, one of
-its Extras, its source curve or an anchor of that curve draws the strand curve as a teal line with square anchors.
+**Show it.** The strand curve appears in **Select** and in the [Brush](#brush) (fork.39), and is picked and edited
+in **Select**. Selecting the Profile modifier, one of its Extras, its source curve or an anchor of that curve draws the
+strand curve as a teal line with square anchors.
 
 Dragging a single strand anchor to the right reshapes the stretch between its neighbours:
 
@@ -517,7 +532,8 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
 
 **Limits.**
 
-- The **Brush** does not move strand anchors yet (planned for the next version).
+- The [Brush](#brush) moves strand anchors only with **Brush** set to **Anchors**: inflate and shrink leave them
+  alone (fork.39). Its Mirror warnings (the orange X and the magenta marks) are for main anchors only.
 - **Shift+D** cannot duplicate strand anchors and shows a notice instead.
 - While a strand curve is shown, **RMB** on its line adds a strand anchor. On a lock without **Curls** or **Noise**
   the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).

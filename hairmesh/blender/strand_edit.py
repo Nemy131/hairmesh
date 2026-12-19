@@ -117,6 +117,18 @@ class Edit:
             vals[i] = (d.dot(N), d.dot(B), d.dot(T))
         self._set(vals)
 
+    def place(self, points, axes=None):
+        """fork.39, the Brush: each anchor of `points` ({id: model point}) put at its point, read in `axes` ({id: (base,
+        (N, B, T))}: the places the main curve gives now) or in the press's; the fixed tip of a closed curve stays"""
+        vals = {}
+        for i, q in points.items():
+            if i in self.fixed or i not in self.base:
+                continue
+            base, (N, B, T) = axes[i] if axes is not None else (self.base[i], self.frame[i])
+            d = q.clone().sub(base)
+            vals[i] = (d.dot(N), d.dot(B), d.dot(T))
+        self._set(vals)
+
     def move(self, delta):
         if not hasattr(delta, 'x'):
             delta = V3(*delta)
