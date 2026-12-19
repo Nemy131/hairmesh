@@ -116,6 +116,8 @@ class HairMeshPreferences(AddonPreferences):
     # them open while the item is selected (an addition of the port)
     # lot 1.3b (F3): Solo, kept between sessions as the original keeps it (localStorage); ops_isolate
     solo: BoolProperty(name='Solo', description='Show only the working group, switching as the selection moves to another group', default=False)
+    # fork.38: the overlay's Wireframe followed by the anchors, the curves and the previews' wire (wire_sync.py)
+    sync_viewport_wireframe: BoolProperty(name='Sync with Viewport Wireframe', description="The viewport overlay's Wireframe (also the ` key of Max PolyTools) shows / hides the anchors, the curves and the preview meshes' wire together", default=True)
     outliner_open_on_select: BoolProperty(name='Outliner: Open Groups on Select', description='Keep the groups above the selected item open in the HairMesh Outliner while it is selected (the Reveal button does it once)', default=False)
     # part 2 of the lot of 16/10/2026: the blocks of the sheets (group / curve / wall / anchors) the user opened or
     # closed, remembered between openings of the HairMesh Menu and between sessions (tool.block_open)
@@ -225,6 +227,7 @@ def draw_preferences(p, layout, context):
     col.prop(p, 'global_shortcut')
     col.prop(p, 'tool_shortcuts')
     col.prop(p, 'outliner_open_on_select')
+    col.prop(p, 'sync_viewport_wireframe')                         # fork.38:
     row = col.row()
     row.alignment = 'LEFT'                                          # (the name, then Auto / Show at the width of their texts: expanded, they took the whole page)
     row.label(text='Curves of New Groups:')

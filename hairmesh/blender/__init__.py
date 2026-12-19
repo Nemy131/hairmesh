@@ -8,6 +8,7 @@ from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_p
 
 from . import live_shader
 from . import ops_strand                                            # fork.36:
+from . import wire_sync                                             # fork.38:
 
 _CLASSES = (import_project.HAIRMESH_OT_import_project, project_ops.HAIRMESH_OT_new_project, project_ops.HAIRMESH_OT_set_head,
             project_ops.HAIRMESH_OT_export_project, project_ops.HAIRMESH_OT_save_project, migrate_op.HAIRMESH_OT_migrate_project, *convert_op.CLASSES)
@@ -57,6 +58,7 @@ def register():
     ops_isolate.register()                                          # Isolate and Solo (lot 1.3b, F3)                                         # the HairMesh Outliner (O), U1
     live.register()
     live_shader.register()
+    wire_sync.register()                                            # fork.38: the overlay's Wireframe followed
     deferred.register()                                             # the conversion sliders' rebuild and undo step when the slider is let go
     tool.register()                                                 # the WorkSpaceTool: its keymap goes to keyconfigs.addon
     topology_check.register()
@@ -74,6 +76,7 @@ def unregister():
     topology_check.unregister()
     tool.unregister()
     deferred.unregister()
+    wire_sync.unregister()                                          # fork.38:
     live_shader.unregister()
     live.unregister()
     ops_isolate.unregister()

@@ -125,7 +125,8 @@ class HairMeshBrushProps(PropertyGroup):
     brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
     # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
-    brush_anchor_limit: EnumProperty(name='Affect', items=(('SELECTION', 'Selection', 'Only what is selected: the anchors of the selected curves, walls (their two curves) or NURBS disc, and the selected anchors; with nothing selected, every anchor shown', 0),
+    # fork.38: its update redraws the header of a running Brush (Alt+4 switches it while painting)
+    brush_anchor_limit: EnumProperty(name='Affect', update=lambda self, context: _mode_changed(context), items=(('SELECTION', 'Selection', 'Only what is selected: the anchors of the selected curves, walls (their two curves) or NURBS disc, and the selected anchors; with nothing selected, every anchor shown', 0),
                                                            ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
                                                            ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2),
                                                            ('ALL', 'All', 'Every anchor shown, whatever is selected (not the ring of a NURBS disc)', 3)), default='SELECTION')   # (ALL: fork.13)

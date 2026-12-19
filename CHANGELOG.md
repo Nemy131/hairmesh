@@ -15,6 +15,23 @@ Checked only in Blender 5.3.0.
   stays. One stroke is one undo step. The strand curve is now drawn in the Brush sub-tool as well (picked and
   edited in Select as before). The Brush no longer refuses a stroke while strand anchors are selected.
 
+## 1.2.0+fork.38 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **Viewport Wireframe sync.** Turning the 3D View overlay **Wireframe** off (the header's Overlays, or the **`** key
+  of Max PolyTools) hides the anchors, the curves and the wire of the live and pending preview meshes in every
+  HairMesh project of the scene; turning it on shows them again. Previews made while it is off follow it, Live
+  Shader's Wire included. **Preferences > Sync with Viewport Wireframe** turns this off.
+  - Blender starts with the overlay's Wireframe off, so nothing is hidden until you turn it on and off once.
+  - Turning it on shows Anchors and Curves again, even ones you hid in Display yourself.
+  - While it is off, Live Shader's **Wireframe** checkbox has no effect.
+  - The state is kept with the project's root in the .blend: it survives undo, redo and reopening the file, and an
+    undo that brings back the other state follows the overlay again.
+- **Brush keys.** While the HairMesh tool is active, **Alt+2** turns the Brush's **Mirror** on or off and **Alt+4**
+  switches **Affect** between **Selection** and **All** (from Selected Groups or Selected Anchors it goes to All). A
+  running Brush's header follows at once.
+
 ## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
 
 Checked only in Blender 5.3.0.
