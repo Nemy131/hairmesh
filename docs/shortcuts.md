@@ -196,6 +196,9 @@ In **Select**, while a Profile modifier's [Strand Curve](tools.md#strand-curve) 
 | X / Delete | Remove the selected strand anchors (a tip anchor returns to 0 instead) |
 | Shift+D | Notice only (strand anchors cannot be duplicated) |
 
+In the **Brush** sub-tool (**Alt+1**, **Brush: Anchors**), LMB drag also moves the strand anchors inside the circle and
+**Shift+Alt** smooths them (fork.39; see [Brush](tools.md#brush)).
+
 ### Profile Thickness and Tilt (Alt+S, Ctrl+T)
 
 With no anchors selected, a curve, Profile modifier or Extra targets the whole lock. A group targets all its

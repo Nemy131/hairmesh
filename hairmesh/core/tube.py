@@ -716,13 +716,9 @@ def strand(P, it, c):
     if R:
         F0 = _baseFrames(P, it, c, ex, TUBE_NR, ev)[0] if SUB.moved(it.p) else F
         E = editFrames(P, it, c); closed = TA._loops(c.closed, c.anchors)
+        base, frame = _anchorAxes(F0, E, R)
         for aid, t, n, b, u in R:
-            i, w = _interval(F0, t)
-            p = F0[i].p
-            if w:
-                p = p.clone().lerp(F0[i + 1].p, w)
-            base[aid] = p
-            frame[aid] = _frameAt(E, t)[1:]
+            p = base[aid]
             if enabled and not (closed and t == 1) and (n or b or u):
                 p = _offset(p, frame[aid], (n, b, u))
             at[aid] = points.setdefault(t, p)
@@ -732,6 +728,30 @@ def strand(P, it, c):
     if len(memo) > 64:
         memo.pop(next(iter(memo)))
     return out
+
+
+def _anchorAxes(F0, E, R):
+    base = {}; frame = {}
+    for aid, t, *_d in R:
+        i, w = _interval(F0, t)
+        p = F0[i].p
+        if w:
+            p = p.clone().lerp(F0[i + 1].p, w)
+        base[aid] = p
+        frame[aid] = _frameAt(E, t)[1:]
+    return base, frame
+
+
+def strandAxes(P, it, c):
+    """fork.39: (Strand.base, Strand.frame, the root) of an adjusted strand curve without its line, for the Brush, which
+    reads them again whenever the main curve under a stroke moved. Without Extras the edit frames are the base frames
+    (the same sweep), so one sweep serves both; with Extras the base frames are the memoised ones strand() reads too."""
+    if c is None or len(c.samples) < 2 or c.arc is None:
+        return None
+    ex = activeExtras(P, it)
+    E = editFrames(P, it, c)
+    F0 = E if not ex and len(E) == TUBE_NR else _baseFrames(P, it, c, ex, TUBE_NR, TA.evaluator(c, it.p))[0]
+    return (*_anchorAxes(F0, E, SUB.rows(it.p)), F0[0].p)
 
 
 def strandShare(P, it, c, point):
