@@ -77,7 +77,7 @@ The Action column is the name in the list of shortcuts in the preferences.
 | 5 | Any sub-tool | HairMesh Crown Sub-tool | Crown: place the whorl on the head, the parting, the connector and the crown curves |
 | Alt+1 | Any sub-tool | HairMesh Brush Sub-tool | Brush: move, smooth, inflate or shrink the anchors under a circle |
 | Alt+2 | Any sub-tool | Context Toggle | Brush: turn Mirror on or off |
-| Alt+4 | Any sub-tool | Context Toggle Values | Brush: switch Affect between Selection and All (Selected Groups or Selected Anchors go to All) |
+| Alt+4 | Any sub-tool | Context Toggle Values | Brush: switch Affect between Selection and All (Selected Groups or Selected Anchors go to All); with strand anchors selected, Selection moves only them |
 | V | Any sub-tool | HairMesh Edges Sub-tool | Edges: pick edges of a converted mesh and turn the path into curves |
 | 6 | Any sub-tool | HairMesh Modifiers Tab | Open the HairMesh Menu on the Modifiers tab: Profile, Extra and Topology, with any sub-tool |
 
@@ -197,6 +197,9 @@ In **Select**, while a Profile modifier's [Strand Curve](tools.md#strand-curve) 
 | RMB on the line | Insert a strand anchor there (up to 48) |
 | X / Delete | Remove the selected strand anchors (a tip anchor returns to 0 instead) |
 | Shift+D | Notice only (strand anchors cannot be duplicated) |
+
+In the **Brush** sub-tool (**Alt+1**, **Brush: Anchors**), LMB drag also moves the strand anchors inside the circle and
+**Shift+Alt** smooths them (fork.39; see [Brush](tools.md#brush)).
 
 ### Profile Thickness and Tilt (Alt+S, Ctrl+T)
 

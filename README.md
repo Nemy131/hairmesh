@@ -69,7 +69,7 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   **Twist the Profile** in the Curls is an amount now, with its own start along the lock and a share per anchor.
 - **[Strand Curve](docs/tools.md#strand-curve)** (fork.36): a sub-curve along a Profile modifier's lock. Click
   **Add Strand Curve** on the modifier sheet, then drag its square anchors in Select to shape the lock after Curls
-  and Noise without touching the main curve.
+  and Noise without touching the main curve. The anchor Brush moves them too (fork.39).
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.
