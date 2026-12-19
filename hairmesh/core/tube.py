@@ -596,6 +596,8 @@ def _sharedSweep(P, c, count):
     """fork.39: sweepFrames of a curve, kept while its samples and the scene's centre stay: the edit frames and the
     Extras' frames of every modifier of the curve read the same sweep (the Brush reads them at every step the main
     curve moves). Read only, as every memoised frame list here"""
+    if not MEMO_EXTRAS[0]:                                          # (the memo off: as before, a sweep for each)
+        return sweepFrames(P, c, count)
     ctr = P.S.center; center = (ctr.x, ctr.y, ctr.z)
     memo = P._memo.setdefault('sweeps', {})
     e = memo.get((c.id, count))

@@ -343,6 +343,22 @@ def selection_rules(f):
           [i for i in f.ids if s1.at[i].distanceTo(s0.at[i]) > 1e-6] == [sid])
     check('Selection keeps the strand selection', selection().strand == (f.tid, [sid]), selection())
     yield from undo()
+    # R2: the Handles target keeps Selection as before (the strand selection does not turn it into the selection alone)
+    brush = m('blender.brush'); AB = m('core.anchorbrush'); bp = brush.props()
+    op = type('Op', (), {'temporary': False})()
+    sel = selection()
+    check('Selection, strand anchors selected: Anchors target limits the main anchors to the selection',
+          brush.anchor_limit(op, bp, sel, 'ANCHORS') == AB.SELECTED)
+    check('Selection, strand anchors selected: Handles target keeps Selection',
+          brush.anchor_limit(op, bp, sel, 'HANDLES') == 'SELECTION')
+    yield from brush_on('SELECTION', target='HANDLES', radius=radius, hardness=1.0)
+    before_h = snapshot(f)
+    yield from stroke(a, a + Vector((round(20 * ui()), round(15 * ui()))))
+    after_h = snapshot(f)
+    check('Selection + Handles, strand anchors selected: the main handles move as before',
+          after_h[0] != before_h[0] and after_h[1] == before_h[1])
+    yield from undo()
+    check('Selection + Handles: undone', snapshot(f) == before_h)
     yield from brush_on('ALL', radius=radius, hardness=1.0)
     yield from stroke(p, q)
     s1 = strand(f)

@@ -367,8 +367,9 @@ neighbours on the strand curve (the root for the first one; the tip stays). Infl
 target leave strand anchors alone. **Affect** takes strand anchors by the same rules as main anchors:
 
 - **Selection**: with strand anchors selected, only those move, and the main anchors stay. With main anchors,
-  curves, walls or a NURBS disc selected, the strand anchors stay. With only the Profile modifier, an Extra or a group
-  selected, every strand anchor shown inside the circle moves, and the main anchors inside it too (as before).
+  curves, walls or a NURBS disc selected, the strand anchors stay. With only the Profile modifier or an Extra
+  selected, every strand anchor shown inside the circle moves, and the main anchors inside it too (as before). This
+  holds with **Brush** set to **Anchors**; the **Handles** target works on the main anchors' handles as before.
 - **All**: every strand anchor shown inside the circle, with every main anchor shown.
 - **Selected Anchors**: only the selected strand anchors.
 - **Selected Groups**: the strand anchors of a lock whose curve is in the groups of the selection.
@@ -543,8 +544,9 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
 - The [Brush](#brush) moves strand anchors only with **Brush** set to **Anchors**: inflate and shrink leave them
   alone (fork.39). Its Mirror warnings (the orange X and the magenta marks) are for main anchors only.
 - When the Brush moves main anchors and strand anchors together, each step reads the moved locks' frames again: about
-  1 ms per lock without Extras and about 3 ms per lock with Curls (in Blender 5.3.0 on the test PC). A circle over
-  twenty locks with Curls costs some 50 ms a step; use a smaller circle, or **Selected Anchors**, to keep it light.
+  1 to 1.5 ms per lock without Extras and about 2.5 to 3.5 ms per lock with Curls, measured on the steps after the
+  first (the press itself costs more), in Blender 5.3.0 on the test PC. A circle over twenty locks with Curls costs
+  some 50 to 70 ms a step; use a smaller circle, or **Selected Anchors**, to keep it light.
 - **Shift+D** cannot duplicate strand anchors and shows a notice instead.
 - While a strand curve is shown, **RMB** on its line adds a strand anchor. On a lock without **Curls** or **Noise**
   the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).
