@@ -8,9 +8,12 @@ Checked only in Blender 5.3.0.
   (**Alt+1**, **Brush: Anchors**) moves its square anchors inside the circle too, with the same Screen / Surface Mode,
   Radius and Hardness, and saves them as strand adjustments, the same as a drag in Select (the root and a closed
   curve's seam stay). A strand anchor under the circle moves by the brush's step once, also when the main anchors
-  under the circle move the lock beneath it. **Shift+Alt** smooths strand anchors along the strand curve. **Affect**:
-  Selection and All take every strand anchor shown, Selected Anchors the selected ones, Selected Groups those of the
-  locks in the groups of the selection. **Mirror** moves the strand anchors of the other side (an Apply Symmetry copy).
+  under the circle move the lock beneath it. **Shift+Alt** smooths strand anchors along the strand curve. **Affect**
+  follows the main anchors' rules: Selection with strand anchors selected moves only those (the main anchors stay),
+  with main anchors or curves selected no strand anchor, and with only the modifier selected every strand anchor
+  shown; All every strand anchor shown; Selected Anchors the selected ones; Selected Groups those of the locks in the
+  groups of the selection. Moving many locks' main and strand anchors together costs about 1 ms (3 ms with Curls)
+  per lock and step. **Mirror** moves the strand anchors of the other side (an Apply Symmetry copy).
   Inflate, shrink and the Handles target leave strand anchors alone; a strand curve whose Use the Adjustments is off
   stays. One stroke is one undo step. The strand curve is now drawn in the Brush sub-tool as well (picked and
   edited in Select as before). The Brush no longer refuses a stroke while strand anchors are selected.

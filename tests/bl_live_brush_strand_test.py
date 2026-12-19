@@ -13,7 +13,9 @@ from mathutils import Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hm_live import check, commit, ev, m, ov, redraw, redo, run, saved, state, undo, view3d, wait
+from unittest.mock import patch
+
+from hm_live import check, commit, ev, m, ov, redraw, redo, reopen, run, saved, state, undo, view3d, wait
 
 
 def ui():
@@ -153,6 +155,11 @@ def stroke(p, q, steps=6, keys=(), **mods):
     yield from redraw()
 
 
+def mains(f):
+    P = state()[1]
+    return [tuple(P.anchors[a].pos.toArray()) for a in f.aids]
+
+
 def push(name):
     with ov():
         bpy.ops.ed.undo_push(message=name)
@@ -224,6 +231,8 @@ def selection_affect(f):
 def smooth(f):
     yield from choose(f, [])
     yield from brush_on('ALL', radius=10, hardness=1.0)
+    push('Before the kink')
+    start = snapshot(f)[1]
     sid = f.ids[3]
     p = xy(f, sid)
     yield from stroke(p, p + Vector((round(40 * ui()), 0)))       # (a kink to smooth out)
@@ -237,10 +246,18 @@ def smooth(f):
     check('Shift+Alt smooths the strand anchor towards its neighbours', s1.at[sid].distanceTo(mid) < d0 - 1e-4,
           (d0, s1.at[sid].distanceTo(mid)))
     check('Smooth: the main curve unchanged', snapshot(f)[0] == before[0])
+    smoothed = snapshot(f)
+    yield from undo()
+    check('Smooth: one undo step takes the smoothing back', snapshot(f) == before)
+    yield from redo()
+    check('Smooth: redo', snapshot(f) == smoothed)
     tip = f.ids[-1]
     tp = xy(f, tip)
     yield from stroke(tp, tp + Vector((1, 1)), steps=4, keys=('LEFT_SHIFT', 'LEFT_ALT'), shift=True, alt=True)
     check('Smooth: the tip stays', strand(f).at[tip].distanceTo(s1.at[tip]) < 1e-9)
+    for _ in range(3):                                              # (the tip's stroke, the smoothing, the kink)
+        yield from undo()
+    check('Smooth: back to the fixture', snapshot(f)[1] == start, snapshot(f)[1])
 
 
 def other_presses(f):
@@ -297,13 +314,206 @@ def with_the_main_curve(f):
     check('All: the strand anchors inside moved by the drag, once', inside and err < 2, (inside, err))
     yield from undo()
     check('All: one undo takes back the main curve and the strand', snapshot(f) == before)
-    yield from choose(f, None)                                      # (nothing selected: no strand curve shown, the main anchors alone)
     m('blender.select').store(bpy.context.scene.hairmesh, m('core.selection').Selection())
     yield from redraw()
     del times[:]
     yield from stroke(p, p + d, steps=8)
     print('[LIVE] dab ms (the same stroke, main anchors alone):', ' '.join(f'{1e3 * t:.1f}' for t in times), flush=True)
     yield from undo()
+
+
+def selection_rules(f):
+    """C4: Selection with strand anchors selected moves those alone, the main anchors stay; main anchors selected: no
+    strand anchor moves; All keeps the strand selection"""
+    P = state()[1]
+    a = project(P.anchors[f.aids[1]].pos)
+    sid = min(f.ids, key=lambda i: (xy(f, i) - a).length)
+    radius = round(140 / ui())
+    yield from choose(f, [sid])
+    yield from brush_on('SELECTION', radius=radius, hardness=1.0)
+    p = xy(f, sid)
+    q = p + Vector((round(20 * ui()), 0))
+    check('A main anchor lies under the circle', (a - p).length < radius * ui() - 2)
+    s0 = strand(f); before = snapshot(f)
+    push('Before Selection with strand anchors')
+    yield from stroke(p, q)
+    s1 = strand(f)
+    check('Selection, strand anchors selected: the main curve stays', snapshot(f)[0] == before[0])
+    check('Selection, strand anchors selected: only the selected one moves',
+          [i for i in f.ids if s1.at[i].distanceTo(s0.at[i]) > 1e-6] == [sid])
+    check('Selection keeps the strand selection', selection().strand == (f.tid, [sid]), selection())
+    yield from undo()
+    yield from brush_on('ALL', radius=radius, hardness=1.0)
+    yield from stroke(p, q)
+    s1 = strand(f)
+    check('All with strand anchors selected: main and strand anchors move', snapshot(f)[0] != before[0]
+          and sum(1 for i in f.ids if s1.at[i].distanceTo(s0.at[i]) > 1e-6) > 1)
+    check('All keeps the strand selection', selection().strand == (f.tid, [sid]), selection())
+    yield from undo()
+    Selection = m('core.selection').Selection
+    m('blender.select').store(bpy.context.scene.hairmesh, Selection([f.cid], []))
+    yield from brush_on('SELECTION', radius=radius, hardness=1.0)
+    check('The curve selected shows its strand curve', bool(m('blender.strands').shown(state()[1], selection())))
+    yield from stroke(p, q)
+    check('Selection, the main curve selected: no strand anchor moves', snapshot(f)[1] == before[1]
+          and snapshot(f)[0] != before[0])
+    yield from undo()
+    check('Selection rules: undone', snapshot(f) == before)
+
+
+def nothing_to_limit(f):
+    """C6: Selected Anchors, strand anchors selected and nothing else: a shrink has nothing to move, and says so"""
+    yield from choose(f, [f.ids[3]])
+    yield from brush_on('ANCHORS')
+    live = m('blender.live'); AB = m('core.anchorbrush')
+    said = []
+    real = live.notify
+
+    def notify(context, text, *a, **k):
+        said.append(text)
+        return real(context, text, *a, **k)
+    p = xy(f, f.ids[3])
+    with patch.object(live, 'notify', notify):
+        yield from stroke(p, p + Vector((10, 0)), keys=('LEFT_CTRL', 'LEFT_ALT'), ctrl=True, alt=True)
+    check('Shrink with strand anchors alone: the Affect notice', AB.NOTHING_TO_LIMIT['ANCHORS'] in said, said)
+    said.clear()
+    with patch.object(live, 'notify', notify):
+        yield from stroke(p, p + Vector((10, 0)))
+    check('A drag with strand anchors selected: no notice', AB.NOTHING_TO_LIMIT['ANCHORS'] not in said, said)
+    yield from undo()
+
+
+def groups_and_surface(f):
+    yield from choose(f, [])
+    before = snapshot(f)
+    sid = f.ids[4]
+    p = xy(f, sid)
+    q = p + Vector((round(20 * ui()), 0))
+    yield from brush_on('GROUP', radius=round(12 / ui()) or 1)
+    push('Before Selected Groups')
+    s0 = strand(f)
+    yield from stroke(p, q)
+    check('Selected Groups (the modifier selected): the strand anchor of its lock moves',
+          strand(f).at[sid].distanceTo(s0.at[sid]) > 1e-4)
+    yield from undo()
+    Selection = m('core.selection').Selection
+    m('blender.select').store(bpy.context.scene.hairmesh, Selection([f.tid], []))
+    yield from choose(f, [sid])
+    yield from brush_on('ANCHORS', mode='SURFACE', radius=round(150 / ui()))
+    push('Before Surface')
+    main0 = mains(f)
+    yield from stroke(p, q)
+    s1 = strand(f)
+    check('Surface: the selected strand anchor moves', s1.at[sid].distanceTo(s0.at[sid]) > 1e-4)
+    check('Surface: the main curve stays', mains(f) == main0)           # (the project keeps the Brush's Mode: not compared)
+    yield from undo()
+    check('Groups and Surface: undone', snapshot(f) == before)
+
+
+def smooth_with_main(f):
+    """Shift+Alt over main and strand anchors together: both smooth, one undo step"""
+    yield from choose(f, [])
+    P = state()[1]
+    a = project(P.anchors[f.aids[1]].pos)
+    yield from brush_on('ALL', radius=round(10 / ui()) or 1)
+    for sid in f.ids[2:5]:                                          # (kinks in the strand)
+        p = xy(f, sid)
+        yield from stroke(p, p + Vector((round(25 * ui()), 0)))
+    P = state()[1]
+    P.anchors[f.aids[1]].pos.x += .08                               # (and in the main curve)
+    P.anchors[f.aids[1]].pos.z += .05
+    commit(state()[0], P, items=[f.tid])
+    yield from redraw()
+    yield from brush_on('ALL', radius=round(160 / ui()), hardness=1.0)
+    before = snapshot(f); a0 = state()[1].anchors[f.aids[1]].pos.clone()
+    a = project(a0)
+    yield from stroke(a, a + Vector((1, 1)), steps=10, keys=('LEFT_SHIFT', 'LEFT_ALT'), shift=True, alt=True)
+    after = snapshot(f)
+    check('Smooth over both: the main anchor moved', state()[1].anchors[f.aids[1]].pos.distanceTo(a0) > 1e-4)
+    check('Smooth over both: the strand moved', after[1] != before[1])
+    yield from undo()
+    check('Smooth over both: one undo', snapshot(f) == before)
+    return after
+
+
+def roundtrip(f):
+    yield from choose(f, [f.ids[3]])
+    yield from brush_on('ANCHORS')
+    p = xy(f, f.ids[3])
+    yield from stroke(p, p + Vector((round(30 * ui()), round(10 * ui()))))
+    after = snapshot(f)
+    # (a project read from its text works out its centre again, which the frames start from: compare with that)
+    Q = saved(); m('core.curves').rebuild_dirty(Q)
+    s1 = m('core.tube').strand(Q, Q.items[f.tid], Q.items[f.cid])
+    bpy.context.scene.hairmesh.subtool = 'SELECT'
+    yield from redraw()
+    yield from reopen()
+    check('Reopened file keeps the brushed strand', snapshot(f) == after)
+    err = max(strand(f).at[i].distanceTo(s1.at[i]) for i in f.ids)
+    check('Reopened file: the strand anchors where the saved project puts them', err < 1e-9, err)
+
+
+def mirror(f):
+    """Apply Symmetry, then a Mirror X stroke on one side's strand anchor moves the copy's mirror anchor"""
+    bpy.context.scene.hairmesh.subtool = 'SELECT'
+    yield from redraw()
+    root, P = state()
+    P.S.center.x = 0.
+    P.items[f.gid].sym = {'on': True, 'axis': 'x'}
+    old = set(P.items)
+    commit(root, P, items=[f.gid])
+    with ov():
+        result = bpy.ops.hairmesh.apply_symmetry()
+    yield from redraw()
+    P = state()[1]
+    copies = [t for t in P.tubes() if t.id not in old]
+    if not check('Apply Symmetry made the copy', result == {'FINISHED'} and len(copies) == 1):
+        return
+    n = copies[0]
+    TB = m('core.tube'); m('core.curves').rebuild_dirty(P)
+    sid = f.ids[3]
+    yield from choose(f, [sid])
+    yield from brush_on('ANCHORS', mirror=True)
+    P = state()[1]
+    L0 = {i: p.clone() for i, p in TB.strand(P, n, P.items[n.src]).at.items()}
+    R0 = strand(f).at[sid].clone()
+    lid = min(L0, key=lambda i: L0[i].distanceTo(m('core.vec3').V3(-R0.x, R0.y, R0.z)))
+    p = xy(f, sid)
+    yield from stroke(p, p + Vector((round(25 * ui()), round(15 * ui()))))
+    P = state()[1]
+    m('core.curves').rebuild_dirty(P)
+    R1 = strand(f).at[sid]
+    L1 = TB.strand(P, n, P.items[n.src]).at
+    check('Mirror: the strand anchor moved', R1.distanceTo(R0) > 1e-3)
+    check('Mirror: the copy\'s mirror anchor followed', L1[lid].distanceTo(m('core.vec3').V3(-R1.x, R1.y, R1.z)) < 1e-5,
+          L1[lid].distanceTo(m('core.vec3').V3(-R1.x, R1.y, R1.z)))
+    check('Mirror: the copy\'s other anchors stay', all(L1[i].distanceTo(L0[i]) < 1e-9 for i in L0 if i != lid))
+    m('blender.brush').props().brush_mirror = False
+
+
+def strand_failure(f):
+    """C5: a strand step that raises is recorded, the strand anchors stop for the stroke, the main anchors go on"""
+    yield from choose(f, [])
+    yield from brush_on('ALL', radius=round(150 / ui()), hardness=1.0)
+    SBm = m('blender.strand_brush'); errorlog = m('blender.errorlog')
+    P = state()[1]
+    a0 = P.anchors[f.aids[1]].pos.clone(); p = project(a0)
+    before = snapshot(f)
+    recorded = []
+    real = errorlog.record
+
+    def record(where, *a, **k):
+        recorded.append(where)
+        return real(where, *a, **k)
+
+    def boom(*a, **k):
+        raise RuntimeError('test: strand move')
+    with patch.object(SBm, 'move', boom), patch.object(errorlog, 'record', record):
+        yield from stroke(p, p + Vector((round(20 * ui()), round(10 * ui()))), steps=6)
+    check('A strand failure is recorded once', recorded.count('brush: strand') == 1, recorded)
+    check('A strand failure: the main anchors still moved', state()[1].anchors[f.aids[1]].pos.distanceTo(a0) > 1e-3)
+    yield from undo()
+    check('A strand failure: one undo', snapshot(f) == before)
 
 
 def cost(f):
@@ -326,7 +536,8 @@ def test():
         if item.type == 'group' and item.parent is None:
             item.visible = False
     f = yield from fixture()
-    for case in (selected_anchors, selection_affect, smooth, other_presses, adjustments_off, with_the_main_curve, cost):
+    for case in (selected_anchors, selection_affect, smooth, selection_rules, nothing_to_limit, groups_and_surface,
+                 smooth_with_main, with_the_main_curve, strand_failure, cost, other_presses, adjustments_off, roundtrip, mirror):
         print('[LIVE] group', case.__name__, flush=True)
         yield from case(f)
     bpy.context.scene.hairmesh.subtool = 'SELECT'

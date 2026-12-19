@@ -99,9 +99,18 @@ class Stroke:
     moved: bool = False
 
 
+def main_selected(P, sel):
+    """whether the selection limits the main anchors under Selection (AB.selectionAnchors: anchors, curves, walls or a
+    NURBS disc selected), rather than falling back to every anchor shown (a modifier, an Extra or a group alone)"""
+    return bool(sel.anchors) or any(it.type in ('curve', 'surface') or getattr(it, 'kind', None) == 'disc'
+                                    for it in (P.items.get(i) for i in sel.items) if it is not None)
+
+
 def _limited(P, t, c, sel, limit):
-    if limit in ('SELECTION', 'ALL'):
+    if limit == 'ALL':
         return True
+    if limit == 'SELECTION':                                        # (strand anchors selected: targets() takes those alone)
+        return not main_selected(P, sel)
     if limit == 'GROUP':                                            # (as the main anchors: the groups of the selection; a lock
         if AB.limitAnchors(P, 'GROUP', sel.items, sel.anchors, c.anchors):   # outside any group, selected itself: its own)
             return True
@@ -110,15 +119,17 @@ def _limited(P, t, c, sel, limit):
 
 
 def targets(P, shown, sel, limit):
-    """[(t, c, S, ids)]: the anchors of the strand curves `shown` (strands.shown) the Affect lets the stroke move.
-    Selection and All: every anchor of a strand curve shown (it is shown for the selection already). Selected Anchors:
-    the selected strand anchors. Selected Groups: a strand curve whose main curve is in the groups of the selection.
-    A strand curve whose adjustments are off is left out (G refuses it too)."""
+    """[(t, c, S, ids)]: the anchors of the strand curves `shown` (strands.shown) the Affect lets the stroke move, as
+    the main anchors' rules go. Selection: the selected strand anchors when some are selected (the main anchors then
+    stay: brush.anchor_limit); nothing of the strand curves when main anchors, curves, walls or a disc are selected;
+    with only a modifier, an Extra or a group selected, every strand anchor shown. All: every strand anchor shown.
+    Selected Anchors: the selected strand anchors. Selected Groups: a strand curve whose main curve is in the groups of
+    the selection. A strand curve whose adjustments are off is left out (G refuses it too)."""
     out = []
     for t, c, S in shown:
         if not SUB.on(t.p) or not S.at:
             continue
-        if limit == 'ANCHORS':
+        if limit == 'ANCHORS' or (limit == 'SELECTION' and sel.strand):
             ids = [i for i in sel.strand_ids if i in S.at] if sel.strand and sel.strand[0] == t.id else []
         else:
             ids = list(S.at) if _limited(P, t, c, sel, limit) else []
@@ -127,14 +138,51 @@ def targets(P, shown, sel, limit):
     return out
 
 
-def _all_strands(P, tubes):
-    """the Tubes of every other strand curve the Mirror may reach: shown or not, as the main anchors' partners"""
+def _box(c):
+    """the box of a curve's samples (lo, hi), or None"""
+    if not c.samples:
+        return None
+    xs = [q.p.x for q in c.samples]; ys = [q.p.y for q in c.samples]; zs = [q.p.z for q in c.samples]
+    return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
+
+
+def _out(box, p):
+    """how far p lies outside the box"""
+    lo, hi = box
+    d = [max(lo[k] - v, 0.0, v - hi[k]) for k, v in enumerate(p)]
+    return (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) ** 0.5
+
+
+def _all_strands(P, tubes, axis):
+    """the Tubes the Mirror may reach: the stroke's, and the other strand curves (shown or not, as the main anchors'
+    partners) whose main curve lies near the mirror image of a stroke's strand anchor. A partner lies as far from its
+    own main curve as the anchor it mirrors from its (Apply Symmetry mirrors both), so the box of the curve's samples
+    grown by the stroke's farthest strand anchor (and the pairing distance) holds every partner; the others are never
+    read (no strand curve made for them)"""
     out = dict(tubes)
+    k = 'xyz'.index(axis); c0 = getattr(P.S.center, axis)
+    images = []; reach = 0.0
+    for tube in tubes.values():
+        box = _box(tube.c)
+        for pt in tube.pts.values():
+            p = [pt.pos.x, pt.pos.y, pt.pos.z]
+            if box is not None:
+                reach = max(reach, _out(box, p))
+            p[k] = 2 * c0 - p[k]
+            images.append(p)
+    if not images:
+        return out
+    reach += 2 * AB.mirrorTol(P)
     for t in P.tubes():
         if t.id in out or not SUB.on(t.p) or not SUB.rows(t.p) or not isVisible(P, t):
             continue
         c = P.items.get(t.src)
-        if c is None or c.type != 'curve' or c.dirty:
+        if c is None or c.type != 'curve':
+            continue
+        if c.dirty:
+            CM.rebuildCurve(P, c)
+        box = _box(c)
+        if box is None or not any(_out(box, q) <= reach for q in images):
             continue
         S = TB.strand(P, t, c)
         if S is None or not S.at:
@@ -161,10 +209,12 @@ def mirror_map(P, tubes, axis):
     return AB.MirrorMap(axis, getattr(P.S.center, axis), tol, cells, start)
 
 
-def start(P, view, m, how, R, hard, mode, main, shown, scale, px, tg, mirror=None):
-    """the press: None when the press does not move strand anchors (inflate, shrink, handles) or none may move.
-    `main`: the main anchors the stroke works on (Surface: what the circle touches is read with them), `shown`: the
-    curves on screen (AB.brushVisible), `tg`: targets(), `mirror`: the Mirror's axis ('x', 'y', 'z') or None"""
+def prepare(P, how, tg, R, hard, mode, main, shown, scale, px=1, mirror=None):
+    """the press, before the main anchors' stroke starts (a smooth press moves them at once, and the places, the
+    strand curves and the Mirror's pairs are read as they were before it): the Stroke, or None when the press does not
+    move strand anchors (inflate, shrink, handles) or none may move. `main`: the main anchors the stroke works on
+    (Surface: what the circle touches is read with them), `shown`: the curves on screen (AB.brushVisible), `tg`:
+    targets(), `mirror`: the Mirror's axis ('x', 'y', 'z') or None. begin() follows the main anchors' press"""
     kind = KINDS.get(how)
     if kind is None or not tg:
         return None
@@ -180,15 +230,28 @@ def start(P, view, m, how, R, hard, mode, main, shown, scale, px, tg, mirror=Non
         return None
     st = Stroke(kind, tubes, points, list(main), shown, R, hard, mode, scale, px)
     if mirror is not None:
-        st.tubes = _all_strands(P, tubes)
+        st.tubes = _all_strands(P, tubes, mirror)
         st.mirror = mirror_map(P, st.tubes, mirror)
-    if kind == 'brushSmooth':
+    return st
+
+
+def begin(P, view, m, st):
+    """the press, after the main anchors' (AB.startStroke): a smooth press moves its first step (as smoothStep at the
+    press), a drag captures what is under the circle. Returns st"""
+    if st is None:
+        return None
+    if st.type == 'brushSmooth':
         _smooth(P, view, m, st)
         return st
     st.n = view.cam_dir.clone()
     ray = view.ray(m)
     st.cap = [(a, w, a.pos.clone(), planeHit(ray, a.pos, st.n)) for a, w in capture(P, view, m, st)]
     return st
+
+
+def start(P, view, m, how, R, hard, mode, main, shown, scale, px, tg, mirror=None):
+    """prepare() and begin() at once, for a stroke without main anchors moving at its press"""
+    return begin(P, view, m, prepare(P, how, tg, R, hard, mode, main, shown, scale, px, mirror))
 
 
 def capture(P, view, m, st):

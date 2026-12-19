@@ -364,11 +364,16 @@ closed curve stays on the seam, and an adjustment reaches as far as the neighbou
 circle moves by the brush's step once, also when the main anchors under the circle move the lock beneath it; the
 strand anchors outside the circle follow the main curve as before. **Shift+Alt** smooths a strand anchor towards its
 neighbours on the strand curve (the root for the first one; the tip stays). Inflate, shrink and the **Handles**
-target leave strand anchors alone. **Affect**: **Selection** and **All** move every strand anchor shown inside the
-circle; **Selected Anchors** only the selected strand anchors; **Selected Groups** the strand anchors of a lock whose
-curve is in the groups of the selection. The main anchors follow the Affect as before, so with only the modifier
-selected, **Selection** moves the main anchors inside the circle too: use **Selected Anchors** to move strand anchors
-alone. A strand curve whose **Use the Adjustments** is off stays. **Mirror** pairs strand anchors with the strand
+target leave strand anchors alone. **Affect** takes strand anchors by the same rules as main anchors:
+
+- **Selection**: with strand anchors selected, only those move, and the main anchors stay. With main anchors,
+  curves, walls or a NURBS disc selected, the strand anchors stay. With only the Profile modifier, an Extra or a group
+  selected, every strand anchor shown inside the circle moves, and the main anchors inside it too (as before).
+- **All**: every strand anchor shown inside the circle, with every main anchor shown.
+- **Selected Anchors**: only the selected strand anchors.
+- **Selected Groups**: the strand anchors of a lock whose curve is in the groups of the selection.
+
+A strand curve whose **Use the Adjustments** is off stays. **Mirror** pairs strand anchors with the strand
 anchors of the other side (the copy **Apply Symmetry** made), as it pairs main anchors.
 
 In a quad view or with more than one 3D View or window (3ds Max PolyTools' split view and Floating Viewport), the
@@ -380,7 +385,8 @@ anchor). **Selected Anchors** moves only the selected anchors. With nothing that
 **All** (fork.13) ignores the selection: every anchor shown in the viewport moves (not a NURBS disc's ring), whatever
 is selected; curves a group's display mode hides are not shown and stay out. The header shows the Affect when it is not
 Selection. **Alt+4** (fork.38) switches Affect between **Selection** and **All**; from **Selected Groups** or
-**Selected Anchors** it goes to **All**.
+**Selected Anchors** it goes to **All**. With strand anchors selected, **Selection** moves only them and **All** moves
+every anchor shown, strand and main (fork.39, see Strand anchors above).
 
 **Mirror** (fork.14), under Affect: a checkbox and an axis (**X**, **Y**, **Z**; off and X by default; **Alt+2**,
 fork.38, turns it on or off). With it on,
@@ -536,6 +542,9 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
 
 - The [Brush](#brush) moves strand anchors only with **Brush** set to **Anchors**: inflate and shrink leave them
   alone (fork.39). Its Mirror warnings (the orange X and the magenta marks) are for main anchors only.
+- When the Brush moves main anchors and strand anchors together, each step reads the moved locks' frames again: about
+  1 ms per lock without Extras and about 3 ms per lock with Curls (in Blender 5.3.0 on the test PC). A circle over
+  twenty locks with Curls costs some 50 ms a step; use a smaller circle, or **Selected Anchors**, to keep it light.
 - **Shift+D** cannot duplicate strand anchors and shows a notice instead.
 - While a strand curve is shown, **RMB** on its line adds a strand anchor. On a lock without **Curls** or **Noise**
   the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).
