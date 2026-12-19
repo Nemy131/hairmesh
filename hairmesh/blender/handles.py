@@ -114,7 +114,7 @@ def brush_items(ctx, root, P, sel):
         return []
     CM.rebuild_dirty(P)
     sel = sel.prune(P)
-    anchors, _visible, shown_ids = brush.anchor_targets(op, P, sel, bp)
+    anchors, _visible, shown_ids = brush.anchor_targets(op, P, sel, bp, 'HANDLES')
     project = picking.region_projector(ctx.region, ctx.region_data, root.matrix_world)
     R = op.radius_px(ctx)
     cache = op.stroke['cache'] if op.stroke is not None else {}

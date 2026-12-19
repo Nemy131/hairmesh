@@ -1586,13 +1586,16 @@ def _shown_guides(P, sel):
     return {g.id for g in G.shownGuides(P, *G.shownCurves(P, sel.items, sel.anchors)[1:])}
 
 
-def anchor_limit(op, bp, sel=None):
-    """the main anchors' Affect. fork.39: Selection with strand anchors selected is the selection itself (AB.SELECTED:
-    no fallback to every anchor shown), so the main anchors stay and the selected strand anchors move alone"""
+def anchor_limit(op, bp, sel=None, target=None):
+    """the main anchors' Affect. fork.39: with the Brush on Anchors (`target`, else the panel's), Selection with strand
+    anchors selected is the selection itself (AB.SELECTED: no fallback to every anchor shown), so the main anchors stay
+    and the selected strand anchors move alone; the Handles target keeps Selection as before"""
     if getattr(op, 'temporary', False):
         return AB.SELECTED
     limit = bp.brush_anchor_limit
-    return AB.SELECTED if limit == 'SELECTION' and sel is not None and sel.strand else limit
+    if limit == 'SELECTION' and sel is not None and sel.strand and (target or bp.brush_anchor_target) == 'ANCHORS':
+        return AB.SELECTED
+    return limit
 
 
 def _anchor_targets(P, sel, limit):
@@ -1608,9 +1611,10 @@ def _visibility_key(P):
     return (P.settings.view.get('showAnchors'), visibility, iso.get('group'), frozenset(iso.get('keep', ())), P.iso is not None)
 
 
-def anchor_targets(op, P, sel, bp):
-    """(fork.25) A brush move changes P.rev but not the selection or which curves are shown."""
-    limit = anchor_limit(op, bp, sel)
+def anchor_targets(op, P, sel, bp, target=None):
+    """(fork.25) A brush move changes P.rev but not the selection or which curves are shown. `target`: 'ANCHORS' or
+    'HANDLES' (anchor_limit), the panel's when None"""
+    limit = anchor_limit(op, bp, sel, target)
     key = (P, P.gen, tuple(sel.items), tuple(sel.anchors), limit, _visibility_key(P))
     cached = getattr(op, '_anchor_cache', None)
     if cached is None or cached[0] != key:
@@ -1624,12 +1628,11 @@ def mirror_warnings(context, root, P, op):
     if not bp.brush_mirror or op.kind != 'ANCHOR' or op.stroke is not None:
         return []
     hm = context.scene.hairmesh
-    sel = select.load(hm).prune(P)
-    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, anchor_limit(op, bp, sel),
-           bp.brush_anchor_mode, bp.brush_mirror_axis, _visibility_key(P))
+    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, getattr(hm, 'sel_strand', ''), anchor_limit(op, bp),
+           bp.brush_anchor_target, bp.brush_anchor_mode, bp.brush_mirror_axis, _visibility_key(P))
     cached = getattr(op, '_mirror_check', None)
     if cached is None or cached[0] != key:
-        targets, visible, _shown = anchor_targets(op, P, sel, bp)
+        targets, visible, _shown = anchor_targets(op, P, select.load(hm).prune(P), bp)
         warnings = AB.mirrorWarnings(AB.mirrorMap(P, bp.brush_mirror_axis.lower()), targets, visible)
         op._mirror_check = (key, warnings)
         op._mirror_marks = None
@@ -1668,7 +1671,7 @@ def _strand_step(cache, step, *args):
 
 
 def handle_targets(op, P, sel, bp, anchors, shown, nearby=None, batch=None):
-    selection = (tuple(sel.items), tuple(sel.anchors), anchor_limit(op, bp, sel))
+    selection = (tuple(sel.items), tuple(sel.anchors), anchor_limit(op, bp, sel, 'HANDLES'))
     return op.handle_cache.get(P, anchors, shown, selection, nearby, batch)
 
 
@@ -1683,10 +1686,10 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         if mode == AB.SURFACE:
             pick.wall_soup(root, P)
         live.hold(root.name)                                        # (nothing rebuilds the locks until the release: a redraw that reads the walls keeps them as they are)
-        anchors, _visible, shown = anchor_targets(op, P, sel, bp)
+        anchors, _visible, shown = anchor_targets(op, P, sel, bp, cache['target'])
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
-        limit = anchor_limit(op, bp, sel)
+        limit = anchor_limit(op, bp, sel, cache['target'])
         # fork.39: the strand anchors count only for a press that moves them (a drag, a smooth)
         strand = strand_targets(op, context, P, sel, bp) if cache['target'] == 'ANCHORS' and SB.KINDS.get(how) else []
         if not anchors and not strand and limit in AB.NOTHING_TO_LIMIT:

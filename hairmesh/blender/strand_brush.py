@@ -101,7 +101,8 @@ class Stroke:
 
 def main_selected(P, sel):
     """whether the selection limits the main anchors under Selection (AB.selectionAnchors: anchors, curves, walls or a
-    NURBS disc selected), rather than falling back to every anchor shown (a modifier, an Extra or a group alone)"""
+    NURBS disc selected), rather than falling back to every anchor shown (a modifier or an Extra alone; a group alone
+    shows no strand curve: strands.shown)"""
     return bool(sel.anchors) or any(it.type in ('curve', 'surface') or getattr(it, 'kind', None) == 'disc'
                                     for it in (P.items.get(i) for i in sel.items) if it is not None)
 
@@ -122,7 +123,7 @@ def targets(P, shown, sel, limit):
     """[(t, c, S, ids)]: the anchors of the strand curves `shown` (strands.shown) the Affect lets the stroke move, as
     the main anchors' rules go. Selection: the selected strand anchors when some are selected (the main anchors then
     stay: brush.anchor_limit); nothing of the strand curves when main anchors, curves, walls or a disc are selected;
-    with only a modifier, an Extra or a group selected, every strand anchor shown. All: every strand anchor shown.
+    with only the Profile modifier or an Extra selected, every strand anchor shown. All: every strand anchor shown.
     Selected Anchors: the selected strand anchors. Selected Groups: a strand curve whose main curve is in the groups of
     the selection. A strand curve whose adjustments are off is left out (G refuses it too)."""
     out = []

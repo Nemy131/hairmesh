@@ -1009,7 +1009,7 @@ class Cache(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('hairmesh.stub.live', path)
         live = importlib.util.module_from_spec(spec)
         stubs = {'bpy': NS(types=NS(Operator=object)), 'bpy.app.handlers': NS(persistent=lambda f: f),
-                 'hairmesh.stub': NS(errorlog=None, modal_keys=None, naming=None, owner=None, session=None, slow=None),
+                 'hairmesh.stub': NS(errorlog=None, modal_keys=None, naming=None, owner=None, session=None, slow=None, wire_sync=None),
                  'hairmesh.stub.coords': NS(to_blender=None), 'hairmesh.stub.smoothing': NS(apply_smoothing=None, option_on=None)}
         with patch.dict(sys.modules, stubs):
             spec.loader.exec_module(live)

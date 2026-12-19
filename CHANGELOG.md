@@ -12,8 +12,8 @@ Checked only in Blender 5.3.0.
   follows the main anchors' rules: Selection with strand anchors selected moves only those (the main anchors stay),
   with main anchors or curves selected no strand anchor, and with only the modifier selected every strand anchor
   shown; All every strand anchor shown; Selected Anchors the selected ones; Selected Groups those of the locks in the
-  groups of the selection. Moving many locks' main and strand anchors together costs about 1 ms (3 ms with Curls)
-  per lock and step. **Mirror** moves the strand anchors of the other side (an Apply Symmetry copy).
+  groups of the selection. Moving many locks' main and strand anchors together costs about 1 to 1.5 ms (2.5 to
+  3.5 ms with Curls) per lock and step, after the first step of the stroke. **Mirror** moves the strand anchors of the other side (an Apply Symmetry copy).
   Inflate, shrink and the Handles target leave strand anchors alone; a strand curve whose Use the Adjustments is off
   stays. One stroke is one undo step. The strand curve is now drawn in the Brush sub-tool as well (picked and
   edited in Select as before). The Brush no longer refuses a stroke while strand anchors are selected.
