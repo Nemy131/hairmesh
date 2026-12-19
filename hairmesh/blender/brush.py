@@ -1586,8 +1586,13 @@ def _shown_guides(P, sel):
     return {g.id for g in G.shownGuides(P, *G.shownCurves(P, sel.items, sel.anchors)[1:])}
 
 
-def anchor_limit(op, bp):
-    return AB.SELECTED if getattr(op, 'temporary', False) else bp.brush_anchor_limit
+def anchor_limit(op, bp, sel=None):
+    """the main anchors' Affect. fork.39: Selection with strand anchors selected is the selection itself (AB.SELECTED:
+    no fallback to every anchor shown), so the main anchors stay and the selected strand anchors move alone"""
+    if getattr(op, 'temporary', False):
+        return AB.SELECTED
+    limit = bp.brush_anchor_limit
+    return AB.SELECTED if limit == 'SELECTION' and sel is not None and sel.strand else limit
 
 
 def _anchor_targets(P, sel, limit):
@@ -1605,7 +1610,7 @@ def _visibility_key(P):
 
 def anchor_targets(op, P, sel, bp):
     """(fork.25) A brush move changes P.rev but not the selection or which curves are shown."""
-    limit = anchor_limit(op, bp)
+    limit = anchor_limit(op, bp, sel)
     key = (P, P.gen, tuple(sel.items), tuple(sel.anchors), limit, _visibility_key(P))
     cached = getattr(op, '_anchor_cache', None)
     if cached is None or cached[0] != key:
@@ -1619,11 +1624,12 @@ def mirror_warnings(context, root, P, op):
     if not bp.brush_mirror or op.kind != 'ANCHOR' or op.stroke is not None:
         return []
     hm = context.scene.hairmesh
-    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, anchor_limit(op, bp),
+    sel = select.load(hm).prune(P)
+    key = (root.name, P, P.gen, P.rev, hm.sel_curves, hm.sel_anchors, anchor_limit(op, bp, sel),
            bp.brush_anchor_mode, bp.brush_mirror_axis, _visibility_key(P))
     cached = getattr(op, '_mirror_check', None)
     if cached is None or cached[0] != key:
-        targets, visible, _shown = anchor_targets(op, P, select.load(hm).prune(P), bp)
+        targets, visible, _shown = anchor_targets(op, P, sel, bp)
         warnings = AB.mirrorWarnings(AB.mirrorMap(P, bp.brush_mirror_axis.lower()), targets, visible)
         op._mirror_check = (key, warnings)
         op._mirror_marks = None
@@ -1632,14 +1638,37 @@ def mirror_warnings(context, root, P, op):
 
 def strand_targets(op, context, P, sel, bp):
     """fork.39: the strand anchors a stroke may move (strand_brush.targets): those of the strand curves drawn now
-    (strands.shown, the anchors shown), under the Affect; none for Select's Ctrl+Shift handle brush"""
-    if getattr(op, 'temporary', False) or not strands.drawn(context) or not strands._view_flag(P, 'showAnchors'):
+    (strands.shown, the anchors shown), under the Affect; none for Select's Ctrl+Shift handle brush. A failure is
+    recorded and leaves the stroke to the main anchors"""
+    if getattr(op, 'temporary', False):
         return []
-    return SB.targets(P, strands.shown(P, sel), sel, anchor_limit(op, bp))
+    try:
+        if not strands.drawn(context) or not strands._view_flag(P, 'showAnchors'):
+            return []
+        return SB.targets(P, strands.shown(P, sel), sel, bp.brush_anchor_limit)
+    except Exception:
+        errorlog.record('brush: strand')
+        traceback.print_exc()
+        return []
+
+
+def _strand_step(cache, step, *args):
+    """fork.39: a strand step of the stroke (strand_brush.begin / move); a failure is recorded and turns the strand
+    anchors off for the rest of the stroke, the main anchors' stroke goes on"""
+    sst = cache.get('strand')
+    if sst is None:
+        return False
+    try:
+        return bool(step(*args, sst))
+    except Exception:
+        cache['strand'] = None
+        errorlog.record('brush: strand')
+        traceback.print_exc()
+        return False
 
 
 def handle_targets(op, P, sel, bp, anchors, shown, nearby=None, batch=None):
-    selection = (tuple(sel.items), tuple(sel.anchors), anchor_limit(op, bp))
+    selection = (tuple(sel.items), tuple(sel.anchors), anchor_limit(op, bp, sel))
     return op.handle_cache.get(P, anchors, shown, selection, nearby, batch)
 
 
@@ -1657,12 +1686,21 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         anchors, _visible, shown = anchor_targets(op, P, sel, bp)
         view = cache['view'] = _brush_view(context, root, P, project, sel)
         view.shown = shown
-        limit = anchor_limit(op, bp)
-        strand = strand_targets(op, context, P, sel, bp) if cache['target'] == 'ANCHORS' else []   # (fork.39)
+        limit = anchor_limit(op, bp, sel)
+        # fork.39: the strand anchors count only for a press that moves them (a drag, a smooth)
+        strand = strand_targets(op, context, P, sel, bp) if cache['target'] == 'ANCHORS' and SB.KINDS.get(how) else []
         if not anchors and not strand and limit in AB.NOTHING_TO_LIMIT:
             live.notify(context, AB.NOTHING_TO_LIMIT[limit])
         mirror = AB.mirrorMap(P, bp.brush_mirror_axis.lower()) if bp.brush_mirror else None   # (fork.14: Mirror)
         cache['mode'] = mode
+        cache['strand'] = None
+        if strand:                                                  # (fork.39: read before a smooth press moves the main anchors)
+            try:
+                cache['strand'] = SB.prepare(P, how, strand, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown,
+                                             P.S.scale, op.ui, bp.brush_mirror_axis.lower() if bp.brush_mirror else None)
+            except Exception:
+                errorlog.record('brush: strand')
+                traceback.print_exc()
         if cache['target'] == 'HANDLES':
             handles = handle_targets(op, P, sel, bp, anchors, shown)
             cache['project'] = P
@@ -1677,8 +1715,8 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         if changed:
             live._drag_sync(root.name, AB.onSync(st))
         # fork.39: the strand anchors after the main ones (a strand anchor reads the main curve as this step left it)
-        sst = cache['strand'] = SB.start(P, view, m, how, op.radius_px(context), f32(bp.brush_hardness), mode, anchors, shown,
-                                         P.S.scale, op.ui, strand, bp.brush_mirror_axis.lower() if bp.brush_mirror else None)
+        _strand_step(cache, lambda st_: SB.begin(P, view, m, st_))
+        sst = cache.get('strand')
         return changed or (sst is not None and sst.moved)
     elif cache['target'] == 'HANDLES':
         from .ops_select import drag_threshold
@@ -1692,8 +1730,7 @@ def _paint_anchor(op, context, root, P, sel, project, m, how, amt, bp):
         changed = AB.moveStroke(P, cache['view'], m, cache['st'])
         if changed:
             live._drag_sync(root.name, AB.onSync(cache['st']))       # fork.28: crown pairs, attachments and lock roots
-        sst = cache.get('strand')
-        return (sst is not None and SB.move(P, cache['view'], m, sst)) or changed   # (fork.39: after the main anchors)
+        return _strand_step(cache, SB.move, P, cache['view'], m) or changed   # (fork.39: after the main anchors)
     if changed:
         live._drag_sync(root.name)
     return changed

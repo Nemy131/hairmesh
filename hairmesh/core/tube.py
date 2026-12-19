@@ -584,12 +584,28 @@ def _extras_frames(P, it, c, ex, NR, ev=None, thin=True):
     e = memo.get(slot)
     if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
         return e[2]
-    F = sweepFrames(P, c, extraRings(it, ex, NR))
+    F = _sharedSweep(P, c, extraRings(it, ex, NR))                 # (fork.39: applyExtras only reads it)
     out = applyExtras(P, it, ex, F, ev, thin)
     memo[slot] = (c.samples, key, out)
     if len(memo) > 64:
         memo.pop(next(iter(memo)))
     return out
+
+
+def _sharedSweep(P, c, count):
+    """fork.39: sweepFrames of a curve, kept while its samples and the scene's centre stay: the edit frames and the
+    Extras' frames of every modifier of the curve read the same sweep (the Brush reads them at every step the main
+    curve moves). Read only, as every memoised frame list here"""
+    ctr = P.S.center; center = (ctr.x, ctr.y, ctr.z)
+    memo = P._memo.setdefault('sweeps', {})
+    e = memo.get((c.id, count))
+    if e is not None and e[0] is c.samples and e[1] == center:
+        return e[2]
+    F = sweepFrames(P, c, count)
+    memo[(c.id, count)] = (c.samples, center, F)
+    if len(memo) > 64:
+        memo.pop(next(iter(memo)))
+    return F
 
 
 # fork.36: strand offsets use the display's source axes even when Convert samples more rings.
@@ -600,7 +616,7 @@ def editFrames(P, it, c):
     e = memo.get(it.id)
     if e is not None and e[0] is c.samples and e[1:3] == (count, center):
         return e[3]
-    F = sweepFrames(P, c, count)
+    F = _sharedSweep(P, c, count)
     memo[it.id] = (c.samples, count, center, F)
     if len(memo) > 64:
         memo.pop(next(iter(memo)))

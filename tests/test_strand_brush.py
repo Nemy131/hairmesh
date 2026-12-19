@@ -80,12 +80,20 @@ class Targets(Base):
     def test_affect(self):
         P, t, c, sel = self.P, self.t, self.c, self.sel
         S = TB.strand(P, t, c)
-        for limit in ('SELECTION', 'ALL'):
+        for limit in ('SELECTION', 'ALL'):                         # (the modifier alone: every strand anchor shown)
             self.assertEqual(SB.targets(P, [(t, c, S)], sel, limit), [(t, c, S, self.ids)])
         self.assertEqual(SB.targets(P, [(t, c, S)], sel, 'ANCHORS'), [])
         sel.select_strand(t.id, [self.ids[3], self.ids[1]])
-        self.assertEqual(SB.targets(P, [(t, c, S)], sel, 'ANCHORS'), [(t, c, S, [self.ids[3], self.ids[1]])])
+        picked = [(t, c, S, [self.ids[3], self.ids[1]])]
+        self.assertEqual(SB.targets(P, [(t, c, S)], sel, 'ANCHORS'), picked)
+        self.assertEqual(SB.targets(P, [(t, c, S)], sel, 'SELECTION'), picked)   # (C4: strand anchors selected: those)
+        self.assertEqual(SB.targets(P, [(t, c, S)], sel, 'ALL'), [(t, c, S, self.ids)])
         self.assertEqual(SB.targets(P, [(t, c, S)], sel, AB.SELECTED), [])
+        for main in (Selection([c.id], []), Selection([], [c.anchors[1].id])):  # (main curves or anchors selected: none)
+            self.assertEqual(SB.targets(P, [(t, c, S)], main, 'SELECTION'), [])
+            self.assertEqual(SB.targets(P, [(t, c, S)], main, 'ALL'), [(t, c, S, self.ids)])
+            self.assertTrue(SB.main_selected(P, main))
+        self.assertFalse(SB.main_selected(P, Selection([t.id], [])))
 
     def test_groups(self):
         P = self.P
@@ -240,8 +248,62 @@ class Axes(Base):
         after = at(P, t)
         for p, w, p0, _h in st.cap:
             self.near(after[p.sid], p0.clone().add(V3(-0.3 * w, 0.15 * w, 0)), 1e-6)
-        self.assertTrue(any(before[i].distanceTo(after[i]) > 1e-4 for i in ids if i not in {x[0].sid for x in st.cap})
-                        or len(st.cap) == len(ids))
+        # the anchors outside the circle kept their (zero) adjustment and sit on the moved main curve's centre line
+        free = [i for i in ids if i not in {x[0].sid for x in st.cap}]
+        self.assertTrue(free)
+        S = TB.strand(P, t, c)
+        rows = {r[0]: r for r in SUB.rows(t.p)}
+        for i in free:
+            self.assertEqual(rows[i][2:], (0.0, 0.0, 0.0))
+            self.near(after[i], S.base[i], 1e-9)
+        self.assertTrue(any(before[i].distanceTo(after[i]) > 1e-3 for i in free))
+
+
+class Order(unittest.TestCase):
+    """C1: the brush's order: prepare(), the main anchors' press (a smooth press moves them), begin()"""
+    def test_smooth_press_with_main_anchors_and_mirror(self):
+        P = edit.new_project(); P.S.scale = 10.0; P.S.center = V3(0, 0, 0)
+        cr, tr = lock(P, ((1, 0, 0), (1.3, 1, 0), (1, 2, 0)), 5)
+        cl, tl = lock(P, ((-1, 0, 0), (-1.3, 1, 0), (-1, 2, 0)), 5)
+        ids = [r[0] for r in SUB.rows(tr.p)]; lids = [r[0] for r in SUB.rows(tl.p)]
+        SE.Edit(P, tr, cr, [ids[2]]).move((0.3, 0, 0)); SE.Edit(P, tl, cl, [lids[2]]).move((-0.3, 0, 0))
+        curves.rebuild_dirty(P)
+        R0 = at(P, tr)
+        m = px(cr.anchors[1].pos)
+        S = TB.strand(P, tr, cr)
+        tg = SB.targets(P, [(tr, cr, S)], Selection([tr.id], []), 'SELECTION')
+        anchors = cr.anchors + cl.anchors
+        st = SB.prepare(P, 'smooth', tg, 60, 1.0, AB.SCREEN, anchors, {cr.id, cl.id}, P.S.scale, 1, 'x')
+        main = AB.startStroke(P, VIEW, m, 'smooth', 60, 1.0, AB.SCREEN, anchors, {cr.id, cl.id}, P.S.scale, 1, AB.mirrorMap(P, 'x'))
+        self.assertTrue(main.moved and cl.dirty)
+        self.assertIn(tl.id, st.tubes)
+        SB.begin(P, VIEW, m, st)
+        self.assertTrue(st.moved)
+        for k in range(3):
+            AB.moveStroke(P, VIEW, m, main); SB.move(P, VIEW, m, st)
+        R1, L1 = at(P, tr), at(P, tl)
+        self.assertTrue(any(R1[i].distanceTo(R0[i]) > 1e-4 for i in ids))
+        asym = max(R1[i].distanceTo(V3(-L1[j].x, L1[j].y, L1[j].z)) for i, j in zip(ids, lids))
+        self.assertLess(asym, 1e-6)
+
+    def test_mirror_reads_only_the_other_side(self):
+        # C7: a strand curve far from the mirror image of the stroke's anchors is never read
+        P = edit.new_project(); P.S.scale = 10.0; P.S.center = V3(0, 0, 0)
+        cr, tr = lock(P, ((1, 0, 0), (1.2, 1, 0), (1, 2, 0)), 4)
+        cl, tl = lock(P, ((-1, 0, 0), (-1.2, 1, 0), (-1, 2, 0)), 4)
+        cf, tf = lock(P, ((4, 5, 0), (4.2, 6, 0), (4, 7, 0)), 4)
+        S = TB.strand(P, tr, cr)
+        tg = SB.targets(P, [(tr, cr, S)], Selection([tr.id], []), 'SELECTION')
+        real = TB.strand; read = []
+
+        def spy(P_, t, c):
+            read.append(t.id)
+            return real(P_, t, c)
+        with patch.object(TB, 'strand', spy):
+            st = SB.prepare(P, 'move', tg, 30, 1.0, AB.SCREEN, [], {cr.id}, P.S.scale, 1, 'x')
+        self.assertIn(tl.id, st.tubes)
+        self.assertNotIn(tf.id, st.tubes)
+        self.assertNotIn(tf.id, read)
 
 
 class Smooth(Base):
@@ -306,6 +368,59 @@ class Mirror(unittest.TestCase):
 
 
 class Cost(Base):
+    def test_one_sweep_per_curve(self):
+        # C2: two modifiers of one curve read one sweep per step; a curve the step did not change is not read again
+        P, t, c = self.P, self.t, self.c
+        t2 = TB.newTube(P, c, TB.builtinProfile('Diamond')); t2.p = SUB.made(P, t2, 4)
+        c2, t3 = lock(P, ((3, 0, 0), (3.2, 1, 0), (3, 2, 0)), 4)
+        curves.rebuild_dirty(P)
+        shown = [(x, P.items[x.src], TB.strand(P, x, P.items[x.src])) for x in (t, t2, t3)]
+        tg = SB.targets(P, shown, Selection([t.id], []), 'ALL')
+        m = px(c.anchors[1].pos)
+        main = AB.startStroke(P, VIEW, m, 'move', 400, 0.5, AB.SCREEN, c.anchors, {c.id, c2.id}, P.S.scale)
+        st = SB.start(P, VIEW, m, 'move', 400, 0.5, AB.SCREEN, c.anchors, {c.id, c2.id}, P.S.scale, 1, tg)
+        self.assertEqual({x[0].tube.t.id for x in st.cap}, {t.id, t2.id, t3.id})
+        real = TB.sweepFrames; n = []
+
+        def spy(P_, c_, NR):
+            n.append(c_.id)
+            return real(P_, c_, NR)
+        with patch.object(TB, 'sweepFrames', spy):
+            for k in range(1, 4):
+                AB.moveStroke(P, VIEW, (m[0] + k, m[1]), main)
+                SB.move(P, VIEW, (m[0] + k, m[1]), st)
+        self.assertEqual(n, [c.id] * 3)                              # (c moved: once a step for t and t2; c2 never)
+
+    def test_twenty_locks(self):
+        # C9: twenty locks under a big circle, every main curve moving with them (what a dab costs at worst)
+        for curl, per_lock in ((False, 0.0025), (True, 0.006)):
+            with self.subTest(curl=curl):
+                P = edit.new_project(); P.S.scale = 10.0; P.S.center = V3(0, 0, 0)
+                locks = []
+                for k in range(20):
+                    x0 = -1 + k * 0.1
+                    c, t = lock(P, ((x0, 0, 0), (x0 + .05, 1, 0), (x0, 2, 0)), 8)
+                    if curl:
+                        e = TB.newExtra(P, t, 'curl'); e.p.update(d0=.5, d1=.5, d2=.5, d3=.5, r0=.1, r1=.1, r2=.1, r3=0.)
+                    locks.append((c, t))
+                curves.rebuild_dirty(P)
+                shown = [(t, c, TB.strand(P, t, c)) for c, t in locks]
+                anchors = [a for c, _t in locks for a in c.anchors]
+                ids = {c.id for c, _t in locks}
+                m = (400, 500)
+                tg = SB.targets(P, shown, Selection([t.id for _c, t in locks], []), 'ALL')
+                main = AB.startStroke(P, VIEW, m, 'move', 300, 0.5, AB.SCREEN, anchors, ids, P.S.scale)
+                st = SB.start(P, VIEW, m, 'move', 300, 0.5, AB.SCREEN, anchors, ids, P.S.scale, 1, tg)
+                self.assertEqual(len(st.cap), 160)
+                ts = 0.0
+                for k in range(1, 11):
+                    q = (m[0] + k, m[1] + k)
+                    AB.moveStroke(P, VIEW, q, main); curves.rebuild_dirty(P)
+                    t0 = time.perf_counter(); SB.move(P, VIEW, q, st); ts += time.perf_counter() - t0
+                print(f'\n  20 locks, curls {curl}: strand {ts / 10 * 1e3:.1f} ms a dab', file=sys.stderr)
+                self.assertLess(ts / 10, 20 * per_lock)
+
+
     def test_dab_cost(self):
         # a stroke of 60 moves, the main curve moving too: the strand anchors' share of a dab stays small
         P, t, c = self.P, self.t, self.c

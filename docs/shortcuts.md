@@ -77,7 +77,7 @@ The Action column is the name in the list of shortcuts in the preferences.
 | 5 | Any sub-tool | HairMesh Crown Sub-tool | Crown: place the whorl on the head, the parting, the connector and the crown curves |
 | Alt+1 | Any sub-tool | HairMesh Brush Sub-tool | Brush: move, smooth, inflate or shrink the anchors under a circle |
 | Alt+2 | Any sub-tool | Context Toggle | Brush: turn Mirror on or off |
-| Alt+4 | Any sub-tool | Context Toggle Values | Brush: switch Affect between Selection and All (Selected Groups or Selected Anchors go to All) |
+| Alt+4 | Any sub-tool | Context Toggle Values | Brush: switch Affect between Selection and All (Selected Groups or Selected Anchors go to All); with strand anchors selected, Selection moves only them |
 | V | Any sub-tool | HairMesh Edges Sub-tool | Edges: pick edges of a converted mesh and turn the path into curves |
 | 6 | Any sub-tool | HairMesh Modifiers Tab | Open the HairMesh Menu on the Modifiers tab: Profile, Extra and Topology, with any sub-tool |
 
