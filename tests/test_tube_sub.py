@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 
 from tube_baseline import CASES, SHAPES, lock
-from hairmesh.core import curves, edit, tube
+from hairmesh.core import curves, edit, symmetry, tube
 from hairmesh.core import tubeanchor as TA, tubesub as SUB
 from hairmesh.core.vec3 import V3
 
@@ -657,6 +657,70 @@ class Convert(unittest.TestCase):
                     center.add(edge.anchors[best_k].pos)
                 center.multiplyScalar(1 / len(edges))
                 self.assertLess(center.distanceTo(want_center), 1e-6)
+
+    def test_convert_keeps_distinct_sections_within_tol(self):
+        # fork.36 [M13]: near-coincident arc shares whose evaluated sections differ stay distinct.
+        with patch.dict(SHAPES, turn=[(1, 0, 0), (1, 0.3, 0), (1, 0, 0)]):
+            P, c, t = lock('turn', collapse=False)
+        t.p = SUB.placed(SUB.made(P, t, 2), {1: (0, 0, 0.1)})
+        anc_mid = c.arc[24] / c.arc[-1]
+        self.assertNotEqual(anc_mid, 0.5)
+        self.assertLess(abs(anc_mid - 0.5), 1e-9)
+        want = [tube.ringsAt(P, t, c, [x], tube.CONVERT_NR)[0] for x in (anc_mid, 0.5)]
+        edges, _ = tube.convertTube(P, t)
+        self.assertEqual(len(edges), len(want[0]))
+        for j, edge in enumerate(edges):
+            self.assertEqual(len(edge.anchors), 10)
+            self.assertEqual([a.sec for a in edge.anchors], list(range(len(edge.anchors))))
+            for ring in want:
+                nearest = min(a.pos.distanceTo(ring[j]) for a in edge.anchors)
+                self.assertLess(nearest, 1e-6)
+
+    def test_bend_close_sections_and_mirror(self):
+        # The anchor and strand knot coincide to round-off. Only the fold has two distinct rings.
+        for shape, pts, n, offset in (
+            ('turn', [(1, 0, 0), (1, 0.3, 0), (1, 0, 0)], 2, (0, 0, 0.1)),
+            ('four', [(1, 2 - i / 3, 0) for i in range(4)], 3, (0.01, 0, 0)),
+        ):
+            with self.subTest(shape=shape), patch.dict(SHAPES, {shape: pts}):
+                P, c, t = lock(shape, collapse=False, bend=15)
+                t.p = SUB.placed(SUB.made(P, t, n), {1: offset})
+                anchor, knot = c.arc[24] / c.arc[-1], 1 / n
+                self.assertNotEqual(anchor, knot)
+                self.assertLess(abs(anchor - knot), 1e-9)
+                g = P.items[c.parent]
+                g.sym = {'on': True, 'axis': 'x'}
+                symmetry.applySymmetry(P, g)
+                curves.rebuild_dirty(P)
+                other = next(x for x in P.tubes() if x.id != t.id)
+                plan = tube.tubePlan(P, t)
+                self.assertEqual(plan.bend, 15)
+                self.assertEqual(plan.fr, tube.tubePlan(P, other).fr)
+                required = [anchor, knot] if shape == 'turn' else [anchor]
+                self.assertEqual([f for f in plan.fr if abs(f - knot) < 1e-9], sorted(required))
+                want = tube.ringsAt(P, t, c, required, tube.bendRingCount(P, t, c))
+                edges, _ = tube.convertTube(P, t)
+                rings = list(zip(*(e.anchors for e in edges)))
+                self.assertEqual(len(rings), len(plan.fr))
+                for f, ring in zip(required, want):
+                    self.assertEqual([xyz(a.pos) for a in rings[plan.fr.index(f)]], list(map(xyz, ring)))
+                for a, b in zip(rings, rings[1:]):
+                    self.assertGreater(max(p.pos.distanceTo(q.pos) for p, q in zip(a, b)), 1e-9 * max(1, P.S.scale))
+
+    def test_convert_keeps_7f429f6_sections_when_no_merge(self):
+        # fork.36 [S17]: without near-duplicate must merges or cap overflow, keep original fr/gap filtering.
+        with patch.dict(SHAPES, u=[(1, 1, 0), (1, 0.95, 0), (1, 0, 0)]):
+            P, c, t = lock('u', collapse=False)
+        t.p = SUB.placed(SUB.made(P, t, 2), {1: (0.1, 0, 0)})
+        want = [0.0, 0.050000000000000044, 0.25, 0.28750000000000003, 0.5, 0.75, 1.0]
+        with patch.object(tube, 'ringsAt', wraps=tube.ringsAt) as rings_at:
+            edges, _ = tube.convertTube(P, t)
+        rings_at.assert_called_once()
+        self.assertEqual(list(rings_at.call_args.args[3]), want)
+        self.assertGreater(len(edges), 0)
+        for edge in edges:
+            self.assertEqual(len(edge.anchors), len(want))
+            self.assertEqual([a.sec for a in edge.anchors], list(range(len(want))))
 
 
 if __name__ == '__main__':

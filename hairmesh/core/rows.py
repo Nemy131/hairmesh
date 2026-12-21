@@ -29,9 +29,9 @@ from .vec3 import V3
 NS = 160                                                            # samples per resampled lock curve (1598)
 ALIGN_TILT = 30                                                     # degrees (1629)
 CLEAN_K = 400                                                       # (2347)
-BEND_CAP = 385                                                      # fork.37: max loop count for Bend Angle
-BEND_FLOOR = 0.15                                                   # fork.37: min bend loop step (share of Loop Step)
-BEND_GRADE = 0.5                                                    # fork.37: max step growth per unit length away from a bend
+BEND_CAP = 385                                                      # fork.40: max loop count for Bend Angle
+BEND_FLOOR = 0.15                                                   # fork.40: min bend loop step (share of Loop Step)
+BEND_GRADE = 0.5                                                    # fork.40: max step growth per unit length away from a bend
 
 
 # A junction or Fill-hole curve (c.junc — not an edge curve of an X cut, c.path: those part the lock on purpose) runs
@@ -142,7 +142,7 @@ def _mean3(q):
 
 
 def _lockBend(L):
-    """fork.37: positive Bend Angle (degrees) active on a para lock when every curve carries the same positive angle."""
+    """fork.40: positive Bend Angle (degrees) active on a para lock when every curve carries the same positive angle."""
     if not L.para or not L.cs:
         return 0.0
     v = getattr(L.cs[0], 'bend', 0)
@@ -157,12 +157,12 @@ def _lockBend(L):
 
 
 def _turn(u, v):
-    """fork.37: angle between u and v without acos's loss near 0 (Bend Angle locks only)."""
+    """fork.40: angle between u and v without acos's loss near 0 (Bend Angle locks only)."""
     return math.atan2(u.clone().cross(v).length(), u.dot(v))
 
 
 def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GRADE):
-    """fork.37: loop step at every spine sample so the spine turns about `deg` degrees between two loops:
+    """fork.40: loop step at every spine sample so the spine turns about `deg` degrees between two loops:
     min(base, deg / curvature), never under floor * h (scaled by sparse), growing by at most `grade` per unit length
     away from a bend. Returns None when no bend asks for tighter spacing than `base`."""
     N = len(sp)
@@ -171,7 +171,7 @@ def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GR
     tot = L[N - 1]; A = [0.0] * N
     for i in range(1, N - 1):
         u = sp[i].clone().sub(sp[i - 1]); v = sp[i + 1].clone().sub(sp[i])
-        A[i] = A[i - 1] + (_turn(u, v) if u.lengthSq() > 1e-20 and v.lengthSq() > 1e-20 else 0.0)   # fork.37
+        A[i] = A[i - 1] + (_turn(u, v) if u.lengthSq() > 1e-20 and v.lengthSq() > 1e-20 else 0.0)   # fork.40
     A[N - 1] = A[N - 2]
 
     def Aat(d):
@@ -199,7 +199,7 @@ def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GR
 # Row positions along the lock spine, as fractional sample indices 0..N-1 (the original's comment block, 1620-1631).
 def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), bend=0, stable=False):
     # port of spineRows (hair-modeler.clean.html:1632)
-    use_stable = stable or bend > 0                                 # fork.37: tolerant decisions on Bend > 0 ('on' and 'none')
+    use_stable = stable or bend > 0                                 # fork.40: tolerant decisions on Bend > 0 ('on' and 'none')
     _rnd = bRound if use_stable else js_round
     S = ctx.P.S; CP = ctx.CP
     N = len(sp)
@@ -238,10 +238,10 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
     tanAt = lambda i: sp[min(i + 1, N - 1)].clone().sub(sp[max(i - 1, 0)]).normalize()
     bendK = [0] * N
     for i in range(1, N - 1):
-        a = _turn(tanAt(i - 1), tanAt(i + 1)) if use_stable else tanAt(i - 1).angleTo(tanAt(i + 1))   # fork.37
+        a = _turn(tanAt(i - 1), tanAt(i + 1)) if use_stable else tanAt(i - 1).angleTo(tanAt(i + 1))   # fork.40
         bendK[i] = a / js_max(L[i + 1] - L[i - 1], 1e-9)
 
-    w4 = js_round(4 * (N - 1) / (NS - 1)) if bend > 0 else 4       # fork.37: keep window length constant when resampled
+    w4 = js_round(4 * (N - 1) / (NS - 1)) if bend > 0 else 4       # fork.40: keep window length constant when resampled
 
     def bendAt(d):
         f = fAt(d); i = clamp(_rnd(f), 0, N - 1); s = 0; n = 0
@@ -316,7 +316,7 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
     out = []
     bs = None
     plan = {}
-    if bend > 0:                                                    # fork.37: integer loop-count plan under BEND_CAP
+    if bend > 0:                                                    # fork.40: integer loop-count plan under BEND_CAP
         bs = bendSteps(sp, L, h, [stepAt(L[i]) for i in range(N)], [prioAt(L[i]) for i in range(N)],
                        [min(1, mult(L[i])) for i in range(N)], bend, BEND_FLOOR, BEND_GRADE)
         if bs is None:
@@ -357,7 +357,7 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
         if r == len(kept) - 1:
             break
         a = kept[r]; b = kept[r + 1]; d0 = arcAt(a.f); g = arcAt(b.f) - d0
-        if bs is not None and r in plan:                            # fork.37: place loops over exact spine samples
+        if bs is not None and r in plan:                            # fork.40: place loops over exact spine samples
             cnt, _cnt0, _G1, X, cu = plan[r]; m = 1
             a.bend_ = b.bend_ = True
             for k in range(1, cnt + 1):
@@ -418,7 +418,7 @@ def dropSlivers(ctx, rows, Fs, Ps, plen=None, stable=False):
     maxDrop = math.floor(R * 0.2)
     for _ in range(maxDrop):
         idx = [k for k, v in enumerate(keep) if v]
-        if stable:                                                  # fork.37: tolerant comparisons & arg-min on Bend > 0
+        if stable:                                                  # fork.40: tolerant comparisons & arg-min on Bend > 0
             cands = []
             for j in range(1, len(idx)):
                 for ci in range(len(Fs)):
@@ -473,7 +473,7 @@ def dropSlivers(ctx, rows, Fs, Ps, plen=None, stable=False):
 # Deviation guard: wherever two consecutive loops are further apart than step × (1 + deviation) on some curve,
 # loops are inserted — a lock never turns into a long box without loops.
 def enforceMaxGap(ctx, rows, Fs, Ps, sp, dev, spans, plen=None, spLen=None, L=None):
-    bstate = getattr(L, 'bendState_', None) if L is not None else None   # fork.37: 'on' | 'none' | None
+    bstate = getattr(L, 'bendState_', None) if L is not None else None   # fork.40: 'on' | 'none' | None
     room = BEND_CAP - len(rows) if bstate in ('on', 'none') else None
     # port of enforceMaxGap (hair-modeler.clean.html:2661; 2661 in 1.0.3, which passes the lock L: the proxy shells'
     # rings); plen / spLen: polyLen of the curves and the spine, when known
@@ -512,19 +512,19 @@ def enforceMaxGap(ctx, rows, Fs, Ps, sp, dev, spans, plen=None, spLen=None, L=No
             worst = a.shellSet['planes'][ra['pi']]['gw'] / ((ra['st'] + rb['st']) / 2)
         if bstate is not None:
             if getattr(a, 'bend_', False) and getattr(b, 'bend_', False):
-                lim = js_max(lim, 1.5)                              # fork.37: bend-spaced gap; guard only for a real hole
+                lim = js_max(lim, 1.5)                              # fork.40: bend-spaced gap; guard only for a real hole
             elif bstate == 'none':
-                lim = js_max(lim, 1.15)                             # fork.37: no bend tightening; dev 0 must not split every gap
+                lim = js_max(lim, 1.15)                             # fork.40: no bend tightening; dev 0 must not split every gap
         w_dec = _dec('enforceMaxGap.worst', worst, lim)
         if bGt(w_dec, lim, lim) if bstate is not None else w_dec > lim:
             if bstate is not None:
-                m = js_min(js_max(bCeil(worst / (1 + dev)), bRound(worst)), 200)   # fork.37: tolerant counts on Bend > 0
+                m = js_min(js_max(bCeil(worst / (1 + dev)), bRound(worst)), 200)   # fork.40: tolerant counts on Bend > 0
             else:
                 m = js_min(js_max(math.ceil(worst / (1 + dev)), js_round(worst)), 200)   # capped: never runaway
             if room is not None:
                 need = m - 1
                 if need > 0:
-                    if need > room:                                 # fork.37: mandatory gap fill exceeds budget -> full off
+                    if need > room:                                 # fork.40: mandatory gap fill exceeds budget -> full off
                         L.bendOff_ = True
                         return oR, oF
                     room -= need
@@ -1407,11 +1407,11 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             for cid, v in e['T']:
                 T[cid] = v
             ctx.DBG['locks'].append(e['dbg'])
-            bstate = e.get('bendState')                             # fork.37: keep Bend Angle state across cache / history recall
+            bstate = e.get('bendState')                             # fork.40: keep Bend Angle state across cache / history recall
             if bstate is not None:
                 for c in L.cs:
                     ctx.BEND_STATE[c.id] = bstate
-            if e.get('bendCovered'):                                # fork.37: keep Even Loops / Proxy Shell cover across cache / history recall
+            if e.get('bendCovered'):                                # fork.40: keep Even Loops / Proxy Shell cover across cache / history recall
                 for c in L.cs:
                     ctx.BEND_COVERED.add(c.id)
             continue
@@ -1442,7 +1442,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         # detailed stretches (1.0.3, 3729: proxyLoops); the parameter is on unless it is false
         det = lockDetail(L) if proxyOn(ctx.CP.get('proxy')) and ctx.DBG['mergeOpts'].get('proxy') is not False else None
         ctx.DETZ = det
-        lock_bend = _lockBend(L)                                    # fork.37: active Bend Angle lock
+        lock_bend = _lockBend(L)                                    # fork.40: active Bend Angle lock
         bendCovered = bool(lock_bend > 0 and SHS.get(L))
         if bendCovered:
             for c in L.cs:
@@ -1576,7 +1576,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         for ci, c in enumerate(L.cs):
             ctx.DBG['rowKinds'][c.id] = ''.join('E' if r.exactC is not None and ci in r.exactC else 'T' if r.added else 'F' if r.free is not None and ci in r.free else 'J' if r.junc else 'A' if r.aligned else 'G' if r.guide else 'I' if r.inserted else 'o' for r in rows)
         secF = None
-        if L.para and getattr(L, 'places_', None) and len(L.places_) >= 2:   # fork.37: row positions in section space
+        if L.para and getattr(L, 'places_', None) and len(L.places_) >= 2:   # fork.40: row positions in section space
             q = L.places_; last_q = len(q) - 2
             secF = []
             for k in range(len(rows)):

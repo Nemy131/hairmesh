@@ -122,7 +122,7 @@ class Curve(Item):
     junc: bool = False                   # junction curve (Unite locks)
     conn: str | None = None              # crown connector: 'part' | 'low'
     para: bool = False                   # 1.0.1: an edge of a converted modifier (convertTube, 10100) — the `para` branch of buildRowTables (2601)
-    bend: float = 0                      # fork.37: Bend Angle of a converted edge, degrees; 0 = off (file key `bd`)
+    bend: float = 0                      # fork.40: Bend Angle of a converted edge, degrees; 0 = off (file key `bd`)
     path: list | None = None             # 1.0.2: an edge curve (EC) of an X: the stretches [curve id, anchor id, anchor id] it runs along (1341); kept, not edited here
     rib: dict | None = None              # 1.0.2: a flat lock / volume branch (Draw → Lock, 1316; core/rib.py)
     mirOf: tuple | None = None           # ours (lot 1.4c): (curve id, axis) — Apply Symmetry made this curve as the mirror of that one

@@ -274,7 +274,7 @@ def tables_signature(P):
             sig = ['c', it.id, it.parent, [(a.id, list(a.pass_) if a.pass_ else None, a.sec, a.att.key() if a.att else None) for a in it.anchors],
                    it.closed, it.ring, it.junc, it.conn, it.para, truthy(it.path)]   # (1.1a-2: c.path, read by extendAlongHost 2504 and tailMates 11658 as a truth test)
             if it.bend > 0:
-                sig.append(float(it.bend))                          # fork.37: Bend Angle (omitted when 0 so fork.36 signatures stay unchanged)
+                sig.append(float(it.bend))                          # fork.40: Bend Angle (omitted when 0 so fork.39 signatures stay unchanged)
         elif t == 'surface':
             sig = ['s', it.id, it.a, it.b, it.parent, bool(it.p.get('clean'))]   # (the other p keys shape the grid, not the loops)
         elif t == 'group':

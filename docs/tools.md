@@ -328,7 +328,7 @@ the other once more, for curves you added on one side.
 
 ## Brush
 
-For reshaping many anchors at once. Press **M**, or More Tools in the Q pie.
+For reshaping many anchors at once. Press **Alt+1**, or More Tools in the Q pie.
 
 **Brush** (fork.25), the first row: **Anchors** (as below) or **Handles**. With **Handles**, LMB drag moves the
 Bezier handle tips inside the circle in the drag direction, softer toward its rim, and the anchors stay put. The
@@ -357,6 +357,26 @@ of this section is about **Anchors**.
 
 With curves, walls (their two curves), anchors or a NURBS disc selected, only those anchors move (walls and anchors: fork.11). **Esc** goes back to Select.
 
+**Strand anchors** (fork.39). The square anchors of a [Strand Curve](#strand-curve) shown (select its Profile
+modifier, an Extra, its curve or an anchor of it) move with the Brush as well, with the same Mode, Radius and
+Hardness. The result is saved as a strand adjustment, the same as a drag in Select: the root stays, the end anchor of a
+closed curve stays on the seam, and an adjustment reaches as far as the neighbour anchors. A strand anchor under the
+circle moves by the brush's step once, also when the main anchors under the circle move the lock beneath it; the
+strand anchors outside the circle follow the main curve as before. **Shift+Alt** smooths a strand anchor towards its
+neighbours on the strand curve (the root for the first one; the tip stays). Inflate, shrink and the **Handles**
+target leave strand anchors alone. **Affect** takes strand anchors by the same rules as main anchors:
+
+- **Selection**: with strand anchors selected, only those move, and the main anchors stay. With main anchors,
+  curves, walls or a NURBS disc selected, the strand anchors stay. With only the Profile modifier or an Extra
+  selected, every strand anchor shown inside the circle moves, and the main anchors inside it too (as before). This
+  holds with **Brush** set to **Anchors**; the **Handles** target works on the main anchors' handles as before.
+- **All**: every strand anchor shown inside the circle, with every main anchor shown.
+- **Selected Anchors**: only the selected strand anchors.
+- **Selected Groups**: the strand anchors of a lock whose curve is in the groups of the selection.
+
+A strand curve whose **Use the Adjustments** is off stays. **Mirror** pairs strand anchors with the strand
+anchors of the other side (the copy **Apply Symmetry** made), as it pairs main anchors.
+
 In a quad view or with more than one 3D View or window (3ds Max PolyTools' split view and Floating Viewport), the
 brush goes with the pointer to the 3D View it is over (fork.10).
 
@@ -365,9 +385,12 @@ groups of the selection (a selected group with its nested groups, or the group r
 anchor). **Selected Anchors** moves only the selected anchors. With nothing that fits selected, these two move nothing.
 **All** (fork.13) ignores the selection: every anchor shown in the viewport moves (not a NURBS disc's ring), whatever
 is selected; curves a group's display mode hides are not shown and stay out. The header shows the Affect when it is not
-Selection.
+Selection. **Alt+4** (fork.38) switches Affect between **Selection** and **All**; from **Selected Groups** or
+**Selected Anchors** it goes to **All**. With strand anchors selected, **Selection** moves only them and **All** moves
+every anchor shown, strand and main (fork.39, see Strand anchors above).
 
-**Mirror** (fork.14), under Affect: a checkbox and an axis (**X**, **Y**, **Z**; off and X by default). With it on,
+**Mirror** (fork.14), under Affect: a checkbox and an axis (**X**, **Y**, **Z**; off and X by default; **Alt+2**,
+fork.38, turns it on or off). With it on,
 painting one side also moves the anchors on the other side: for each anchor the stroke moves, the anchor nearest its
 mirror image across the plane through the head center (within 0.5 % of the project's scale) moves by the mirrored step.
 This is for halves that are separate curves: the ones Apply Symmetry made real, or curves made symmetric by hand. (A
@@ -466,7 +489,7 @@ can remain.
 
 ### Bend Angle
 
-**Bend Angle** (fork.37) sits directly below **Loop Step** on the Profile modifier sheet (0° to 90°). It adds loops
+**Bend Angle** (fork.40) sits directly below **Loop Step** on the Profile modifier sheet (0° to 90°). It adds loops
 automatically where the strand bends sharply, aiming for roughly that angle of centre-line turn between neighbouring
 loops while leaving gentler stretches close to **Loop Step**. The live preview and **Convert to Curves & Walls**
 share the same plan, so the preview shows the exact loop count, wall faces, winding and Disc Guide hits that Convert
@@ -475,8 +498,9 @@ produces.
 - **Default and existing projects.** Bend Angle defaults to **15°**, including on Profile modifiers saved in older
   versions (which have no stored value). Set **Bend Angle** to **0°** to turn it off and restore the previous
   behaviour. Already converted meshes, and locks converted in older versions, are unchanged.
-- **Budget and fallback.** Convert adds anchor sections along tight bends up to 160 sections in total, and loop
-  placement stays within a 385-loop cap per lock. When a lock cannot fit mandatory loop spacing within that budget
+- **Budget and fallback.** Convert reserves required sections first, then adds sections along tight bends until
+  the total reaches 160. Required sections alone can exceed 160. Each lock has a 385-loop cap.
+  When a lock cannot fit mandatory loop spacing within that budget
   (for example, very fine steps on long curled strands), it falls back to the off (**0°**) result.
 - **Where it applies.** Bend Angle applies only to Profile strands (including closed curves). It does **not** apply
   to wall-built locks, Crowns or Patch walls. After **Convert to Curves & Walls**, it also stops applying to the
@@ -502,8 +526,9 @@ below the Extra list and above **Convert to Curves & Walls**. Click **Add Strand
 anchors follows the **Curls** turns and **Noise** (4 to 32). You can resample the count between 2 and 48 with
 **Anchors** on the sheet.
 
-**Show it.** The strand curve appears and can be edited only in **Select**. Selecting the Profile modifier, one of
-its Extras, its source curve or an anchor of that curve draws the strand curve as a teal line with square anchors.
+**Show it.** The strand curve appears in **Select** and in the [Brush](#brush) (fork.39), and is picked and edited
+in **Select**. Selecting the Profile modifier, one of its Extras, its source curve or an anchor of that curve draws the
+strand curve as a teal line with square anchors.
 
 Dragging a single strand anchor to the right reshapes the stretch between its neighbours:
 
@@ -542,18 +567,25 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
 
 **Limits.**
 
-- The **Brush** does not move strand anchors yet (planned for the next version).
+- The [Brush](#brush) moves strand anchors only with **Brush** set to **Anchors**: inflate and shrink leave them
+  alone (fork.39). Its Mirror warnings (the orange X and the magenta marks) are for main anchors only.
+- When the Brush moves main anchors and strand anchors together, each step reads the moved locks' frames again: about
+  1 to 1.5 ms per lock without Extras and about 2.5 to 3.5 ms per lock with Curls, measured on the steps after the
+  first (the press itself costs more), in Blender 5.3.0 on the test PC. A circle over twenty locks with Curls costs
+  some 50 to 70 ms a step; use a smaller circle, or **Selected Anchors**, to keep it light.
 - **Shift+D** cannot duplicate strand anchors and shows a notice instead.
 - While a strand curve is shown, **RMB** on its line adds a strand anchor. On a lock without **Curls** or **Noise**
   the line lies on the main curve: to insert a main anchor there, deselect first (**Alt+A**).
 - **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors.
 - Changing the turns of **Curls** can place an existing adjustment on another coil; the sheet shows the same notice.
-- The root keeps its direction. Moving the anchor next to the root by more than the lock's width pinches the lock
-  there: use a smaller move, or an anchor further from the root.
+- The root keeps its direction. A large sideways move of a strand anchor near the root can pinch the lock there,
+  more so when the strand anchors are close together: use a smaller move, or an anchor further from the root.
 - The lock follows the strand curve ring by ring. With many strand anchors (about 24 or more), one anchor moved far
   between unmoved neighbours is followed coarsely; moving its neighbours a little as well gives a smoother lock.
-- **Convert to Curves & Walls** keeps a section at every main anchor and every moved strand anchor. A lock with very
-  many of both can get more than the usual 160 sections.
+  Extras that add rings (Noise, Curls) make it finer.
+- **Convert to Curves & Walls** reserves sections for the main anchors and the adjusted stretches of the strand
+  curve. Convert merges nearby required sections only when their profile rings match. At a sharp fold, two
+  sections can sit almost at the same point along the curve and still face different directions.
 
 ### Profile editor
 
@@ -737,6 +769,13 @@ Blender while a pop-up is open). The tabs on the left:
   clicked, the selected ones neither), **Isolate**, **Group**, **With Head** and **Solo**, and **Guide Opacity**.
 - **Project:** the project's file, **Set Head**, **Save** / **Save As...**, **Import...**, **New...**, **Migrate Hair
   from .hairmesh...**.
+
+**Viewport Wireframe** (fork.38): turning the 3D View overlay **Wireframe** off (the header's Overlays, or the **`**
+key of Max PolyTools) hides **Anchors** and **Curves** and the wire of the live and pending preview meshes; turning it
+on shows them again. Previews made while it is off have no wire. **Sync with Viewport Wireframe** in the add-on's
+Preferences turns this off. Blender starts with the overlay's Wireframe off, so nothing is hidden until you turn it on
+and then off. Turning it on shows Anchors and Curves again, even ones you hid in Display yourself. While it is off,
+Live Shader's **Wireframe** checkbox has no effect.
 
 **Live Shader** (fork.27) lets you model hair with the body's EEVEE shading. In **Viewport > Shader From**,
 pick a mesh in the scene, then click **Live Shader**. The current 3D View switches to Material Preview.

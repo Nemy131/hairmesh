@@ -35,7 +35,7 @@ without changing the curve's shape.
 
 **Cut.** The Scissors (**3** or **K**) cut curves along a stroke, or cut a wall in two along a new curve.
 
-**Brush.** The Brush (**M**) moves, smooths, inflates or shrinks the anchors under a circle.
+**Brush.** The Brush (**Alt+1**) moves, smooths, inflates or shrinks the anchors under a circle.
 
 ## Walls
 
@@ -219,7 +219,7 @@ The surface follows the curve as you edit it. Select the modifier to edit it:
   lock), with **= Start Profile** / **= Middle Profile** to copy one onto the next;
 - **Edit Profiles** opens the profile editor on the three;
 - **Collapse the Tip** and **Tip Length**;
-- **Auto Radius**, **Loop Step** (0 uses the group's), **Bend Angle** (default 15°, 0° turns it off — see [Tools](tools.md#bend-angle));
+- **Auto Radius**, **Loop Step** (0 uses the group's), **Bend Angle** (fork.40, default 15°, 0° turns it off — see [Tools](tools.md#bend-angle));
 - **Copy Modifier** / **Paste Modifier**;
 - **Convert to Curves & Walls**, which turns it into ordinary curves and walls.
 

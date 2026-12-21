@@ -390,40 +390,7 @@ def guard_cases(f):
         check(mod + '+' + key + ' refused with INFO', reports == [('INFO', msg)], reports)
         check(mod + '+' + key + ' unchanged', before == (snapshot(f), snapshot(f, True), selection().strand))
 
-    brush = m('blender.brush')
-    bp = brush.props()
-    old_limit = bp.brush_anchor_limit                               # fork.36: restore limit after test
-    bp.brush_anchor_target = 'ANCHORS'
-    bp.brush_anchor_limit = 'ANCHORS'
-    bp.brush_anchor_mode = 'SCREEN'
-    bpy.context.scene.hairmesh.subtool = 'BRUSH'
-    yield from redraw(10)
-    if brush.running('ANCHOR') is None:
-        with ov():
-            bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind='ANCHOR')
-        yield from redraw()
-    warn = "The Brush moves the main curve's anchors: deselect the strand curve's first"
-    reports, spy = said()
-    check('Anchor brush active', brush.running('ANCHOR') is not None)
-    with spy:
-        for _ in range(2):
-            q = p + Vector((45 * ui(), 0))
-            yield from begin(p, q)
-            yield from release(q)
-    check('Brush warns once', reports == [('INFO', warn)], reports)
-    check('Brush leaves model and strand selection alone', before == (snapshot(f), snapshot(f, True), selection().strand))
-    # fork.36: also verify brush_anchor_limit='ALL' leaves model and strand selection untouched.
-    bp.brush_anchor_limit = 'ALL'
-    try:
-        q = p + Vector((45 * ui(), 0))
-        yield from begin(p, q)
-        yield from release(q)
-        check('Brush (limit ALL) leaves model and strand selection alone',
-              before == (snapshot(f), snapshot(f, True), selection().strand))
-    finally:
-        bp.brush_anchor_limit = old_limit
-    bpy.context.scene.hairmesh.subtool = 'SELECT'
-    yield from redraw(10)
+    # fork.39: the Brush moves strand anchors now (tests/bl_live_brush_strand_test.py); fork.36's refusal is gone.
 
 
 def ctrl_shift(f):
@@ -740,7 +707,7 @@ def round_trip_and_convert(f):
     m('core.curves').rebuild_dirty(P)
     old = set(P.items)
     # The count is six, so the original drag is still at the middle knot.
-    t, c = P.items[f.tid], P.items[f.cid]                          # fork.37: Bend Angle on (15° default) samples more frames
+    t, c = P.items[f.tid], P.items[f.cid]                          # fork.40: Bend Angle on (15° default) samples more frames
     expected = TB.ringsAt(P, t, c, [.5], TB.bendRingCount(P, t, c) if TB.bendOf(t.p) > 0 else TB.CONVERT_NR)[0]
     with ov():
         result = bpy.ops.hairmesh.convert_tube()
