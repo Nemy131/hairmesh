@@ -42,6 +42,8 @@ Known limitations:
 
 - Near Even Loops or a Proxy Shell, the preview may still differ from the converted result, as in earlier versions;
   Bend Angle is not applied to strands those sets cover.
+- With **Apply Symmetry**, the original and the copy choose their loops independently. In rare cases, when a
+  value falls exactly on a rounding boundary, one side can get a slightly different loop count.
 
 ## 1.2.0+fork.39 (unofficial fork, github.com/Nemy131/hairmesh)
 
