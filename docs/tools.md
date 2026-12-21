@@ -461,13 +461,13 @@ The sheet of a Profile modifier has:
 
 - **Start**, **Middle** and **End**, each with **Radius** and **Rotation**. **= Start Profile** and **= Middle
   Profile** (Same Profile) make that part's profile the same as the one before it;
-- **Collapse the Tip** and **Tip Length**, and **Loop Step**;
+- **Collapse the Tip** and **Tip Length**, **Loop Step**, and **Bend Angle**;
 - **Auto Radius**: sets the radius from the width of the existing locks (or the curve length);
 - **Copy Modifier** and **Paste Modifier**: the paste puts the copied profile and settings on the selected curves (a
   curve without a modifier gets one). **Paste Modifier** is also on the sheet of a curve while one is copied;
 - **Copy Profile** copies just the Start, Middle and End cross-sections. Select one or more curves or Profile
   modifiers and click **Paste Profile** on the curve or modifier sheet. Each existing modifier keeps its Radius,
-  Rotation, Collapse the Tip, Tip Length and Loop Step. Curves without a modifier use the defaults from **Apply**.
+  Rotation, Collapse the Tip, Tip Length, Loop Step and Bend Angle. Curves without a modifier use the defaults from **Apply**.
   The profile and full modifier clipboards are independent and last for the session.
 - **Convert to Curves & Walls**: makes a curve along every corner of the profile and walls between them, and deletes
   the modifier and its source curve;
@@ -486,6 +486,32 @@ the value is interpolated again at the anchor's new position. **Copy Modifier** 
 distance along the curve as a fraction of its length. **Convert to Curves & Walls** adds sections where the tilt
 turns, aiming for at most 45° per section. It stops adding sections for tilt at 160 in total, so larger turns
 can remain.
+
+### Bend Angle
+
+**Bend Angle** (fork.40) sits directly below **Loop Step** on the Profile modifier sheet (0° to 90°). It adds loops
+automatically where the strand bends sharply, aiming for roughly that angle of centre-line turn between neighbouring
+loops while leaving gentler stretches close to **Loop Step**. The live preview and **Convert to Curves & Walls**
+share the same plan, so the preview shows the exact loop count, wall faces, winding and Disc Guide hits that Convert
+produces.
+
+- **Default and existing projects.** Bend Angle defaults to **15°**, including on Profile modifiers saved in older
+  versions (which have no stored value). Set **Bend Angle** to **0°** to turn it off and restore the previous
+  behaviour. Already converted meshes, and locks converted in older versions, are unchanged.
+- **Budget and fallback.** Convert reserves required sections first, then adds sections along tight bends until
+  the total reaches 160. Required sections alone can exceed 160. Each lock has a 385-loop cap.
+  When a lock cannot fit mandatory loop spacing within that budget
+  (for example, very fine steps on long curled strands), it falls back to the off (**0°**) result.
+- **Where it applies.** Bend Angle applies only to Profile strands (including closed curves). It does **not** apply
+  to wall-built locks, Crowns or Patch walls. After **Convert to Curves & Walls**, it also stops applying to the
+  whole lock if the lock shares a welded segment (two or more consecutive anchors) with another lock, if a wall is
+  deleted so the tube opens, or if **Even Loops** or a **Proxy Shell** covers even part of the lock (a Relax-only
+  **Even Loops** item still allows Bend Angle). There is no post-Convert Bend Angle slider; edits on converted edges
+  (Unweld, Detach, Split, Join with matching angles, Duplicate and **Apply Symmetry**) carry the angle and section
+  markers along.
+- **Density and Guides.** With a **Guide**, higher **Priority** weakens the curvature effect (not strictly
+  proportionally). With **Density**, values above 1 use whichever spacing is denser, and values below 1 coarsen the
+  loops together.
 
 ### Strand Curve
 
@@ -558,8 +584,8 @@ count of selected strand anchors, **Reset Selected**, **Reset All** and **Remove
   between unmoved neighbours is followed coarsely; moving its neighbours a little as well gives a smoother lock.
   Extras that add rings (Noise, Curls) make it finer.
 - **Convert to Curves & Walls** reserves sections for the main anchors and the adjusted stretches of the strand
-  curve. Sections that fall on the same place are merged, and a lock with very many of both can get more than the
-  usual 160 sections.
+  curve. Convert merges nearby required sections only when their profile rings match. At a sharp fold, two
+  sections can sit almost at the same point along the curve and still face different directions.
 
 ### Profile editor
 

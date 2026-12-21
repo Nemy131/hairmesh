@@ -231,6 +231,8 @@ def duplicateSelection(P, sel_items, sel_anchors):
                 n.junc = True
             if it.para:
                 n.para = True
+            if it.bend > 0:
+                n.bend = it.bend                                    # fork.40
             if it.closed:
                 n.closed = True                                     # Fork (Nemy131/hairmesh): the copy of a closed curve is closed too (the original leaves it open; a disc's rings never come here)
             if truthy(it.rib):                                      # (12577) a flat lock: its settings on the copied anchors; free of the two anchors

@@ -359,6 +359,8 @@ def detachFromConnector(P, sel, a):
     if not users:
         return None
     n = edit.newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man
+    if users and all(c.bend > 0 for c in users):
+        n.sec = a.sec                                               # fork.40: keep cross-section only when all detached edges use Bend Angle
     for c in users:
         c.anchors = [n if x is a else x for x in c.anchors]
         TA.rename(P, c, {a.id: n.id})                               # fork.32

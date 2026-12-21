@@ -96,7 +96,7 @@ def fixture():
     P.gen += 1
     m('core.curves').rebuild_dirty(P)
     t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
-    t.p.update(r0=.035, r1=.035, r2=.035, rRef=.035, step=.012, collapse=False)
+    t.p.update(r0=.035, r1=.035, r2=.035, rRef=.035, step=.012, collapse=False, bend=0)
     curl = TB.newExtra(P, t, 'curl')
     curl.p.update(d0=.5, d1=.5, d2=.5, d3=.5, r0=.1, r1=.1, r2=.1, r3=0.)
     f = SimpleNamespace(gid=group.id, cid=c.id, tid=t.id, aids=[a.id for a in c.anchors])

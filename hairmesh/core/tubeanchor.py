@@ -3,6 +3,7 @@
 import math
 
 from .js import clamp
+from .sections import bCeil, bGe
 
 KEY = 'k'
 S_MIN, S_MAX = 0.01, 100.0
@@ -344,10 +345,13 @@ def unpack(c, p, packed) -> dict:
     return _table(p, {a.id: ev(t) for a, t in zip(c.anchors, fractions(c))} if ev else {})
 
 
-def sections(fr, keep, ev, deg=45.0, cap=160) -> list[float]:
+def sections(fr, keep, ev, deg=45.0, cap=160, stable=False) -> list[float]:
     """Keep the original sections and split by total tilt. When the cap limits additions, deg is no longer guaranteed."""
     keep = set(keep); gap = (max(fr) - min(fr)) * 0.25 / (len(fr) - 1) if len(fr) > 1 else 0
-    base = sorted(keep.union(t for t in fr if t in (0, 1) or all(abs(t - u) >= gap for u in keep)))
+    if stable:                                                      # fork.40: tolerant gap / ceil and full-precision bisection on Bend > 0
+        base = sorted(keep.union(t for t in fr if t in (0, 1) or all(bGe(abs(t - u), gap, 1.0) for u in keep)))
+    else:
+        base = sorted(keep.union(t for t in fr if t in (0, 1) or all(abs(t - u) >= gap for u in keep)))
     room = cap - len(base)
     if room <= 0 or len(base) < 2:
         return base
@@ -358,7 +362,7 @@ def sections(fr, keep, ev, deg=45.0, cap=160) -> list[float]:
         for r, s in zip(angles, angles[1:]):
             acc.append(acc[-1] + abs(s - r))
         spans.append((ts, acc))
-        counts.append(max(0, math.ceil(acc[-1] / deg) - 1))
+        counts.append(max(0, (bCeil(acc[-1] / deg) if stable else math.ceil(acc[-1] / deg)) - 1))
     total = sum(counts)
     if total > room:
         # Largest remainders distribute the last few places without exceeding the budget.
@@ -375,12 +379,22 @@ def sections(fr, keep, ev, deg=45.0, cap=160) -> list[float]:
                 j += 1
             # Invert the actual tilt inside this sample (a linear estimate can still turn more than deg).
             lo, hi = ts[j - 1], ts[j]; r = ev(lo)[1]; delta = target - acc[j - 1]
-            for _ in range(40):
-                mid = (lo + hi) / 2
-                if abs(ev(mid)[1] - r) < delta:
-                    lo = mid
-                else:
-                    hi = mid
+            if stable:
+                for _ in range(200):
+                    mid = (lo + hi) / 2
+                    if not (lo < mid < hi):
+                        break
+                    if abs(ev(mid)[1] - r) < delta:
+                        lo = mid
+                    else:
+                        hi = mid
+            else:
+                for _ in range(40):
+                    mid = (lo + hi) / 2
+                    if abs(ev(mid)[1] - r) < delta:
+                        lo = mid
+                    else:
+                        hi = mid
             out.append(hi)
         out.append(ts[-1])
     return out
