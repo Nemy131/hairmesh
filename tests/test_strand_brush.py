@@ -47,6 +47,7 @@ def lock(P, pts, count=6, group=None):
     P.gen += 1
     curves.rebuild_dirty(P)
     t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+    t.p['bend'] = 0
     t.p = SUB.made(P, t, count)
     return c, t
 
@@ -371,7 +372,9 @@ class Cost(Base):
     def test_one_sweep_per_curve(self):
         # C2: two modifiers of one curve read one sweep per step; a curve the step did not change is not read again
         P, t, c = self.P, self.t, self.c
-        t2 = TB.newTube(P, c, TB.builtinProfile('Diamond')); t2.p = SUB.made(P, t2, 4)
+        t2 = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        t2.p['bend'] = 0
+        t2.p = SUB.made(P, t2, 4)
         c2, t3 = lock(P, ((3, 0, 0), (3.2, 1, 0), (3, 2, 0)), 4)
         curves.rebuild_dirty(P)
         shown = [(x, P.items[x.src], TB.strand(P, x, P.items[x.src])) for x in (t, t2, t3)]

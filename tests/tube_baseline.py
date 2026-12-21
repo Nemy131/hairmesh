@@ -6,6 +6,8 @@ compares every float bit for bit (float.hex), so a modifier without per-anchor v
 The 'symmetry' digests of noise, curl, curl_thin, curl_follow, curl_still and curl_masked are from fork.35, after the
 fix of Apply Symmetry (the copy of Noise and Curls now turns the other way). Every other digest is from 3894239.
 
+In fork.40 lock() sets `bend` to 0 when omitted so these digests continue to test the fork.39 (explicit Bend Angle 0) path.
+
 Do not run --write from 3894239 any more: it would bring back the six digests of the wrong copies.
 
     python -X utf8 tests/tube_baseline.py                (prints "same")"""
@@ -37,7 +39,7 @@ def lock(shape, profile='Quad', closed=False, extras=(), **p):
     c.closed = closed
     curves.rebuild_dirty(P)
     t = tube.newTube(P, c, tube.builtinProfile(profile))
-    t.p = {**t.p, **p}
+    t.p = {**t.p, 'bend': 0, **p}
     for kind, xp, mask in extras:
         x = tube.newExtra(P, t, kind)
         x.p = {**x.p, **xp}

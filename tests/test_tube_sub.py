@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 
 from tube_baseline import CASES, SHAPES, lock
-from hairmesh.core import curves, edit, tube
+from hairmesh.core import curves, edit, symmetry, tube
 from hairmesh.core import tubeanchor as TA, tubesub as SUB
 from hairmesh.core.vec3 import V3
 
@@ -675,6 +675,37 @@ class Convert(unittest.TestCase):
             for ring in want:
                 nearest = min(a.pos.distanceTo(ring[j]) for a in edge.anchors)
                 self.assertLess(nearest, 1e-6)
+
+    def test_bend_close_sections_and_mirror(self):
+        # The anchor and strand knot coincide to round-off. Only the fold has two distinct rings.
+        for shape, pts, n, offset in (
+            ('turn', [(1, 0, 0), (1, 0.3, 0), (1, 0, 0)], 2, (0, 0, 0.1)),
+            ('four', [(1, 2 - i / 3, 0) for i in range(4)], 3, (0.01, 0, 0)),
+        ):
+            with self.subTest(shape=shape), patch.dict(SHAPES, {shape: pts}):
+                P, c, t = lock(shape, collapse=False, bend=15)
+                t.p = SUB.placed(SUB.made(P, t, n), {1: offset})
+                anchor, knot = c.arc[24] / c.arc[-1], 1 / n
+                self.assertNotEqual(anchor, knot)
+                self.assertLess(abs(anchor - knot), 1e-9)
+                g = P.items[c.parent]
+                g.sym = {'on': True, 'axis': 'x'}
+                symmetry.applySymmetry(P, g)
+                curves.rebuild_dirty(P)
+                other = next(x for x in P.tubes() if x.id != t.id)
+                plan = tube.tubePlan(P, t)
+                self.assertEqual(plan.bend, 15)
+                self.assertEqual(plan.fr, tube.tubePlan(P, other).fr)
+                required = [anchor, knot] if shape == 'turn' else [anchor]
+                self.assertEqual([f for f in plan.fr if abs(f - knot) < 1e-9], sorted(required))
+                want = tube.ringsAt(P, t, c, required, tube.bendRingCount(P, t, c))
+                edges, _ = tube.convertTube(P, t)
+                rings = list(zip(*(e.anchors for e in edges)))
+                self.assertEqual(len(rings), len(plan.fr))
+                for f, ring in zip(required, want):
+                    self.assertEqual([xyz(a.pos) for a in rings[plan.fr.index(f)]], list(map(xyz, ring)))
+                for a, b in zip(rings, rings[1:]):
+                    self.assertGreater(max(p.pos.distanceTo(q.pos) for p, q in zip(a, b)), 1e-9 * max(1, P.S.scale))
 
     def test_convert_keeps_7f429f6_sections_when_no_merge(self):
         # fork.36 [S17]: without near-duplicate must merges or cap overflow, keep original fr/gap filtering.

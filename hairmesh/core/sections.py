@@ -10,6 +10,7 @@ anchor with its section number (a.sec, file key `sc`). Pure Python, no bpy.
 
 lockSecs and curveSecAt lived in scissors.py (3.8a, the wall cut of such a lock); they moved here in 4.1 so that the
 row tables (rows.py) read them without importing the scissors (which import edit / weld)."""
+from bisect import bisect_left
 import math
 from functools import cmp_to_key
 
@@ -91,8 +92,9 @@ def curveSecAt(c, sec, p):
 # The curves of such a lock, n points each, resampled by section: point i is the same cross-section on every curve
 # (inside a segment each curve goes by its own arc length). The spacing follows the mean arc length per section.
 # (Plain resample by arc length slides the edges of a curl apart: the outer edge of a turn is far longer than the inner.)
-def resampleParallel(cs, n, sec):
+def resampleParallel(cs, n, sec, places=None):
     """port of resampleParallel (hair-modeler.clean.html:1637). `sec`: lockSecs(cs) (anchor id -> section).
+    fork.40: optional `places` list receives each sample's section-space coordinate `s`.
 
     The original groups the samples into a sparse array by segment (`out[s.seg]`); forEach and the sum of the
     segment lengths skip its holes, map keeps them: a hole is None here, with the same skips."""
@@ -126,9 +128,7 @@ def resampleParallel(cs, n, sec):
         per.append((segs, C, [sec.get(a.id) for a in c.anchors]))
 
     def where(q, s):
-        S = q[2]; k = 0
-        while k < len(S) - 2 and S[k + 1] < s:
-            k += 1
+        S = q[2]; k = max(min(bisect_left(S, s, 1) - 1, len(S) - 2), 0)   # fork.40: first k with S[k + 1] >= s, as the walk found it
         return k, clamp((s - S[k]) / js_or(S[k + 1] - S[k], 1), 0, 1)
 
     def length(q, s):
@@ -159,7 +159,111 @@ def resampleParallel(cs, n, sec):
         while j < K - 1 and Ls[j + 1] < d:
             j += 1
         s = Ss[j] + (Ss[j + 1] - Ss[j]) * clamp((d - Ls[j]) / js_or(Ls[j + 1] - Ls[j], 1), 0, 1)
+        if places is not None:
+            places.append(s)
         for ci, q in enumerate(per):
             k, t = where(q, s)
             out[ci].append(at(q[0][k], t))
     return out
+
+
+BEND_EPS = 1e-9                                                     # fork.40: tolerance of every discrete decision on the Bend Angle (> 0) path
+
+
+def bTol(*v) -> float:
+    """fork.40: tolerance BEND_EPS * max(1.0, |v|...) for discrete decisions on the Bend Angle (> 0) path."""
+    m = 1.0
+    for x in v:
+        if x is not None and math.isfinite(x):
+            ax = abs(x)
+            if ax > m:
+                m = ax
+    return BEND_EPS * m
+
+
+def _bScaleTol(a, b, s) -> float:
+    if s is None:
+        return bTol(a, b)
+    return BEND_EPS * abs(s) if math.isfinite(s) else bTol(a, b)
+
+
+def bLt(a, b, s=None) -> bool:
+    """fork.40: a is less than b beyond tolerance (a < b - tol)."""
+    return a < b - _bScaleTol(a, b, s)
+
+
+def bLe(a, b, s=None) -> bool:
+    """fork.40: a is less than or equal within tolerance (a <= b + tol)."""
+    return a <= b + _bScaleTol(a, b, s)
+
+
+def bGt(a, b, s=None) -> bool:
+    """fork.40: a is greater than b beyond tolerance (bLt(b, a, s))."""
+    return bLt(b, a, s)
+
+
+def bGe(a, b, s=None) -> bool:
+    """fork.40: a is greater than or equal within tolerance (bLe(b, a, s))."""
+    return bLe(b, a, s)
+
+
+def bCeil(x):
+    """fork.40: nearest integer when |x - round(x)| <= bTol(x), else math.ceil(x)."""
+    if not math.isfinite(x):
+        return x
+    n = round(x)
+    return n if abs(x - n) <= bTol(x) else math.ceil(x)
+
+
+def bFloor(x):
+    """fork.40: nearest integer when |x - round(x)| <= bTol(x), else math.floor(x)."""
+    if not math.isfinite(x):
+        return x
+    n = round(x)
+    return n if abs(x - n) <= bTol(x) else math.floor(x)
+
+
+def bRound(x):
+    """fork.40: JS Math.round (half up) snapping ties within bTol of a half-integer to the upper integer."""
+    if not math.isfinite(x):
+        return x
+    return bFloor(x + 0.5)
+
+
+def _bArg(items, score, tie, sign, s):
+    cand = list(items)
+    if not cand:
+        return None
+    scores = (score,) if callable(score) else tuple(score)
+    for fn in scores:
+        vals = [(fn(x), x) for x in cand]
+        valid = [v for v, _ in vals if v == v]
+        if not valid:
+            continue
+        best_v = max(valid) if sign > 0 else min(valid)
+        if math.isinf(best_v):
+            cand = [x for v, x in vals if v == best_v]
+        else:
+            tol = bTol(best_v) if s is None else (BEND_EPS * abs(s) if math.isfinite(s) else bTol(best_v))
+            if sign > 0:
+                cand = [x for v, x in vals if v == v and v >= best_v - tol]
+            else:
+                cand = [x for v, x in vals if v == v and v <= best_v + tol]
+        if len(cand) <= 1:
+            return cand[0] if cand else None
+    if not tie:
+        return cand[0]
+    key = tie if callable(tie) else (lambda x: tuple(fn(x) for fn in tie))
+    return max(cand, key=key) if sign > 0 else min(cand, key=key)
+
+
+def bArgBest(items, score, tie=(), s=None):
+    """fork.40: item maximizing tolerant `score` (callable or sequence of callables), breaking ties by max exact
+    `tie` (callable or tuple of callables), then first in iteration order. Returns None for empty `items`."""
+    return _bArg(items, score, tie, 1, s)
+
+
+def bArgLeast(items, score, tie=(), s=None):
+    """fork.40: item minimizing tolerant `score` (callable or sequence of callables), breaking ties by min exact
+    `tie` (callable or tuple of callables), then first in iteration order. Returns None for empty `items`."""
+    return _bArg(items, score, tie, -1, s)

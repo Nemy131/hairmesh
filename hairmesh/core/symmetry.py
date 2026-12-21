@@ -335,6 +335,8 @@ def _applyOne(P, g, later, pending, made=None):
             n.fair = cv.fair
         if cv.para:
             n.para = True                                           # 1.0.1 (9882)
+        if cv.bend > 0:
+            n.bend = cv.bend                                        # fork.40
         if cv.closed and not cv.ring:
             n.closed = True                                         # Fork (Nemy131/hairmesh): a closed curve's mirror is closed too — the original leaves it open, its last stretch back to the first anchor gone (a dome's rim, crowndome; a loop of Edges to Curves)
         n.anchors = [cpA(a) for a in cv.anchors]

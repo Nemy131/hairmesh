@@ -707,7 +707,8 @@ def round_trip_and_convert(f):
     m('core.curves').rebuild_dirty(P)
     old = set(P.items)
     # The count is six, so the original drag is still at the middle knot.
-    expected = TB.ringsAt(P, P.items[f.tid], P.items[f.cid], [.5], TB.CONVERT_NR)[0]
+    t, c = P.items[f.tid], P.items[f.cid]                          # fork.40: Bend Angle on (15° default) samples more frames
+    expected = TB.ringsAt(P, t, c, [.5], TB.bendRingCount(P, t, c) if TB.bendOf(t.p) > 0 else TB.CONVERT_NR)[0]
     with ov():
         result = bpy.ops.hairmesh.convert_tube()
     yield from redraw()

@@ -39,6 +39,7 @@ class StrandEdit(unittest.TestCase):
         handleedit.freeze(P, c.anchors[1])
         curves.rebuild_dirty(P)
         self.t = t = TB.newTube(P, c, TB.builtinProfile('Diamond'))
+        t.p['bend'] = 0
         t.p = SUB.made(P, t, 6)
         self.ids = ids = [r[0] for r in SUB.rows(t.p)]
         self.sel = SimpleNamespace(items=[t.id], anchors=[], strand=(t.id, [ids[4], ids[0], ids[2]]))
