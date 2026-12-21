@@ -171,7 +171,7 @@ def _get(key, default, conv=lambda v: v):
 
 
 def _get_bend(self):
-    """fork.37: Bend Angle in degrees (unset / invalid -> BEND_DEFAULT, 0 -> off)."""
+    """fork.40: Bend Angle in degrees (unset / invalid -> BEND_DEFAULT, 0 -> off)."""
     _r, _P, t = _tube()
     return float(TB.bendOf(t.p)) if t is not None else float(TB.BEND_DEFAULT)
 
@@ -213,7 +213,7 @@ class HairMeshTubeProps(PropertyGroup):
     tube_bend: FloatProperty(name='Bend Angle',
                              description='Adds loops where the curve bends sharply: about this many degrees between two loops. 0: off',
                              min=0.0, max=90.0, default=15.0, precision=1, step=100,
-                             get=_get_bend, set=_set('bend', f32))   # fork.37: degrees (no subtype); 0 stored explicitly
+                             get=_get_bend, set=_set('bend', f32))   # fork.40: degrees (no subtype); 0 stored explicitly
 
 
 add_unit_twins(HairMeshTubeProps, 'tube_r0', 'tube_r1', 'tube_r2', 'tube_step')
@@ -604,7 +604,7 @@ def tube_rows(context, P, t, room):
     bend_why = ('Target curve bend between neighboring loops (degrees). Defaults to 15° when unset; 0 turns it off. '
                 'Applies only to Profile strands, not wall-built locks.')
     rows += [[GAP], [field('Loop Step', ('prop', measure(P, 'tube_step'), ''), (1.0, [why_item(why)]))],   # (lot 4.7b item 4, ours: the loops it will have; the preview shows them)
-             [field('Bend Angle', ('prop', 'tube_bend', ''), (1.0, [why_item(bend_why)]))],                 # fork.37: curvature-based loop density
+             [field('Bend Angle', ('prop', 'tube_bend', ''), (1.0, [why_item(bend_why)]))],                 # fork.40: curvature-based loop density
              [('prop', 'tube_collapse', 'Collapse the Tip')]]
     if t.p.get('collapse'):
         rows.append([field('Tip Length', ('prop', 'tube_tip_len', ''))])

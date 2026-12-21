@@ -52,14 +52,19 @@ def _quat_from_basis(x, y, z):
     return q.normalize()
 
 
-def _rows_moved(before, after, atol=1e-12, rtol=1e-8):     # (9 significant digits: up to 5e-9 relative)
-    # fork.36: ignore floating-point and 9-sigfig rounding noise from round-tripping through placed()
+def _rows_moved(before, after):
+    # fork.36: a component counts as unchanged when it differs by round-trip noise (relative to the row's length, since
+    # the noise comes from turning the whole vector), or when it is the stored value rounded to 9 significant digits as
+    # placed() writes it. Any other difference is a real move, however small.
     if len(before) != len(after):
         return True
     for r0, r1 in zip(before, after):
         if r0[0] != r1[0] or r0[1] != r1[1]:
             return True
-        if any(abs(a - b) > atol + rtol * max(abs(a), abs(b)) for a, b in zip(r0[2:], r1[2:])):
+        noise = 1e-12 * max(1.0, sqrt(sum(x * x for x in r0[2:])))
+        for a, b in zip(r0[2:], r1[2:]):
+            if abs(a - b) <= noise or float(f'{a:.9g}') == b:
+                continue
             return True
     return False
 
@@ -109,6 +114,18 @@ class Edit:
                 continue
             d = applyMatrix4(self.start[i].clone(), M).sub(self.base[i])
             N, B, T = self.frame[i]
+            vals[i] = (d.dot(N), d.dot(B), d.dot(T))
+        self._set(vals)
+
+    def place(self, points, axes=None):
+        """fork.39, the Brush: each anchor of `points` ({id: model point}) put at its point, read in `axes` ({id: (base,
+        (N, B, T))}: the places the main curve gives now) or in the press's; the fixed tip of a closed curve stays"""
+        vals = {}
+        for i, q in points.items():
+            if i in self.fixed or i not in self.base:
+                continue
+            base, (N, B, T) = axes[i] if axes is not None else (self.base[i], self.frame[i])
+            d = q.clone().sub(base)
             vals[i] = (d.dot(N), d.dot(B), d.dot(T))
         self._set(vals)
 

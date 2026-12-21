@@ -253,7 +253,7 @@ def joinCurves(P, a, b):
                 x.att.c = ce.id; x.att.t = (LE + x.att.t * LS) / tot
     ce.anchors = [*ce.anchors, *cs.anchors[1:]]
     if ce.bend != cs.bend:
-        ce.bend = 0.0                                               # fork.37: joined curve keeps bend only when both sides match
+        ce.bend = 0.0                                               # fork.40: joined curve keeps bend only when both sides match
     for k, o in cs.ovr.items():
         if k not in ce.ovr:
             ce.ovr[k] = o
@@ -315,7 +315,7 @@ def unweldAnchor(P, a, sel_items):
     for c in keep:
         n = newAnchor(P, a.pos); n.smooth = a.smooth; n.man = a.man; made.append(n)
         if c.bend > 0:
-            n.sec = a.sec                                           # fork.37: keep cross-section on bend-enabled converted edges only
+            n.sec = a.sec                                           # fork.40: keep cross-section on bend-enabled converted edges only
         c.anchors = [n if x is a else x for x in c.anchors]
         TA.rename(P, c, {a.id: n.id})                               # fork.32
         o = c.ovr.get(a.id)
@@ -433,7 +433,7 @@ def splitAtAnchor(P, J, silent=False):
             sub_remaps.append((t, cap, firstKeeps, cf))
         n = makeCurve(P, c.parent); n.round = c.round; n.visible = c.visible; n.name = c.name + ' part'
         if c.bend > 0:
-            n.para = c.para; n.bend = c.bend                        # fork.37: keep para and bend on bend-enabled converted edges
+            n.para = c.para; n.bend = c.bend                        # fork.40: keep para and bend on bend-enabled converted edges
         n.anchors = p2 if firstKeeps else p1; c.anchors = p1 if firstKeeps else p2
         TA.clean(P, c)                                              # fork.32: rejoining must not resurrect the discarded half's knots
         for aid, o in list(c.ovr.items()):
@@ -490,7 +490,7 @@ def splitAtAnchor(P, J, silent=False):
                 t.src = a.id
             P.merged_into[b.id] = a.id                              # 6537: (cutCurves finds the piece that stays)
             if a.bend != b.bend:
-                a.bend = 0.0                                        # fork.37: merged identical pieces keep bend only when both match
+                a.bend = 0.0                                        # fork.40: merged identical pieces keep bend only when both match
             deleteItem(P, b.id)
             for t, cap in move_caps:                                # fork.36:
                 SUB.remap(P, t, cap, 0, 1, 1 if rev else 0, 0 if rev else 1)

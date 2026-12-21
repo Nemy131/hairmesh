@@ -69,8 +69,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   **Twist the Profile** in the Curls is an amount now, with its own start along the lock and a share per anchor.
 - **[Strand Curve](docs/tools.md#strand-curve)** (fork.36): a sub-curve along a Profile modifier's lock. Click
   **Add Strand Curve** on the modifier sheet, then drag its square anchors in Select to shape the lock after Curls
-  and Noise without touching the main curve.
-- **[Bend Angle](docs/tools.md#bend-angle)** (fork.37): automatically adds loops where a Profile modifier's strand
+  and Noise without touching the main curve. The anchor Brush moves them too (fork.39).
+- **[Bend Angle](docs/tools.md#bend-angle)** (fork.40): automatically adds loops where a Profile modifier's strand
   bends sharply, targeting the turn in degrees between neighbouring loops (below **Loop Step**, default 15°, 0° =
   off; preview matches Convert).
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the

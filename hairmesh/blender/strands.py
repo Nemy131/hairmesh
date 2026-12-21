@@ -18,6 +18,12 @@ def active(context):
     return context.mode == 'OBJECT' and context.scene.hairmesh.subtool == 'SELECT' and tool.is_active(context)
 
 
+def drawn(context):
+    """fork.39: Select picks the strand curves; Select and the Brush sub-tool (its anchor brush moves them) draw them"""
+    from . import tool
+    return context.mode == 'OBJECT' and context.scene.hairmesh.subtool in ('SELECT', 'BRUSH') and tool.is_active(context)
+
+
 def shown(P, sel):
     if not sel:
         return []
@@ -48,7 +54,7 @@ def shown(P, sel):
 
 def wanted(ctx, P, sel):
     try:
-        return active(ctx) and bool(shown(P, sel))
+        return drawn(ctx) and bool(shown(P, sel))
     except Exception:
         return False
 
@@ -115,16 +121,6 @@ def say(op, text, level='INFO'):
     # One module function for the refusals: bpy resolves Operator.report before a patched class attribute,
     # so the live tests observe this instead.
     op.report({level}, text)
-
-
-def brush_blocked(op, context):
-    from . import select
-    if not select.load(context.scene.hairmesh).strand:
-        return False
-    if not getattr(op, '_strand_said', False):
-        say(op, "The Brush moves the main curve's anchors: deselect the strand curve's first")
-        op._strand_said = True
-    return True
 
 
 def _square_shader():
@@ -225,7 +221,7 @@ def _build(root, P, sel, visible, curves, anchors):
 
 def draw(ctx, root, P, sel, region, lw):
     try:
-        if sel is None or not active(ctx) or not (visible := shown(P, sel)):
+        if sel is None or not drawn(ctx) or not (visible := shown(P, sel)):
             return
         import gpu
         from . import draw as overlay

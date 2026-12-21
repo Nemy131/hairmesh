@@ -41,6 +41,10 @@ TOOL_ITEMS = (
     ('hairmesh.subtool_select', {'type': 'ONE', 'value': 'PRESS'}, {'pass_through': False}),   # 1: select
     ('hairmesh.subtool_draw', {'type': 'TWO', 'value': 'PRESS'}, {'pass_through': False}),     # 2: draw a curve (KeyC in the original; C is the Circle Select below)
     ('hairmesh.subtool_scissors', {'type': 'THREE', 'value': 'PRESS'}, {'pass_through': False}),   # 3: scissors
+    # fork.38 (the owner's request): the anchor Brush's Mirror on Alt+2, its Affect between Selection and All on Alt+4 —
+    # Blender's own context toggles on the brush settings (their update redraws the brush header)
+    ('wm.context_toggle', {'type': 'TWO', 'value': 'PRESS', 'alt': True}, {'data_path': 'window_manager.hairmesh_brush.brush_mirror'}),
+    ('wm.context_toggle_enum', {'type': 'FOUR', 'value': 'PRESS', 'alt': True}, {'data_path': 'window_manager.hairmesh_brush.brush_anchor_limit', 'value_1': 'SELECTION', 'value_2': 'ALL'}),
     ('hairmesh.select_circle', {'type': 'C', 'value': 'PRESS'}, {}),                           # C: Circle Select of anchors and curves (ops_select, 3.3)
     ('hairmesh.subtool_scissors', {'type': 'K', 'value': 'PRESS'}, {'pass_through': False}),   # K: scissors too (the original's key)
     ('hairmesh.guide_pencil_cancel', {'type': 'ESC', 'value': 'PRESS'}, {}),                   # Esc with a pencil loop being drawn (4.2): drop it (passes through otherwise)
@@ -124,7 +128,13 @@ TOOL_ITEMS = (
 # 4.0 (D4.2): the keys 4 / 5 of Guides / Crown, each only once its step makes it work (props.READY_STEPS), and 6, the
 # D on its Modifiers tab (the owner's decision: Modifiers is a tab, not a sub-tool): like 1 / 2 / 3 they cover Blender's
 # "show / hide collection" while the tool is active
-TOOL_ITEMS = TOOL_ITEMS + tuple((f'hairmesh.subtool_{t[0].lower()}', {'type': t[6], 'value': 'PRESS'}, {'pass_through': False})
+def subtool_event(key):
+    """a SUBTOOL_PLAN key type as a keymap event: 'ONE', or with modifiers 'ALT+ONE' (fork.37: the Brush's Alt+1)"""
+    *mods, kind = key.split('+')
+    return {'type': kind, 'value': 'PRESS', **{m.lower(): True for m in mods}}
+
+
+TOOL_ITEMS = TOOL_ITEMS + tuple((f'hairmesh.subtool_{t[0].lower()}', subtool_event(t[6]), {'pass_through': False})
                                 for t in _ready_subtools() if t[5] != '3') + (('hairmesh.open_modifiers', {'type': 'SIX', 'value': 'PRESS'}, {}),)
 # A double click is a press to the sub-tools that take every press (4.9b). Blender tries the DOUBLE_CLICK over all the keymaps
 # of the region, and the same event as a PRESS only when nobody took it, so a PRESS item here loses that second press to a

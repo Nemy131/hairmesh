@@ -62,7 +62,7 @@ def line(ys=(0, 1, 2)):
     c = curve(P, [(1, y, 0) for y in ys])
     curves.rebuild_dirty(P)
     t = tube.newTube(P, c, tube.builtinProfile('Diamond'))
-    t.p.update(collapse=False, r0=0.2, r1=0.2, r2=0.2, bend=0)     # fork.37: these tests pin the fork.36 path (Bend Angle 0)
+    t.p.update(collapse=False, r0=0.2, r1=0.2, r2=0.2, bend=0)     # fork.40: these tests pin the fork.39 path (Bend Angle 0)
     return P, c, t
 
 
@@ -463,7 +463,7 @@ class Curls(unittest.TestCase):
 def profiled(P, c, *vals):
     curves.rebuild_dirty(P)
     t = tube.newTube(P, c, tube.builtinProfile('Triangle'))
-    t.p['bend'] = 0                                                 # fork.37: the fork.36 path
+    t.p['bend'] = 0                                                 # fork.40: the fork.39 path
     set_values(c, t, *vals)
     return t
 
@@ -1010,7 +1010,7 @@ class Cache(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('hairmesh.stub.live', path)
         live = importlib.util.module_from_spec(spec)
         stubs = {'bpy': NS(types=NS(Operator=object)), 'bpy.app.handlers': NS(persistent=lambda f: f),
-                 'hairmesh.stub': NS(errorlog=None, modal_keys=None, naming=None, owner=None, session=None, slow=None),
+                 'hairmesh.stub': NS(errorlog=None, modal_keys=None, naming=None, owner=None, session=None, slow=None, wire_sync=None),
                  'hairmesh.stub.coords': NS(to_blender=None), 'hairmesh.stub.smoothing': NS(apply_smoothing=None, option_on=None)}
         with patch.dict(sys.modules, stubs):
             spec.loader.exec_module(live)

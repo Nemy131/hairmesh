@@ -82,7 +82,7 @@ from ..core.meshdata import clean_mesh
 from ..core.model import MeshData
 from ..core.hairmesh_io import defaultStep
 from ..core.names import group_name, unique_names
-from . import errorlog, modal_keys, naming, owner, session, slow
+from . import errorlog, modal_keys, naming, owner, session, slow, wire_sync
 from .coords import to_blender
 from .smoothing import apply_smoothing, option_on
 
@@ -102,7 +102,7 @@ builds = {}                                                         # root name 
 _held = set()                                                       # root names whose tables wait for a release (hold)
 PER_CURVE = 0.015                                                   # seconds per curve of a row build before one was measured
 _cost = {'per_curve': PER_CURVE}                                    # the measured mean (estimate)
-TUBE_STATS = {'plan_builds': 0}                                     # fork.37: tube_previews builds computed on key miss (tests)
+TUBE_STATS = {'plan_builds': 0}                                     # fork.40: tube_previews builds computed on key miss (tests)
 EXPENSIVE = 0.3                                                     # a rebuild estimated above this waits for the release of a drag (4.2c, item 2)
 WARN_AT = 0.3                                                       # a rebuild estimated above this says so before it starts (4.2c, item 4)
 PROGRESS_AT = 1.0                                                   # ... and above this counts the locks in the cursor (progress_begin)
@@ -122,7 +122,7 @@ def _measured(seconds, n):
 
 
 def tube_costs(P) -> dict:
-    """fork.37: per-project moving-average preview build seconds for Bend Angle (> 0) modifiers."""
+    """fork.40: per-project moving-average preview build seconds for Bend Angle (> 0) modifiers."""
     return P._memo.setdefault('tube_cost', {})
 
 
@@ -162,7 +162,7 @@ def estimate(root, P):
     and for the drags (no flood through shared anchors, no history): never a result."""
     from ..core import tube as TB
     from ..core.guides import guideCurves, guideExcludes, guideOn
-    costs = P._memo.get('tube_cost') or {}                          # fork.37: per-project Bend Angle > 0 preview timings
+    costs = P._memo.get('tube_cost') or {}                          # fork.40: per-project Bend Angle > 0 preview timings
     st = session.runtime(root)
     if st is None or st.get('P') is not P or st.get('rows') is None or st.get('built') is None:
         n = len(P.curves())
@@ -179,7 +179,7 @@ def estimate(root, P):
             if guideOn(P, g):
                 moved_discs.append(g)
     n = sum(1 for i in ids if (c := P.items.get(i)) is not None and c.type == 'curve' and not c.ring)
-    tube_sec = 0.0                                                  # fork.37: add this project's moving-average preview cost of due Bend Angle > 0 modifiers
+    tube_sec = 0.0                                                  # fork.40: add this project's moving-average preview cost of due Bend Angle > 0 modifiers
     if costs:
         for t in P.tubes():
             if TB.bendOf(t.p) <= 0:
@@ -1388,7 +1388,7 @@ def _tube_key(P, t):
              len(c.samples) if c is not None else 0, P.S.center.x, P.S.center.y, P.S.center.z, P.S.scale)
     if TA.KEY in t.p:                                               # fork.32: anchor ids may change without a change of samples
         whole += (TA.knots(c, t.p),)
-    if TB.bendOf(t.p) > 0:                                          # fork.37: include discs, guides and resolved masks in plan key
+    if TB.bendOf(t.p) > 0:                                          # fork.40: include discs, guides and resolved masks in plan key
         whole += (TB.planKey(P, t),)
     return _stamp(whole)
 
@@ -1405,7 +1405,7 @@ def _tube_rows_mesh(P, t, m):
     (TB.tubeRows: its own loop step, else its group's), not rebuildTube's 96 rings — what is seen is what comes out.
     {pos, faces, n, colors, rows}; the painted weights' colors sampled at the rows."""
     from ..core import tube as TB, tubeanchor as TA
-    if TB.bendOf(t.p) > 0:                                          # fork.37: shared plan matches Convert's loops, faces and winding
+    if TB.bendOf(t.p) > 0:                                          # fork.40: shared plan matches Convert's loops, faces and winding
         plan = TB.tubePlan(P, t)
         if plan is None or not plan.loops or len(plan.loops) < 2 or not plan.loops[0] or not plan.faces:
             if m is None:
@@ -1463,16 +1463,16 @@ def tube_previews(root, P):
             wrote = False
             try:
                 with slow.part('Profile modifier surface', t.name):
-                    m, wrote = TB.rebuildTube(P, t, nr=TB.TUBE_NR) if bend else TB.rebuildTube(P, t)   # fork.37: fallback uses TUBE_NR when plan is None
+                    m, wrote = TB.rebuildTube(P, t, nr=TB.TUBE_NR) if bend else TB.rebuildTube(P, t)   # fork.40: fallback uses TUBE_NR when plan is None
                     if m is not None and m.faces:
                         data = _tube_rows_mesh(P, t, m)
-                        TUBE_STATS['plan_builds'] += 1              # fork.37: count preview builds on key miss
+                        TUBE_STATS['plan_builds'] += 1              # fork.40: count preview builds on key miss
                     else:
                         data = None
                 if bend:
-                    dt = time.perf_counter() - t0                   # fork.37: moving-average build cost per project (Bend Angle > 0 only)
+                    dt = time.perf_counter() - t0                   # fork.40: moving-average build cost per project (Bend Angle > 0 only)
                     if dt > 0:
-                        costs = tube_costs(P)                       # fork.37:
+                        costs = tube_costs(P)                       # fork.40:
                         prev = costs.get(t.id)
                         costs[t.id] = dt if prev is None else 0.7 * prev + 0.3 * dt
                     if wrote:
@@ -1490,7 +1490,7 @@ def tube_previews(root, P):
                 key = _tube_key(P, t)                               # (rebuildTube may write rRef: the key after)
             c = (key, data, None)                                   # (4.7b: the painted weights' colours, _paint_mesh)
         elif bend:
-            t.dirty = False                                         # fork.37: keep dirty clear after cache hit (e.g. restored cancel)
+            t.dirty = False                                         # fork.40: keep dirty clear after cache hit (e.g. restored cancel)
         out[t.id] = c
     st['tube_prev'] = out
     return out
@@ -1517,7 +1517,7 @@ def tube_colors(root, P, t):
     data = c[1] if c is not None else None
     if data is None:
         return None
-    if data.get('plan') and data.get('fs'):                         # fork.37: evaluate painted weights at the plan's fractions
+    if data.get('plan') and data.get('fs'):                         # fork.40: evaluate painted weights at the plan's fractions
         return TB.tubeColorsAt(P, t, data['fs'])
     return colors_at(TB.tubeColors(P, t, data.get('nr') or TB.TUBE_NR), data.get('fs'))
 
@@ -1807,7 +1807,7 @@ def rebuild(context, root, P=None):
                     ob = bpy.data.objects.new(name, me)
                     ob.parent = root
                     ob.hide_select = True
-                    ob.show_wire = True
+                    ob.show_wire = wire_sync.wire_allowed(root)    # fork.38: off while the overlay's Wireframe is off
                     ob['hairmesh_type'] = 'live'
                     ob['hairmesh_group_id'] = key
                     ob['hairmesh_root'] = root.name
@@ -2049,5 +2049,5 @@ def unregister():
     cancel()
     _reported.clear()
     _painting.clear(); _paint_stale.clear()
-    TUBE_STATS['plan_builds'] = 0                                   # fork.37:
+    TUBE_STATS['plan_builds'] = 0                                   # fork.40:
     last_rebuild.clear(); builds.clear(); _held.clear()

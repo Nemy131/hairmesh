@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
+## 1.2.0+fork.40 (unofficial fork, github.com/Nemy131/hairmesh)
 
 - **Existing projects:** Bend Angle defaults to 15° on all Profile modifiers,
   including those saved in older versions. Opening an existing project may
@@ -9,16 +9,16 @@
   modifier panel to restore the previous behavior. Already converted meshes
   are unchanged.
 
-These changes build on fork.36 and were checked only in Blender 5.3.0.
+These changes build on fork.39 and were checked only in Blender 5.3.0.
 
 - **Bend Angle.** Automatically adds loops where a Profile modifier's strand bends sharply, targeting roughly this
   many degrees of centre-line turn between neighbouring loops while leaving gentler stretches close to **Loop Step**.
   - Set **Bend Angle** (0° to 90°, default **15°**, **0°** = off) directly below **Loop Step** on the Profile
-    modifier sheet. Setting **0°** keeps the exact fork.36 output.
+    modifier sheet. Setting **0°** keeps the exact fork.39 output.
   - **Preview matches Convert.** A shared plan computes the preview loops, wall faces, winding, painted Extra
     weights and Disc Guide hits from the same conversion and row tables used by **Convert to Curves & Walls**,
     including closed curves, collapsed tips, asymmetric or glued profiles, Curls, Noise and Masks.
-  - **Budget and fallback.** Locks keep within a 385-loop cap (and 160 anchor sections on Convert). On Convert,
+  - **Budget and fallback.** Locks keep within a 385-loop cap. Required sections can exceed 160. On Convert,
     original anchors, closure, Collapse, anchor Tilt and Strand Curve points are kept first; Curls, Noise, Tilt and
     Bend sections are added only within the remaining 160-section budget. If mandatory gap checks cannot fit in the
     budget (for instance, very small steps on long curled strands), the lock falls back cleanly to the exact off (0°)
@@ -42,6 +42,48 @@ Known limitations:
 
 - Near Even Loops or a Proxy Shell, the preview may still differ from the converted result, as in earlier versions;
   Bend Angle is not applied to strands those sets cover.
+
+## 1.2.0+fork.39 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **The Brush moves strand anchors.** With a [Strand Curve](docs/tools.md#strand-curve) shown, the anchor Brush
+  (**Alt+1**, **Brush: Anchors**) moves its square anchors inside the circle too, with the same Screen / Surface Mode,
+  Radius and Hardness, and saves them as strand adjustments, the same as a drag in Select (the root and a closed
+  curve's seam stay). A strand anchor under the circle moves by the brush's step once, also when the main anchors
+  under the circle move the lock beneath it. **Shift+Alt** smooths strand anchors along the strand curve. **Affect**
+  follows the main anchors' rules: Selection with strand anchors selected moves only those (the main anchors stay),
+  with main anchors or curves selected no strand anchor, and with only the modifier selected every strand anchor
+  shown; All every strand anchor shown; Selected Anchors the selected ones; Selected Groups those of the locks in the
+  groups of the selection. Moving many locks' main and strand anchors together costs about 1 to 1.5 ms (2.5 to
+  3.5 ms with Curls) per lock and step, after the first step of the stroke. **Mirror** moves the strand anchors of the other side (an Apply Symmetry copy).
+  Inflate, shrink and the Handles target leave strand anchors alone; a strand curve whose Use the Adjustments is off
+  stays. One stroke is one undo step. The strand curve is now drawn in the Brush sub-tool as well (picked and
+  edited in Select as before). The Brush no longer refuses a stroke while strand anchors are selected.
+
+## 1.2.0+fork.38 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **Viewport Wireframe sync.** Turning the 3D View overlay **Wireframe** off (the header's Overlays, or the **`** key
+  of Max PolyTools) hides the anchors, the curves and the wire of the live and pending preview meshes in every
+  HairMesh project of the scene; turning it on shows them again. Previews made while it is off follow it, Live
+  Shader's Wire included. **Preferences > Sync with Viewport Wireframe** turns this off.
+  - Blender starts with the overlay's Wireframe off, so nothing is hidden until you turn it on and off once.
+  - Turning it on shows Anchors and Curves again, even ones you hid in Display yourself.
+  - While it is off, Live Shader's **Wireframe** checkbox has no effect.
+  - The state is kept with the project's root in the .blend: it survives undo, redo and reopening the file, and an
+    undo that brings back the other state follows the overlay again.
+- **Brush keys.** While the HairMesh tool is active, **Alt+2** turns the Brush's **Mirror** on or off and **Alt+4**
+  switches **Affect** between **Selection** and **All** (from Selected Groups or Selected Anchors it goes to All). A
+  running Brush's header follows at once.
+
+## 1.2.0+fork.37 (unofficial fork, github.com/Nemy131/hairmesh)
+
+Checked only in Blender 5.3.0.
+
+- **Brush key.** The Brush sub-tool (the anchor brush) is now on **Alt+1** instead of **M**, so **M** is Blender's
+  again while the tool is active. The Profile Editor's own **M** (Select / Brush inside the editor) is unchanged.
 
 ## 1.2.0+fork.36 (unofficial fork, github.com/Nemy131/hairmesh)
 
@@ -71,10 +113,10 @@ These changes build on fork.35 and were checked only in Blender 5.3.0.
   line adds a strand anchor; on a lock without Curls or Noise that line lies on the main curve, so deselect first (**Alt+A**)
   to insert a main anchor there. **Shift+D** cannot duplicate strand anchors.
   **Alt+S** and **Ctrl+T** (thickness and tilt per anchor) act on the main curve's anchors. Changing the turns of
-  the Curls can put an adjustment on another coil. The root keeps its direction, so a move larger than the lock's
-  width on the anchor next to it pinches the lock there. With about 24 strand anchors or more, one anchor moved far
-  between unmoved neighbours is followed coarsely. Convert keeps a section at every main anchor and every moved
-  strand anchor, which can pass the usual 160 sections on a lock with very many of both.
+  the Curls can put an adjustment on another coil. The root keeps its direction, so a large sideways move of a strand
+  anchor near it can pinch the lock there. With about 24 strand anchors or more, one anchor moved far between unmoved
+  neighbours is followed coarsely. Convert reserves sections for the main anchors and the adjusted stretches, which
+  can pass the usual 160 sections on a lock with very many of both.
 
 ## 1.2.0+fork.35 (unofficial fork, github.com/Nemy131/hairmesh)
 
