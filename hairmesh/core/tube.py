@@ -44,6 +44,7 @@ import itertools
 import math
 from math import hypot
 import re
+from sys import float_info
 from dataclasses import dataclass, field
 
 from . import tubeanchor as TA
@@ -1116,14 +1117,25 @@ class TubeMesh:
     colors: list | None = None
 
 
+def _usableBendStep(step):
+    # Below bend precision the legacy row fallback can fill every gap to its cap.
+    # Compare before float conversion: JSON integers may exceed the float range.
+    return (isinstance(step, (int, float)) and not isinstance(step, bool)
+            and BEND_EPS <= step <= float_info.max)
+
+
+def _bendStep(P, step):
+    if _usableBendStep(step):
+        return step
+    step = projectStep(P)
+    return step if _usableBendStep(step) else P.S.headH / 24
+
+
 def bendRingCount(P, it, c) -> int:
     """fork.40: deformation frame count for a Bend Angle modifier (shared by preview wire, colours and Convert)."""
-    step = tubeStep(P, it)
-    if not truthy(step) or isinstance(step, bool) or not isinstance(step, (int, float)) or not math.isfinite(step) or step <= 0:
-        step = projectStep(P)
+    step = _bendStep(P, tubeStep(P, it))
     arc_len = c.arc[-1] if c is not None and c.arc else None
-    if (arc_len is not None and isinstance(step, (int, float)) and not isinstance(step, bool)
-            and math.isfinite(step) and step > 0 and math.isfinite(arc_len)):
+    if arc_len is not None and math.isfinite(arc_len) and _usableBendStep(step):
         raw = arc_len / (0.1 * step)
         base = int(clamp(bCeil(raw), CONVERT_NR, 640)) if math.isfinite(raw) else CONVERT_NR
     else:
@@ -1663,13 +1675,20 @@ def _shellCovers(P, it, c) -> bool:
     return any(_boxesOverlap(sbox, box) for _k, box, _aids in shells)
 
 
+def _bendConv(P, it):
+    conv = tubeConv(P, it)
+    if conv is not None:
+        conv['step'] = _bendStep(P, conv['step'])
+    return conv
+
+
 def planKey(P, it):
     """fork.40: hashable fingerprint of every input that affects tubePlan(P, it)."""
     import json
     from .guides import discRings, guideExcludes, guideOn
     from .model import CONV_KEYS
     c = P.items.get(it.src)
-    conv = tubeConv(P, it)
+    conv = _bendConv(P, it)
     if c is not None:
         c_samp = c.sample_key if c.sample_key is not None else tuple((repr(s.p.x), repr(s.p.y), repr(s.p.z), s.seg) for s in c.samples)
         c_anc = tuple((a.id, repr(a.pos.x), repr(a.pos.y), repr(a.pos.z), a.sec, a.smooth,
@@ -1846,6 +1865,8 @@ def _runPlan(P, it, c, conv, use_deg):
                   *(a.id for _, rs in discs for r in rs for a in r.anchors)])
     Q = type(P)(name='tube preview', uid=max(P.uid, max_id + 1), counters=dict(P.counters))
     Q.S = copy.deepcopy(P.S); Q.settings = copy.deepcopy(P.settings)
+    if truthy(Q.settings.step) and not _usableBendStep(Q.settings.step):
+        Q.settings.step = None
     g = addItem(Q, 'group', None); g.conv = dict(conv); g.name = 'Lock'
     for x in [c2, t2, *xs]:
         x.parent = g.id; Q.items[x.id] = x; g.children.append(x.id)
@@ -1881,7 +1902,7 @@ def tubePlan(P, it) -> TubePlan | None:
     deg = bendOf(it.p)
     if not (deg > 0):
         return None
-    c = P.items.get(it.src); conv = tubeConv(P, it)
+    c = P.items.get(it.src); conv = _bendConv(P, it)
     if c is None or conv is None or len(c.samples) < 2 or c.arc is None or len(c.anchors) < 2 or len(it.profile or []) < 3:
         return None
     key = planKey(P, it)
@@ -2187,7 +2208,7 @@ def _convertTube(P, it, bend=None, want_info=False):
         else:
             deg = 0.0
     else:
-        deg = clamp(float(bend), 0.0, BEND_MAX) + 0.0 if isinstance(bend, (int, float)) and not isinstance(bend, bool) and math.isfinite(bend) else 0.0
+        init_deg = deg = clamp(float(bend), 0.0, BEND_MAX) + 0.0 if isinstance(bend, (int, float)) and not isinstance(bend, bool) and math.isfinite(bend) else 0.0
         if deg > 0:
             ensureTubeRef(P, it)
     tot = js_or(c.arc[len(c.arc) - 1], 1)
@@ -2319,6 +2340,10 @@ def _convertTube(P, it, bend=None, want_info=False):
 
     parent = c.parent
     own = it.p.get('step')                                          # (ours, lot 4.7b item 4: the modifier's own loop step; none: as the original)
+    if init_deg > 0:
+        step = tubeStep(P, it)
+        if not _usableBendStep(step):
+            own = _bendStep(P, step)
     if parent is None:
         # the new group takes the conversion settings (loop step…) of a ticked group, else of any hair group that has
         # them — the plain defaults would give a step from the whole model height

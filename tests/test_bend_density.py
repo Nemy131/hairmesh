@@ -218,6 +218,22 @@ class BendAngleCore(unittest.TestCase):
         self.assertEqual(tube.bendOf({'bend': -5}), 0.0)
         self.assertEqual(tube.bendOf({'bend': 22.5}), 22.5)
 
+    def test_bend_extreme_loop_steps(self):
+        P, _, _, t = screen_lock(profile='Quad')
+        expected = tube.tubePlan(P, t).fs
+        for step in (5e-324, 10**309, 1e-12, 1e-300, math.inf, math.nan, -1, True, 'bad', None, 1e308):
+            with self.subTest(step=step):
+                P, _, c, t = screen_lock(profile='Quad', step=step)
+                self.assertLessEqual(tube.bendRingCount(P, t, c), 640)
+                plan = tube.tubePlan(P, t)
+                self.assertLessEqual(len(plan.loops), rows.BEND_CAP)
+                if step != 1e308:
+                    self.assertEqual(plan.fs, expected)
+                self.assertIsNotNone(tube.rebuildTube(P, t)[0])
+                _, made, _, ctx = convert_and_rows(P, t)
+                self.assertEqual(len(made), 4)
+                self.assertEqual(len(ctx.T[made[0].id].rows), len(plan.loops))
+
     def test_b_zero_baseline_and_persistence(self):
         """Merge conditions 5 & 7: explicit bend=0 matches fork.39 baseline bit-for-bit; IO `bd` round-trip."""
         want = json.loads(bend_baseline.DATA.read_text(encoding='utf8'))
