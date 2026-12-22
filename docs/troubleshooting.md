@@ -53,7 +53,8 @@ For sliders, the reason is also in the **i** at the right of the block's title. 
 ## The mesh did not change after I edited the curves
 
 That is by design: a confirmed mesh stays as it is. The Conversion tab tells you how many meshes changed since. Click
-**Convert** again, then **Confirm**.
+**Convert** again, then **Confirm**. UV maps, vertex groups and the other work on the mesh stay while its vertices and
+faces are the same ones ([Editing after a conversion](workflow.md#editing-after-a-conversion)).
 
 ## Conversion or editing is slow on a big project
 
