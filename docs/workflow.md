@@ -89,6 +89,19 @@ The buttons are next to Convert, in the tool header, and in the Shift+RMB pie wi
 A confirmed mesh stays as it is when you edit the curves. The Conversion tab then says how many meshes changed. Click
 **Convert** again: only those meshes are rebuilt, and **Confirm** replaces the old ones.
 
+**Confirm** updates the existing mesh object, so its name, modifiers, materials and collection stay. What else stays
+depends on the result (since fork.41):
+
+- **The same mesh:** nothing is touched. UV maps, vertex groups, attributes, the material slots of the faces, shading
+  and shape keys stay.
+- **The same vertices and faces, moved:** only the positions are updated and the rest stays. Shape keys follow: the
+  Basis takes the new positions and the other keys keep their difference from it. When the whole mesh was moved,
+  rotated or scaled as one, the keys turn and scale with it.
+- **Different vertices or faces:** the mesh is made again. UV maps, vertex group weights, attributes, the material slots
+  of the faces, manual shading, seams and shape keys are lost.
+
+Vertices or faces you edited by hand go back to the converted result.
+
 ## Groups and the Outliner
 
 ![The HairMesh Outliner: the project, the head, a group with its two curves, its wall and its converted mesh (hidden)](img/outliner.png)
