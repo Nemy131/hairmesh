@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0+fork.41 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.40 and were checked only in Blender 5.3.0.
+
+- **Convert and Confirm again keep your work on the mesh.** Confirm used to refill every mesh, even one that came out
+  the same, so UV maps, vertex groups and the rest of the work on its vertices and faces were lost. It now compares
+  the new result with the mesh in the scene, also after saving and reopening the file.
+  - **The same mesh:** left alone. UV maps, vertex groups, attributes, the material slots of the faces, manual shading
+    and shape keys stay.
+  - **The same vertices and faces, moved:** only the positions are updated. Everything else stays. Shape keys follow:
+    the Basis takes the new positions and the other keys keep their difference from it, turned and scaled with the mesh
+    when it moved as one.
+  - **Different vertices or faces**, edits by hand included: the mesh is made again from the result, as before.
+- **Moving a confirmed mesh** with the gizmo, **G**, **R** or **S** follows the same rule. Before, its UV maps and vertex groups
+  were lost, and shape keys held the mesh at its old place.
+- **Confirm while the mesh is in Edit Mode** now puts the new result into it when its vertices or faces changed. Before,
+  the old shape came back on leaving Edit Mode.
+
 ## 1.2.0+fork.40 (unofficial fork, github.com/Nemy131/hairmesh)
 
 - **Existing projects:** Bend Angle defaults to 15° on all Profile modifiers,
