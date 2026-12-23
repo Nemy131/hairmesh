@@ -4,11 +4,14 @@
 wm.keyconfigs.user, drawn with rna_keymap_ui like HardOps does), two switches to turn them off, and a button back to
 the defaults, and the Updates notice (blender/updates.py). Fork (Nemy131/hairmesh): that box has no Enable Updates button
 (the original's one registered the original repository and could overwrite this fork); it says where new builds are."""
+import copy
+import json
+
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from bpy.types import AddonPreferences
 
-from ..core import profedit as PE
+from ..core import profedit as PE, strand_presets as SP
 from . import icons, keymaps, updates
 
 PACKAGE = __package__.rsplit('.', 1)[0]                             # 'hairmesh' in the repo, 'bl_ext.<repo>.hairmesh' installed
@@ -128,6 +131,8 @@ class HairMeshPreferences(AddonPreferences):
     sheet_blocks: StringProperty(name='Sheet Blocks', description='Remember the blocks of the Selection sheets the user opened or closed (JSON {block key: open})', default='{}', options={'HIDDEN'})
     # 4.6 (D4.1's table: the user's presets in the preferences, not in localStorage): the Profile tab's own presets
     profile_presets: StringProperty(name='Profile Presets', description="Keep the user's own profile presets, from Save Preset in the Profile tab (JSON [{name, pts}])", default='[]', options={'HIDDEN'})
+    strand_presets: StringProperty(name='Strand Presets', description="Keep the user's own strand presets, from Save Strand Preset (JSON list, core/strand_presets.py)", default='[]', options={'HIDDEN'})   # fork.45
+    strand_presets_unread: StringProperty(name='Unread Strand Presets', description='Keep a strand_presets text that could not be read, set aside by the next Save Strand Preset (one per line)', default='', options={'HIDDEN'})   # fork.45
     profile_window_size: FloatProperty(default=1.0, options={'HIDDEN'})
     profile_window_u: FloatProperty(default=-1.0, options={'HIDDEN'})
     profile_window_v: FloatProperty(default=-1.0, options={'HIDDEN'})
@@ -137,6 +142,8 @@ class HairMeshPreferences(AddonPreferences):
 
 
 _presets_fallback = ['[]']                                         # (the add-on registered by hand, as in the tests: no preferences)
+_strands_fallback = ['[]']                                         # fork.45: the same for the strand presets
+_strands_read = [None, []]                                          # fork.45: the text read last and its records (the menus ask at every draw)
 _window_fallback = PE.AUTO_WINDOW
 _window_readonly = False
 _WINDOW_PROPS = ('profile_window_size', 'profile_window_u', 'profile_window_v')
@@ -178,7 +185,6 @@ def save_profile_window(settings, context=None):
 
 def user_profiles(context=None):
     """port of userProfiles (9587): the user's own profile presets, [{'name', 'pts'}] (only well-formed ones)"""
-    import json
     p = get(context)
     try:
         lst = json.loads((p.profile_presets if p is not None else _presets_fallback[0]) or '[]')
@@ -189,13 +195,101 @@ def user_profiles(context=None):
 
 def save_user_profiles(lst, context=None):
     """port of saveUserProfiles (9588): into the preferences (saved with them)"""
-    import json
     s = json.dumps(lst, separators=(',', ':'))
     p = get(context)
     if p is not None:
         p.profile_presets = s
     else:
         _presets_fallback[0] = s
+
+
+# ---- fork.45: the strand presets ----
+
+def strand_preset_name(value):
+    """a name a preset can be saved under, stripped; ValueError with the reason"""
+    name = value.strip()
+    if not name or not name.isprintable():
+        raise ValueError('Enter a strand preset name without control characters')
+    if name.startswith(SP.PREFIX):
+        raise ValueError(f'A strand preset name cannot start with "{SP.PREFIX}"')
+    return name
+
+
+def _strand_records(context):
+    """[(the record as stored, the valid preset or None)]; ValueError when the text is not a list of records at all"""
+    p = get(context)
+    raw = (p.strand_presets if p is not None else _strands_fallback[0]) or '[]'
+    if raw != _strands_read[0]:
+        try:
+            lst = json.loads(raw)
+        except (ValueError, RecursionError):
+            lst = None
+        _strands_read[:] = raw, [(r, _strand_valid(r)) for r in lst] if isinstance(lst, list) else None
+    if _strands_read[1] is None:
+        raise ValueError('The saved strand presets in the add-on preferences cannot be read')
+    return _strands_read[1]
+
+
+def _strand_valid(record):
+    try:
+        q = SP.validate(record)
+        return q if strand_preset_name(q['name']) == q['name'] else None
+    except Exception:                                               # (whatever a stored record does to the checks: it alone is left out)
+        return None
+
+
+def _strand_named(context):
+    try:
+        return {q['name']: q for _r, q in _strand_records(context) if q is not None}
+    except ValueError:
+        return {}
+
+
+def strand_preset_names(context=None):
+    return list(_strand_named(context))
+
+
+def strand_presets(context=None):
+    """the user's own strand presets, copies; a record that cannot be read (a newer version's) is not listed"""
+    return copy.deepcopy(list(_strand_named(context).values()))
+
+
+def _save_strand_records(records, context):
+    s = json.dumps(records, separators=(',', ':'))
+    p = get(context)
+    if p is None:
+        _strands_fallback[0] = s
+        return
+    p.strand_presets = s
+    (context or bpy.context).preferences.is_dirty = True            # (direct RNA writes may leave it clean)
+
+
+def save_strand_preset(preset, context=None):
+    """adds a preset; one of the same name goes. The records that cannot be read are written back as they are. A list that
+    cannot be read at all goes to strand_presets_unread and a new one starts: then True. ValueError when the preset or
+    its name is no good"""
+    new = SP.validate(preset)
+    if strand_preset_name(new['name']) != new['name']:
+        raise ValueError('A strand preset name cannot start or end with a space')
+    try:
+        records = _strand_records(context); aside = False
+    except ValueError:
+        records = []; aside = True
+        p = get(context)
+        if p is not None:
+            p.strand_presets_unread = '\n'.join(filter(None, (p.strand_presets_unread, p.strand_presets)))
+    _save_strand_records([r for r, q in records if q is None or q['name'] != new['name']] + [new], context)
+    return aside
+
+
+def delete_strand_preset(name, context=None):
+    """True when there was a preset of that name"""
+    records = _strand_records(context)
+    kept = [r for r, q in records if q is None or q['name'] != name]
+    if len(kept) == len(records):
+        return False
+    _save_strand_records(kept, context)
+    return True
 
 
 def open_on_select(context=None):

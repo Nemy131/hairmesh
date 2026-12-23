@@ -32,7 +32,7 @@ HairMesh dims a control when it would have no effect right now. Hover over it: t
 For sliders, the reason is also in the **i** at the right of the block's title. Two common ones:
 
 - **Bulge** does nothing on a wall with Width Segments 0.
-- **Project On** (Freehand) needs a visible head.
+- **Project On** (Freehand, Strand) needs a visible head.
 
 ## Convert makes nothing
 
@@ -49,7 +49,53 @@ For sliders, the reason is also in the **i** at the right of the block's title. 
 ## A thin strand is flat in the converted mesh
 
 It lies on the mirror plane of a group with **Symmetry** and **Weld Seam**, and is thinner than the **Weld Distance**. Lower
-the distance, or turn Weld Seam off.
+the distance, or turn Weld Seam off. The same settings help when such a strand has small holes.
+
+## A strand stands at an angle to the head
+
+*(Fork, 1.2.0+fork.45.)* Draw > **Strand** and **Apply Strand Preset** turn a strand to lie on the head as it is at that
+moment. When you move its root far afterwards, it no longer fits. Apply the preset again. A strand pasted with **Paste
+Modifier** keeps the rotation it had on the other curve: use a strand preset instead
+([Strand presets](tools.md#strand-presets)).
+
+## A stroke goes through the head
+
+Strokes land only on faces that look towards you. When the faces of the head look inwards, or some in and some out, the
+stroke lands on the far side of the head there. Turn them outwards and set the head again:
+
+1. Select the head mesh and go to Edit Mode (**Tab**). Select everything (**A**) and use **Mesh > Normals > Recalculate
+   Outside** (**Shift+N**).
+2. Go back to Object Mode. With the head still the active object, open the Project tab of the HairMesh Menu and click the
+   button **Head:** with the head's name. It is **Set Head**, and takes the head again as it is now.
+
+A head with every face twice, the second time turned, or with an inverted shell for an outline, does not need this.
+
+## A strand is hidden under the outline of the head
+
+*(Fork, 1.2.0+fork.45.)* The head has a second, slightly larger layer for an outline, with its faces turned inside out. You
+draw on the skin under it, and **Distance from Head** counts from the skin. Raise it until the strand is over the shell, or
+use a head without that layer.
+
+## The end of a strand does not stick to the curve under it
+
+*(Fork, 1.2.0+fork.45.)* That is by design: in Draw > **Strand** the ends are never joined, so that strands can lie on each
+other. To join an end, drag its anchor onto the other curve in Select.
+
+## A strand preset is not in the menu
+
+*(Fork, 1.2.0+fork.45.)* Your strand presets are kept in the add-on preferences of the Blender they were saved in, not in the
+.blend. On another computer only the built-in ones are there. A preset that cannot be read, or has values out of range, is
+left out of the menu. It is not deleted from the preferences. If the whole list cannot be read, the next **Save Strand
+Preset** starts a new one, says so, and keeps the old text in the preferences too (`strand_presets_unread`). When the preset picked on the Draw page is missing, **Diamond
+Lock** is used.
+
+Presets saved in the last session are gone when Blender's preferences were not saved: with **Auto-Save Preferences** off,
+use **Save Preferences** in Blender's Preferences window before you quit.
+
+## No Mode is chosen on the Draw page
+
+The file was saved with **Mode** on **Strand** (fork.45) and opened in an earlier version, which does not know it. Draw works
+as in **Anchors** there, and the console shows a warning. Pick a mode.
 
 ## Curves or walls disappeared
 

@@ -8,6 +8,7 @@ from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_p
 
 from . import live_shader
 from . import ops_strand                                            # fork.36:
+from . import ops_strandpreset                                      # fork.45:
 from . import wire_sync                                             # fork.38:
 
 _CLASSES = (import_project.HAIRMESH_OT_import_project, project_ops.HAIRMESH_OT_new_project, project_ops.HAIRMESH_OT_set_head,
@@ -44,6 +45,7 @@ def register():
     ops_edges.register()                                            # 4.9: the Edges sub-tool
     ops_topology.register()                                         # 4.4: the Topology page of the Modifiers tab: Cap, Fill holes, Density
     ops_profile.register()                                          # 4.6: its Profile tab and the modifier's sheet
+    ops_strandpreset.register()                                     # fork.45: the strand presets
     profile_editor.register()                                       # 4.6b: the profile editor (D4.6)
     brush.register()                                                # 4.7b (D4.4): the brush session — the weights of the Extras, the Density (4.8)
     ops_extra.register()                                            # 4.7b: the Extra tab and an Extra's sheet
@@ -91,6 +93,7 @@ def unregister():
     ops_extra.unregister()
     brush.unregister()
     profile_editor.unregister()
+    ops_strandpreset.unregister()                                   # fork.45:
     ops_profile.unregister()
     ops_topology.unregister()
     ops_edges.unregister()

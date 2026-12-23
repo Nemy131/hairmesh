@@ -602,6 +602,127 @@ def head_nearest(P):
     return nearest
 
 
+_head_out = {}                                                      # id(TriMesh) -> (the TriMesh, _Outward)
+
+
+class _Outward:
+    """fork.45: the triangles of the head with their outer side. A file's normals do not tell it: a head may have every
+    face twice, the second time turned, or a shell turned inside out for an outline. So the layers are counted along RAYS
+    from both sides of a triangle, over its own connected part alone (the eyes, the shell and the skin do not disturb
+    each other): an odd number is inside. Asked for a triangle once, when it is first the closest one"""
+    RAYS = [(math.sqrt(1 - z * z) * math.cos(a), math.sqrt(1 - z * z) * math.sin(a), z) for z, a in (((i + 0.5) / 7, 0.4 + 2.4 * i) for i in range(7))]
+    WELD = 1e-5                                                     # nearer than this is one place, and one layer, in head sizes
+    OFF = 1e-4                                                      # where the rays start, off the triangle
+    FLAT = 0.25                                                     # four corners are a quad: its diagonals this near, in lengths of the shorter
+
+    def __init__(self, tm):
+        import numpy as np
+        pos = np.array([(p.x, p.y, p.z) for p in tm.pos], dtype=np.float64).reshape(-1, 3)
+        self.size = float(np.ptp(pos, axis=0).max()) if len(pos) else 0.0
+        _u, first, at = np.unique(np.round(pos / (self.WELD * self.size or 1)) + 0.0, axis=0, return_index=True, return_inverse=True)
+        self.verts = pos[first].tolist(); tris = at.ravel()[np.array(tm.index, dtype=np.int64)].reshape(-1, 3).tolist()
+        seen = set(); self.tris = []; i = 0                         # every face once
+        for n in tm.corners:
+            fan = tris[i:i + max(n - 2, 0)]; i += len(fan)
+            key = tuple(sorted({v for t in fan for v in t}))
+            if key not in seen:
+                seen.add(key); self.tris += fan
+        T = np.array(self.tris, dtype=np.int64).reshape(-1, 3); p = pos[first][T]
+        T = T[np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) > 1e-14 * self.size ** 2]   # (no area: no side)
+        T = self._recut(T, pos[first])
+        self.tris = T.tolist(); up = list(range(len(self.verts)))
+
+        def top(a):
+            while up[a] != a:
+                up[a] = up[up[a]]; a = up[a]
+            return a
+        for a, b, c in self.tris:
+            a = top(a); up[top(b)] = a; up[top(c)] = a
+        self.part = np.array([top(t[0]) for t in self.tris], dtype=np.int64)
+        self.bvh = self._tree(self.tris)
+        self.parts = {}; self.sides = {}
+
+    def _recut(self, T, pos):
+        """the triangles T without the second layer of the quads that are there twice, cut along the other diagonal: two pairs
+        of triangles on the same four corners. A diagonal is an edge of two triangles, the outline of a quad there twice one
+        of four; so a surface there once stays as it is, and a tetrahedron on its own too"""
+        import numpy as np
+        A, B, C = T.ravel(), np.roll(T, -1, 1).ravel(), np.roll(T, 1, 1).ravel()   # by corner: an edge, and the corner across
+        key = np.minimum(A, B) * len(pos) + np.maximum(A, B)
+        _k, at, used = np.unique(key, return_inverse=True, return_counts=True); used = used[at.ravel()]
+        twice = (used > 2).reshape(-1, 3).any(1); e = np.flatnonzero(used == 2)
+        if not twice.any() or not len(e):
+            return T
+        e = e[np.argsort(key[e], kind='stable')].reshape(-1, 2); key = key[e[:, 0]]
+        across = np.minimum(*C[e].T) * len(pos) + np.maximum(*C[e].T)
+        o = np.minimum(np.searchsorted(key, across), len(e) - 1)   # the pair along the other diagonal
+        i = np.flatnonzero((key[o] == across) & (across[o] == key) & (np.arange(len(e)) < o) & twice[e // 3].any(1))
+        a, c, b, d = (pos[v] for v in (A[e[i, 0]], B[e[i, 0]], *C[e[i]].T))
+        dot = lambda u, v: (u * v).sum(1)                           # noqa: E731
+        m = np.cross(c - a, d - b); wide = np.sqrt(np.minimum(dot(c - a, c - a), dot(d - b, d - b)))
+        flat = np.abs(dot(b - a, m)) < self.FLAT * wide * np.sqrt(dot(m, m))
+        apart = [dot(np.cross(v - u, x - u), np.cross(v - u, y - u)) < 0 for u, v, x, y in ((a, c, b, d), (b, d, a, c))]
+        i = i[flat & apart[0] & apart[1]]                           # (each diagonal between its two triangles: not two rims of a strip)
+        return np.delete(T, e[o[i]].ravel() // 3, axis=0)
+
+    def _tree(self, tris):
+        from mathutils.bvhtree import BVHTree
+        return BVHTree.FromPolygons(self.verts, tris, all_triangles=True)
+
+    def _layers(self, bvh, o, d):
+        n = 0
+        while n < 64:
+            loc = bvh.ray_cast(o, d)[0]
+            if loc is None:
+                break
+            n += 1; o = loc + d * (self.WELD * self.size)
+        return n
+
+    def side(self, i, nor):
+        """1 where `nor`, the normal of triangle i, looks out of the head, else -1"""
+        s = self.sides.get(i)
+        if s is None:
+            k = int(self.part[i]); own = self.parts.get(k)
+            if own is None:
+                import numpy as np
+                own = self.parts[k] = self._tree([self.tris[j] for j in np.flatnonzero(self.part == k).tolist()])
+            c = sum((Vector(self.verts[v]) for v in self.tris[i]), Vector()) / 3
+            rays = [(c + nor * (e * self.OFF * self.size), d * (e if d.dot(nor) > 0 else -e)) for e in (1, -1) for d in map(Vector, self.RAYS)]
+            half = len(self.RAYS)
+
+            def more(count):                                        # behind the triangle than before it
+                ns = [count(o, d) for o, d in rays]
+                return sum(ns[half:]) - sum(ns[:half])
+            s = more(lambda o, d: self._layers(own, o, d) % 2)
+            if s == 0:                                              # a card: the side with less of the head over it, or as it is
+                s = more(lambda o, d: self._layers(self.bvh, o, d))
+            s = self.sides[i] = -1 if s < 0 else 1
+        return s
+
+
+def head_outward(P):
+    """head_nearest with the normals looking out of the head whatever way the file's faces look: p -> (the closest point,
+    a unit normal) as V3, or None; None without a head"""
+    from ..core import edit
+    from ..core.vec3 import V3
+    tm = edit.head_trimesh(P)
+    if tm is None:
+        return None
+    c = _head_out.get(id(tm))
+    if c is None or c[0] is not tm:
+        _head_out.clear()
+        c = _head_out[id(tm)] = (tm, _Outward(tm))
+    out = c[1]
+
+    def nearest(p):
+        loc, nor, i, _d = out.bvh.find_nearest(Vector((p.x, p.y, p.z)))
+        if loc is None:
+            return None
+        s = out.side(i, nor)
+        return V3(loc.x, loc.y, loc.z), V3(nor.x * s, nor.y * s, nor.z * s)
+    return nearest
+
+
 def head_tris(P):
     """the head's triangles (edit.head_trimesh, Float32 positions, front faces) as tri_arrays, kept with the TriMesh"""
     from ..core import edit
@@ -1278,7 +1399,7 @@ class Sight:
 
 def clear_caches():
     """the click's arrays kept across files (a new file, the add-on off): dropped"""
-    _conv_tris.clear(); _head_tris.clear(); _conv_box.clear(); _disc_tris.clear(); _screen.clear(); _segs.clear(); _corners.clear(); _head_bvh.clear()
+    _conv_tris.clear(); _head_tris.clear(); _conv_box.clear(); _disc_tris.clear(); _screen.clear(); _segs.clear(); _corners.clear(); _head_bvh.clear(); _head_out.clear()
     _head_sight_bvh.clear(); _patch_tris.clear()
 
 

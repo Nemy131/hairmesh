@@ -22,8 +22,9 @@ The **?** below the tabs of the HairMesh Menu shows a short How To for the sub-t
 ## Curves
 
 **Draw.** Press **2** and click along the head; **Enter** finishes the curve. Or switch the Draw page to **Freehand** and
-drag strokes. The Draw page (D, Selection tab, with Draw active) also sets where new curves go (**New Curves Go To**,
-**Change Group**) and whether new anchors are **Smooth** or **Sharp**.
+drag strokes. In **Strand** (fork.45) a stroke becomes a strand with volume at once
+([One stroke, one strand](#one-stroke-one-strand)). The Draw page (D, Selection tab, with Draw active) also sets where
+new curves go (**New Curves Go To**, **Change Group**) and whether new anchors are **Smooth** or **Sharp**.
 
 **Select and move.** In Select (**1**), click an anchor or a curve. **Shift+click** adds. Drag a box to select anchors.
 Double-click a curve to select all its anchors. Drag an anchor to move it; hold **Shift** to slide it along the curve,
@@ -297,6 +298,24 @@ a preset of your own (**Save Preset...**, the new-preset icon; it does not apply
 presets live in the add-on's preferences. The check mark, **Apply**, sweeps the page's profile along the selected
 curves: each gets a Profile modifier, and only then does its sheet show its own **Start**, **Middle** and **End**
 profiles. Until a modifier is selected, a line on the page reminds you: "Apply, then edit Start, Middle, End".
+
+### One stroke, one strand
+
+*(Fork, 1.2.0+fork.45.)* Draw a strand with its volume, instead of drawing a curve and then giving it a profile:
+
+1. Press **2** and set **Mode** to **Strand** on the Draw page (D).
+2. Pick a **Strand Preset**: **Diamond Lock**, **Ridge Lock**, **Bangs**, **Side Lock**, **Twintail**, **Wisp**, or one you
+   saved.
+3. Set the width of the circle with **[** and **]**, or **F**.
+4. Drag from the root to the tip and release. The strand is as wide as the circle and lies flat on the head.
+
+It is a curve with a Profile modifier like any other: move its anchors, edit its sheet, add Extras, and **Convert** takes
+it as it is ([Strands](#strands)). Its ends are not joined to what lies under them, so you can draw strands over each other.
+
+When a strand looks right, click **Save Strand Preset** on its modifier's sheet. The preset holds its profiles, thickness,
+rotation, tip and Extras, and every file can use it. **Apply Strand Preset** puts one on all selected curves, and each strand
+keeps its own width. After you move a strand's root to another part of the head, apply its preset again to lay it flat
+there. See [Strand presets](tools.md#strand-presets).
 
 ### Extra: mask, thickness, twist, noise, curls
 
