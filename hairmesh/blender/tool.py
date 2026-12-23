@@ -31,7 +31,7 @@ import os
 import bpy
 from bpy.props import BoolProperty, EnumProperty
 
-from ..core import convert as CV, effects as E, groups as G
+from ..core import convert as CV, effects as E, groups as G, strandmesh as SM
 from ..core.js import truthy
 from . import coords, fit, icons, keymaps, ops_groups, ops_walls, ops_weld, owner, prefs, props, select, session
 from .props import SUBTOOLS
@@ -1488,13 +1488,14 @@ def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state, live_merge):
     """why the conversion values of a group's sheet are dimmed, and where to do what was probably wanted (part 1 of
     the lot ux7; core/effects.py: a lock reads the values of the group above its first curve, convOf 1845)"""
     out = []
-    own = any(E.nearestGroup(P, s) is g for s in P.surfaces())
-    inside = any(G.isDescendant(P, s.id, g.id) for s in P.surfaces())
+    locks = [*P.surfaces(), *(c for _it, c in SM.sources(P))]       # fork.43: + the strands (their source curves)
+    own = any(E.nearestGroup(P, s) is g for s in locks)
+    inside = any(G.isDescendant(P, s.id, g.id) for s in locks)
     if not lock_ok:
         if not own and inside:
-            out.append(f'No walls of its own: its sub-groups use their own settings. To change them all, tick {g.name} in the Conversion tab.')
+            out.append(f'No walls or strands of its own: its sub-groups use their own settings. To change them all, tick {g.name} in the Conversion tab.')
         elif not own:
-            out.append('No walls yet: these values apply to the walls made here.')
+            out.append('No walls or strands yet: these values apply to the ones made here.')
         else:
             out.append('No lock reads these values: a lock takes them from the group of its first curve.')
         if step_ok:
@@ -1550,7 +1551,7 @@ def sym_live_text(g, why):
 # 3b of the lot ux8: in a ticked group with no walls the Loop Step stays live — setConv (13186) makes it the project loop
 # step S.step too, which the welded-trunk backfill between locks reads (backfillTrunk with CP = S, 2726) and the groups
 # made from now on start with (createGroup -> groupConv -> defaultStep)
-STEP_LIVE_HINT = ('The ticked groups have no walls yet: these values apply to the walls made in them. The Loop Step stays live: '
+STEP_LIVE_HINT = ('The ticked groups have no walls or strands yet: these values apply to the ones made in them. The Loop Step stays live: '
                   'it also sets the project loop step, used by the welded-trunk backfill between locks and by the groups made from now on.')
 RECALC_HINT = 'Recalculate: nothing to reset. It acts only on a handle frozen by "Delete Anchor, Keep Shape" or on a Smoothness below 1.'
 
@@ -1661,7 +1662,7 @@ ONLY_COL = 1.0                                                      # its Only T
 MESH_COL = 1.0                                                      # its column of the mesh icon (a group that makes a mesh of its own)
 LIST_PAD = 1.6                                                      # what a list takes from its width (its scroll bar, its margins)
 TREE_MIN = 4                                                        # the fewest tree rows the Conversion tab shows (the wheel scrolls past them)
-TREE = {'P': None, 'entries': {}, 'walls': {}, 'patches': {}, 'room': ROOM}   # what the list's filter_items found for its draw_item (every draw of the list writes it anew; the model, no RNA; fork.16: +patches)
+TREE = {'P': None, 'entries': {}, 'walls': {}, 'patches': {}, 'strands': {}, 'room': ROOM}   # what the list's filter_items found for its draw_item (every draw of the list writes it anew; the model, no RNA; fork.16: +patches)
 
 
 def conversion_tree(context, P):
@@ -1711,7 +1712,7 @@ def tree_step_col(P, entries):
     return max([STEP_COL, *(fit.label_need(tree_step_text(P, e[0]), False) for e in entries)])
 
 
-def tree_entry_row(P, entry, room=ROOM, walls=None, step_col=None, patches=None):
+def tree_entry_row(P, entry, room=ROOM, walls=None, step_col=None, patches=None, strands=None):
     """one group of the Conversion list as a 'cols' row: the arrow, the checkbox with the name, its walls and, closed, how
     many of the groups inside are ticked (ops_groups.tick_parts, whole in the checkbox's tooltip), the mesh icon where
     it makes a mesh of its own, its own loop step ("≠" when it differs from the project's, U4) and Only This. A list has
@@ -1719,8 +1720,10 @@ def tree_entry_row(P, entry, room=ROOM, walls=None, step_col=None, patches=None)
     g, depth, state, via, kids, opened, inside, makes, total = entry
     walls = ops_groups.wall_counts(P) if walls is None else walls
     patches = ops_groups.patch_counts(P) if patches is None else patches   # fork.16
-    _parts, op = ops_groups.tick_parts(P, g, state, via, inside, makes, walls, patches)
-    said = f'{g.name} ({walls.get(g.id, 0)})' + (f' · {inside}/{total}' if total else '')
+    strands = ops_groups.strand_counts(P) if strands is None else strands   # fork.43
+    _parts, op = ops_groups.tick_parts(P, g, state, via, inside, makes, walls, patches, strands)
+    more = f' + {ops_groups.strands_word(strands[g.id])}' if strands.get(g.id) else ''
+    said = f'{g.name} ({walls.get(g.id, 0)}{more})' + (f' · {inside}/{total}' if total else '')
     st = tree_step_text(P, g)
     col = max(STEP_COL, fit.label_need(st, False)) if step_col is None else step_col
     left = depth + 1.0
@@ -1755,6 +1758,7 @@ class HAIRMESH_UL_conversion(bpy.types.UIList):
         TREE['entries'] = {e[0].id: e for e in conversion_tree(context, P)} if P is not None else {}
         TREE['walls'] = ops_groups.wall_counts(P) if P is not None else {}
         TREE['patches'] = ops_groups.patch_counts(P) if P is not None else {}   # fork.16
+        TREE['strands'] = ops_groups.strand_counts(P) if P is not None else {}   # fork.43
         TREE['step_col'] = tree_step_col(P, TREE['entries'].values()) if P is not None else STEP_COL
         pos = {gid: i for i, gid in enumerate(TREE['entries'])}
         name = self.filter_name.lower()                             # (the list's own search field)
@@ -1768,7 +1772,7 @@ class HAIRMESH_UL_conversion(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index=0):
         e = TREE['entries'].get(item.gid)
         if e is not None:
-            draw_item(layout, data, tree_entry_row(TREE['P'], e, TREE['room'], TREE['walls'], TREE.get('step_col'), TREE.get('patches')), TREE['room'] - LIST_PAD)
+            draw_item(layout, data, tree_entry_row(TREE['P'], e, TREE['room'], TREE['walls'], TREE.get('step_col'), TREE.get('patches'), TREE.get('strands')), TREE['room'] - LIST_PAD)
 
 
 NO_GROUPS = 'No groups to open or close yet'
@@ -1821,7 +1825,7 @@ def meshes_text(P, room=ROOM):
     if not plan:
         ticked = set(P.settings.convChecked)
         return ('Convert makes no mesh: nothing ticked.' if not any(g.id in ticked for g in G.groupsOf(P)) else
-                'Convert makes no mesh: the ticked groups have no walls or patches.')   # fork.16
+                'Convert makes no mesh: the ticked groups have no walls, patches or strands.')   # fork.16, fork.43
     names = [g.name for g, _n, _k in plan]
     return capped(f'Convert makes {len(names)} mesh{"" if len(names) == 1 else "es"}: ', names, room)
 
@@ -1878,7 +1882,7 @@ def merge_dist_why(P):
     if t:
         ids = {g.id for g in t}
         if not E.convReaders(P, ids)[0]:
-            return 'The ticked groups have no walls yet: Convert reads the merge distance of the walls made in them.'
+            return 'The ticked groups have no walls or strands yet: Convert reads the merge distance of the walls made in them.'
         if not E.mergeReaders(P, ids):
             return 'No piece of these meshes has two locks that take it from the ticked groups: there is nothing to merge.'
     elif defaults_text(P)[1]:
@@ -2394,6 +2398,8 @@ def mesh_pie_items(context, P, m):
     src = P.parentOf(m)
     if src is None or src.type != 'group' or src.meshesGroup:
         s = P.items.get(next(iter(m.srcSurfs or ()), None))
+        if s is None:                                               # fork.43: a mesh of strands alone
+            s = P.items.get(next(iter(m.srcStrands or ()), None))
         src = P.parentOf(s) if s is not None else None
     back = ('op', 'hairmesh.select', 'Select Source Group', 'OUTLINER_COLLECTION', {'item': src.id}) if src is not None and src.type == 'group' else ('empty',)
     return [w, e, ('op', 'hairmesh.delete_selected', 'Delete Mesh', 'X', {'keep_shape': False}), pie_slot(c['convert']), back, MENU_OP, CONV_MENU, gizmo_slot(context, P)]

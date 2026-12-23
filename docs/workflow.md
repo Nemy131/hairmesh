@@ -14,8 +14,10 @@ The **?** below the tabs of the HairMesh Menu shows a short How To for the sub-t
 
 1. **Curves** run over the head along the hair.
 2. **Walls** stretch between neighboring curves. A row of walls is a **lock**.
-3. **Convert** turns the locks of the ticked groups into a quad mesh with evenly spread loops.
-4. You keep editing the curves and convert again. The curves and walls are the source; the meshes are the result.
+3. **Convert** turns the locks of the ticked groups into a quad mesh with evenly spread loops. Profile strands and flat
+   locks go into it as well.
+4. You keep editing the curves and convert again. The curves, walls and strands are the source; the meshes are the
+   result.
 
 ## Curves
 
@@ -71,22 +73,49 @@ Press **D** and open the **Conversion** tab.
    the sliders edit.
 3. Click **Convert**. The new meshes appear in orange. This is a preview: change the sliders and it follows. Press
    **Esc** during a long conversion to stop it without changing anything.
-4. Click **Confirm** to keep the meshes, or **Cancel** to drop them.
+4. Click **Confirm** to keep the meshes, or **Cancel** to drop them. When a new mesh has no faces at all, Confirm keeps the
+   earlier one and says so.
 
 A group's own sheet (select the group in the Outliner) has the same sliders under **Conversion — This Group Only**,
 plus **Convert This Group**, **Match Project** for the loop step, and **Container** (sub-groups inside are converted
 each on its own).
 
+### Strands
+
+Since fork.43, Convert also takes the **strands** in the ticked groups: curves with a Profile modifier, flat locks, volume
+branches and extruded locks. They go into the group's mesh with the walls, crowns and patches, and the originals stay
+in the project. You do not need **Convert to Curves & Walls** first; the mesh is the same.
+
+- A strand belongs to the group of its source curve. One outside every group is not converted: drag its curve into a
+  group in the Outliner. The message after Convert says how many were left out.
+- Hidden Extras do not count, as in the live preview.
+- A flat lock or volume branch that starts from the anchors of a wall or a crown joins it, as after **Convert to Curves &
+  Walls**: that part of the wall or crown changes a little around the start. A lock in another group does so only when
+  its group is converted too.
+- A strand you drag out of the converted groups stays in the mesh until the next **Convert**, which leaves it out;
+  **Confirm** shows it again.
+- If something else uses the strand's curve (a wall, a patch, a crown, another strand), both are converted.
+- **Convert to Curves & Walls** on a hidden strand whose mesh is shown hides the new curves and walls too. Click **Live** to
+  see them.
+- After you move, turn or scale a strand, its loops can sit a little differently in the new mesh. A strand's profile keeps
+  facing away from the project's axis and a free flat lock keeps its side, so after a turn that they do not follow, shape
+  keys keep the direction the turn gave them.
+- **Shift+D** on a converted mesh: edits of the copy are not counted as changed until you convert it again, as with walls.
+- **Apply Symmetry** on a flat lock or volume branch that starts from a wall outside the symmetric group: when that wall has
+  no mirror, the mirrored lock is a free one, without the common trunk.
+- **Confirm** or **Cancel** before you save a file for an earlier version or for the original app: a mesh still pending
+  loses its strands there at the next edit.
+
 ### Live and Baked
 
-- **Live**: the walls and curves are shown, the converted meshes hidden.
-- **Baked**: the converted meshes are shown, the walls and curves they came from hidden.
+- **Live**: the walls, curves and strands are shown, the converted meshes hidden.
+- **Baked**: the converted meshes are shown, the walls, curves and strands they came from hidden.
 
 The buttons are next to Convert, in the tool header, and in the Shift+RMB pie with nothing selected.
 
 ### Editing after a conversion
 
-A confirmed mesh stays as it is when you edit the curves. The Conversion tab then says how many meshes changed. Click
+A confirmed mesh stays as it is when you edit the curves or strands. The Conversion tab then says how many meshes changed. Click
 **Convert** again: only those meshes are rebuilt, and **Confirm** replaces the old ones.
 
 **Confirm** updates the existing mesh object, so its name, modifiers, materials and collection stay. What else stays
@@ -105,8 +134,19 @@ depends on the result (since fork.41):
   as many vertices and faces as before, because each vertex may now belong to another wall. Switching
   a group's **Container** does the same when it changes that order, and so does reversing a curve or changing the
   **Width Segments** of a wall.
+- **Strands** (since fork.43) follow the same rule: reversing a strand's curve, another profile, or a point of the profile
+  added or deleted makes the mesh again. Moving a point of the profile keeps your work, unless the point comes nearer to
+  where another one was. So does moving an anchor. The order of the strands within one group does not matter, but moving one
+  to another sub-group makes the mesh again when the strand is joined in another place. **Convert to Curves & Walls** on a
+  strand of a confirmed mesh makes the mesh again at the next Convert.
+- **Symmetry:** a wall or a flat lock in the mirror plane has no mirror image. When another one takes its place there, the mesh is
+  made again (since fork.43), because the mirrored half now belongs to another part. A symmetric mesh converted before
+  fork.43 does not say which parts have an image: the first time, it stays only if nothing moved.
+- **A project without a head** takes its center and size from the curves each time the file is opened. The first Convert after
+  opening can then turn a strand's section a little, or make a flat lock, a wall or now and then a strand face the other way; in the second case
+  the mesh is made again. Later openings change nothing while the curves stay as they are.
 - **A mesh converted before fork.41** does not say which vertex came from where. The first time, it stays only if nothing
-  moved; otherwise it is made again.
+  moved; otherwise it is made again. The same holds for a mesh of fork.41 or fork.42 that has a wall of one row of faces.
 
 **Confirm** takes vertices or faces you edited by hand back to the converted result.
 
@@ -248,7 +288,8 @@ The surface follows the curve as you edit it. Select the modifier to edit it:
 - **Collapse the Tip** and **Tip Length**;
 - **Auto Radius**, **Loop Step** (0 uses the group's), **Bend Angle** (fork.40, default 15°, 0° turns it off — see [Tools](tools.md#bend-angle));
 - **Copy Modifier** / **Paste Modifier**;
-- **Convert to Curves & Walls**, which turns it into ordinary curves and walls.
+- **Convert to Curves & Walls**, which turns it into ordinary curves and walls and deletes the modifier. **Convert** does not
+  need it ([Strands](#strands)).
 
 On the Profile page, the icons next to the preset menu open the profile editor (**Edit Profile**), save the profile as
 a preset of your own (**Save Preset...**, the new-preset icon; it does not apply anything) and **Delete Preset**. Saved
