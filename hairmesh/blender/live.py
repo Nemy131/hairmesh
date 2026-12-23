@@ -1989,7 +1989,7 @@ def _on_load(*_args):
     _reset_caches()
     _painting.clear(); _paint_stale.clear()
     session.forget()
-    meshes._recent.clear()
+    meshes._recent.clear(); meshes._strands.clear()
     pick.clear_caches(); draw.clear_outlines()                      # (4.2 ∥ 4.5, item 1: the click's arrays and the outline's)
     profile_editor.STATE['op'] = None                               # (a modal the load ended never runs its own end; the draw handlers read this)
     ops_edges._arrays.clear()

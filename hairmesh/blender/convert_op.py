@@ -17,6 +17,7 @@ from bpy.props import EnumProperty
 from ..core import conversion as CONV
 from ..core import convert as CV
 from ..core import crown as CR
+from ..core import strandmesh as SM
 from ..core.hairmesh_io import ProjectFormatError
 from . import live, meshes, owner, session, slow
 
@@ -36,12 +37,18 @@ def collection_of_group(root_col, gid):
 
 def nothing_to_convert(P):
     """why Convert would make no mesh, in the original's words (startConversion 14243: "Tick the groups to convert";
-    10023: "The ticked groups contain no walls" — walls, in the port), else None"""
+    10023: "The ticked groups contain no walls" — walls, in the port; fork.43: or strands), else None"""
     if not [g for g in P.settings.convChecked if g in P.items]:
         return 'Tick the groups to convert (the Conversion tab)'
     if not CV.conversionPlan(P):
-        return 'The ticked groups contain no walls'
+        n = len(SM.outside(P))                                      # fork.43
+        return CV.NO_WALLS + (f'. {strands_outside(n)}' if n else '')
     return None
+
+
+def strands_outside(n):
+    """fork.43: what Convert says of the strands outside every group"""
+    return f'{n} strand{"" if n == 1 else "s"} outside any group {"was" if n == 1 else "were"} not converted: drag {"its curve" if n == 1 else "their curves"} into a group'
 
 
 def _project(context):
@@ -75,14 +82,14 @@ def _why_tooltip(context, fn, doc):
     return why or doc
 
 
-def _done_report(n, seconds, stats):
+def _done_report(n, seconds, stats, outside=0):
     reused = stats.get('reused', 0)
     how = f' ({stats.get("built", n)} built, {reused} unchanged)' if reused else ''
-    return f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Conversion)'
+    return f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Conversion)' + (f'. {strands_outside(outside)}' if outside else '')   # fork.43
 
 
 class HAIRMESH_OT_convert(bpy.types.Operator):
-    """Convert the ticked groups into quad meshes: a preview (orange) to Confirm or Cancel. The walls and curves converted are hidden; Live / Baked switches the view"""
+    """Convert the ticked groups into quad meshes: a preview (orange) to Confirm or Cancel. The walls, curves and strands converted are hidden; Live / Baked switches the view"""
     bl_idname = 'hairmesh.convert'
     bl_label = 'Convert HairMesh Groups'
     bl_options = {'REGISTER', 'UNDO'}
@@ -115,7 +122,8 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
         self.t0 = time.perf_counter()
         self.reuse, self.stats = meshes.reuser(self.root, P)         # (the earlier meshes captured now: startConversion cancels a pending conversion first)
         self.cold = (session.runtime(self.root) or {}).get('rows') is None
-        self.steps = CONV.startConversionSteps(P, lambda: meshes.tables(self.root, P), CR.crownData, self._reuse, replace=True)
+        self.strands = meshes.strand_builder(self.root)             # fork.43
+        self.steps = CONV.startConversionSteps(P, lambda: meshes.tables(self.root, P), CR.crownData, self._reuse, replace=True, strands=self.strands)
         return self.steps
 
     def _reuse(self, mesh):
@@ -123,6 +131,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
 
     def _finish(self, context, msg):
         P = self.P
+        self.strands.clear()                                        # fork.43
         if msg:
             self.report({'INFO'}, msg)
             session.forget_model(self.root.name)                    # (cancelConversion may have run: the text still holds the state before)
@@ -134,7 +143,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
         meshes.just_built(self.root, P, made)                       # (a crown's mesh has no signature: not rebuilt by the live.update below, 3.8a)
         with slow.part('the preview and the objects (live.update)'):
             live.update(context, self.root)
-        self.report({'INFO'}, _done_report(len(made), time.perf_counter() - self.t0, self.stats))
+        self.report({'INFO'}, _done_report(len(made), time.perf_counter() - self.t0, self.stats, len(SM.outside(P))))
         return {'FINISHED'}
 
     def execute(self, context):
@@ -175,6 +184,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
     def _end(self, context):
         wm = context.window_manager
         wm.event_timer_remove(self._timer)
+        self.strands.clear()                                        # fork.43
         if self.n:
             wm.progress_end()
         self._say(context, None)
@@ -255,7 +265,7 @@ class HAIRMESH_OT_confirm_conversion(bpy.types.Operator):
 
 
 class HAIRMESH_OT_cancel_conversion(bpy.types.Operator):
-    """Drop the converted preview: its meshes are deleted and the walls and curves come back"""
+    """Drop the converted preview: its meshes are deleted and the walls, curves and strands come back"""
     bl_idname = 'hairmesh.cancel_conversion'
     bl_label = 'Cancel HairMesh Conversion'
     bl_options = {'REGISTER', 'UNDO'}
@@ -273,16 +283,21 @@ class HAIRMESH_OT_cancel_conversion(bpy.types.Operator):
         if P is None or not P.conv:
             self.report({'INFO'}, 'Nothing to cancel: no conversion is pending')
             return {'CANCELLED'}
-        n = len(P.conv['entries'])
+        n = len(P.conv['entries']); words = view_words(P)
         CONV.cancelConversion(P)
         session.save_project(root, P)
         live.update(context, root)
-        self.report({'INFO'}, f'Conversion cancelled: {n} preview mesh{"" if n == 1 else "es"} removed, the walls and curves are back')
+        self.report({'INFO'}, f'Conversion cancelled: {n} preview mesh{"" if n == 1 else "es"} removed, the {words} are back')
         return {'FINISHED'}
 
 
-VIEWS = (('LIVE', 'Live', 'Show the walls and curves the meshes were converted from, hide the meshes', 'MOD_LATTICE', 0),
-         ('BAKED', 'Baked', 'Show the converted meshes, hide the walls and curves they were converted from', 'MESH_DATA', 1))
+VIEWS = (('LIVE', 'Live', 'Show the walls, curves and strands the meshes were converted from, hide the meshes', 'MOD_LATTICE', 0),
+         ('BAKED', 'Baked', 'Show the converted meshes, hide the walls, curves and strands they were converted from', 'MESH_DATA', 1))
+
+
+def view_words(P):
+    """fork.43: what Live shows and Baked hides"""
+    return 'walls, curves and strands' if any(x.srcStrands for x in CONV.meshes(P)) else 'walls and curves'
 
 
 def view_why(P, mode):
@@ -292,14 +307,14 @@ def view_why(P, mode):
     v = CONV.viewOf(P)
     if v is None:
         return 'No converted meshes yet: Convert first (D > Conversion)'
-    if v == mode.lower():
-        return ('Already Live: the walls and curves are shown, the meshes hidden' if mode == 'LIVE'
-                else 'Already Baked: the meshes are shown, their walls and curves hidden')
+    if v == mode.lower() and not (mode == 'LIVE' and CONV.hiddenStrands(P)):   # fork.43: Live brings those back
+        return (f'Already Live: the {view_words(P)} are shown, the meshes hidden' if mode == 'LIVE'
+                else f'Already Baked: the meshes are shown, their {view_words(P)} hidden')
     return None
 
 
 class HAIRMESH_OT_conversion_view(bpy.types.Operator):
-    """Switch the view. Live: the walls and curves shown, the converted meshes hidden. Baked: the meshes shown, what they were converted from hidden"""
+    """Switch the view. Live: the walls, curves and strands shown, the converted meshes hidden. Baked: the meshes shown, what they were converted from hidden"""
     bl_idname = 'hairmesh.conversion_view'
     bl_label = 'HairMesh Live / Baked'
     bl_options = {'REGISTER', 'UNDO'}
@@ -325,8 +340,8 @@ class HAIRMESH_OT_conversion_view(bpy.types.Operator):
         session.save_project(root, P)
         live.update(context, root)
         n = len(CONV.meshes(P))
-        self.report({'INFO'}, f'Live: {n} mesh{"" if n == 1 else "es"} hidden, the walls and curves shown' if self.mode == 'LIVE'
-                    else f'Baked: {n} mesh{"" if n == 1 else "es"} shown, the walls and curves hidden')
+        self.report({'INFO'}, f'Live: {n} mesh{"" if n == 1 else "es"} hidden, the {view_words(P)} shown' if self.mode == 'LIVE'
+                    else f'Baked: {n} mesh{"" if n == 1 else "es"} shown, the {view_words(P)} hidden')
         return {'FINISHED'}
 
 

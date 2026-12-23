@@ -398,7 +398,7 @@ def reveal_why(P):
     if meshes and len(meshes) == len(held):
         return 'What Live / Baked hides stays with its buttons: Baked shows the meshes (D > Conversion)'
     if not meshes:
-        return 'What Live / Baked hides stays with its buttons: Live shows the walls and curves (D > Conversion)'
+        return 'What Live / Baked hides stays with its buttons: Live shows the walls, curves and strands (D > Conversion)'
     return 'What Live / Baked hides stays with its buttons (D > Conversion)'
 
 

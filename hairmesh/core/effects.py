@@ -40,6 +40,19 @@ def _locks(P):
     return out
 
 
+def _strands(P):
+    """fork.43: [(strand, its source curve)] of the strands Convert takes (strandmesh.sources)"""
+    from .strandmesh import sources
+    return sources(P)
+
+
+def _curves(P, strands):
+    """fork.43: the source curve of each strand (one curve may hold two): it stands for the walls the strand gives the
+    mesh"""
+    from .strandmesh import curveOf
+    return [curveOf(P, it) for it in strands]
+
+
 def convReaders(P, gids):
     """(locks, crowns) whose conversion values come from one of the groups `gids` (ids; None in it = the project
     defaults): a lock reads the conv of the group above its first curve (CP = convOf(L.cs[0]), rows 2726;
@@ -50,6 +63,10 @@ def convReaders(P, gids):
     for cs, ws in _locks(P):
         owners = {(g.id if g is not None else None) for g in (nearestGroup(P, x) for x in (*cs, *ws))}
         if owners & gids:
+            locks += 1
+    for _it, c in _strands(P):                                      # fork.43: a strand is a lock of the mesh, with its curve's group's values
+        g = nearestGroup(P, c)
+        if g is not None and g.id in gids:
             locks += 1
     crowns = 0
     for k in P.of_type('crown'):
@@ -163,9 +180,12 @@ def stepReaders(P, gids):
 def _units(P, surfs, root, flip=None):
     """the pieces a mesh's walls come out in: the ported mergeUnits (14220); with `flip`, the same rule with that
     group's Container label taken as switched (what the switch would do)"""
-    if flip is None:
+    curves = any(s.type == 'curve' for s in surfs)
+    if flip is None and not curves:
         from .convert import mergeUnits
         return mergeUnits(P, surfs, root)
+    # (fork.43: a strand with a loop step of its own gets a group of its own inside its curve's: apart in a Container)
+    own = {c.id for it, c in _strands(P) if it.type == 'tube' and truthy(it.p.get('step'))} if curves else ()
     units = {}
     for s in surfs:
         chain = []; p = P.parentOf(s)
@@ -180,7 +200,7 @@ def _units(P, surfs, root, flip=None):
             if flip is not None and g is flip:
                 on = not on
             if on:
-                key = chain[i + 1].id if i + 1 < len(chain) else str(g.id) + ':own'
+                key = chain[i + 1].id if i + 1 < len(chain) else f'{s.id}:step' if s.id in own else str(g.id) + ':own'
         units.setdefault(key, []).append(s)
     return list(units.values())
 
@@ -188,15 +208,18 @@ def _units(P, surfs, root, flip=None):
 def _meshes(P):
     """the meshes Convert makes with the current ticks (startConversion 14243, collect 13214): [(group, walls)] — the
     loop of convert.conversionPlan, keeping the walls"""
-    from .convert import collect, convPatches
+    # (fork.43: the source curve of each strand stands for its lock, where its walls come among the others: the first of
+    # a piece gives it its settings)
+    from .convert import convParts
+    from .strandmesh import inOrder
     gids = [i for i in P.settings.convChecked if i in P.items]
-    checked = set(gids)
+    checked = set(gids); srcs = _strands(P)
     out = []
     for gid in gids:
-        surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
-        pts = convPatches(P, gid, checked)                          # fork.16
-        if surfs or crs or pts:
-            out.append((P.items[gid], surfs))
+        parts = convParts(P, gid, checked, srcs)
+        if parts is not None:
+            mine = {s.id for s in parts[3]}
+            out.append((P.items[gid], inOrder(P, gid, checked, [e for e in srcs if e[0].id in mine]) if mine else parts[0]))
     return out
 
 
@@ -235,6 +258,10 @@ def gradualActs(P, gids):
         g = nearestGroup(P, P.items.get(walls[0].a) or walls[0])
         if (g.id if g is not None else None) in gids:
             return True
+    for it, c in _strands(P):                                       # fork.43: a Profile strand, a volume branch or an extruded lock is closed
+        g = nearestGroup(P, c)
+        if g is not None and g.id in gids and (len(it.profile) >= 4 if it.type == 'tube' else bool(c.ribRings or c.ribX)):
+            return True
     return False
 
 
@@ -252,8 +279,8 @@ def mergeReaders(P, gids):
     n = 0
     for g, surfs in _meshes(P):
         for unit in _units(P, surfs, g.id):
-            walls = [w for s in unit for w in ((s, twinWall(s)) if hasTwin(s) else (s,))]
-            if len(lockGroups(P, walls)) < 2:
+            walls = [w for s in unit if s.type != 'curve' for w in ((s, twinWall(s)) if hasTwin(s) else (s,))]
+            if len(lockGroups(P, walls)) + sum(s.type == 'curve' for s in unit) < 2:   # fork.43: a strand is one lock
                 continue
             owner = nearestGroup(P, unit[0])
             if (owner.id if owner is not None else None) in gids:
@@ -306,7 +333,7 @@ def mergeWhy(P, g):
         return None
     from .convert import lockGroups
     from .surfaces import hasTwin, twinWall
-    own = [s for s in P.surfaces() if nearestGroup(P, s) is g]
+    own = [s for s in P.surfaces() if nearestGroup(P, s) is g] + [c for _it, c in _strands(P) if nearestGroup(P, c) is g]   # fork.43
     if not own:
         return ('none', None)
     m = meshOf(P, g)
@@ -319,8 +346,8 @@ def mergeWhy(P, g):
         for unit in _units(P, surfs, m.id):
             if not any(id(s) in own_ids for s in unit):
                 continue
-            walls = [w for s in unit for w in ((s, twinWall(s)) if hasTwin(s) else (s,))]
-            if len(lockGroups(P, walls)) < 2:
+            walls = [w for s in unit if s.type != 'curve' for w in ((s, twinWall(s)) if hasTwin(s) else (s,))]
+            if len(lockGroups(P, walls)) + sum(s.type == 'curve' for s in unit) < 2:
                 return ('one', m)
             return ('from', m, nearestGroup(P, unit[0]))
     return ('off', None)

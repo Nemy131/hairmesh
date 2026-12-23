@@ -295,6 +295,7 @@ class MeshItem(Item):
     srcSurfs: list[int] = field(default_factory=list)
     srcCrowns: list[int] = field(default_factory=list)
     srcPatches: list[int] = field(default_factory=list)  # fork.16: source patches converted into this mesh
+    srcStrands: list[int] = field(default_factory=list)  # fork.43: the Profile modifiers and flat lock curves converted into this mesh (core/strandmesh.py)
     symBaked: bool = False
     smoothN: bool = False                # 1.0.2: the app's smooth normals display (1321); kept
     token: str | None = None             # ours (3.7): names this data; rebuilt data gets a new one (never in the file)
