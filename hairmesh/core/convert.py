@@ -4,6 +4,7 @@
 """Conversion of locks into meshes (hair-modeler.clean.html:8466-9152, 9153-9190, 9312-9360): the lock grid,
 gradual tips, caps, seams, Merge shared trunks, the mesh of one group and the Convert button."""
 import math
+from collections import Counter
 from math import cos as _cos, sin as _sin, hypot
 from dataclasses import dataclass, field
 from itertools import product
@@ -19,6 +20,7 @@ from .rows import tailMates
 from .surfaces import _cell, concatMeshes, mergeWeld, surfaceData, wallsOf, WeldInfo
 from .trace import br as _br, dec as _dec, dec_near
 from .vec3 import V3
+from .weld import distToSeg
 
 
 def levelH_of(P, CP):
@@ -1177,8 +1179,10 @@ def liveTrunkWeld(P, surfs, datas, CP, locks=None, keep=None):
 
 # Merge shared trunks (only between locks of one converted group that run along welded curves); the original's
 # comment block at 9050-9056 describes the three steps.
-def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBorders=None):
+def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBorders=None, src=None, guard=(), welded=None):
     # port of mergeTrunks (hair-modeler.clean.html:13933); mergeDist: CP.mergeDist of the original (the group's conv)
+    # fork.42: src gets each face's lock (-1: a filled hole), welded the faces and their locks after the first weld; the
+    # locks in guard are not welded within themselves
     dbg = dbg if dbg is not None else {'mergeOpts': {}, 'mergeWhy': {}}
     opts = dbg.setdefault('mergeOpts', {})
     # Merge distance (Convert → Merge distance; typed in or picked with the brush): how far apart vertices of connected
@@ -1194,7 +1198,9 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
                 return True
         return False
     info = WeldInfo(alone=nearTip)
-    m = mergeWeld(parts, h * 0.06, info)
+    m = _weldApart(parts, h * 0.06, info, guard) if guard else mergeWeld(parts, h * 0.06, info)
+    if welded is not None:
+        welded[:] = m, info.fsrc
     borders = []
     for di, paths in enumerate(partBorders or ()):
         _remapBorders(paths, info.vmap[di].get)
@@ -1344,12 +1350,12 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
                     if i not in wasOpen and not nearTip(m.pos[i]) and nearJunc(m.pos[i]):
                         jv[i] = True
         sn = weldClusters(list(jv), m.pos, h * 0.55, linked, [f['v'] for f in F]); why['snapped'] += sn['merged']; remap(sn['rep'])
-    seen = set(); faces = []
+    seen = set(); faces = []; fsrc = []
     for f in F:
         k = tuple(sorted(f['v']))
         if k in seen:
             continue
-        seen.add(k); faces.append(f['v'])
+        seen.add(k); faces.append(f['v']); fsrc.append(f['src'])
     fill = fillHoles(faces, m.pos, wasOpen); why['filled'] = len(fill)
     faces.extend(fill)
     if jPts:
@@ -1364,7 +1370,225 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
             g.append(mp[i])
         nf.append(g)
     _remapBorders(borders, mp.get)
+    if src is not None:
+        src[:] = fsrc + [-1] * (len(nf) - len(fsrc))
     return M.MeshData(pos=pos, faces=nf)
+
+
+# ---- ours (fork.42): the weld guard. A tight bend or a thin section puts vertices of one lock closer together than the
+# welds' tolerances: the lock is pinched into edges of 3+ faces, or collapses to nothing. Only a mesh with such a defect
+# is built again, those locks (`guard`) with smaller tolerances within themselves.
+
+TINY = 2 ** -20                                                     # × a weld's tolerance: only points in the same place
+AWAY = 0.3                                                          # × h: no face this near where a wall was: it is gone
+SHORT = 0.75                                                        # a lock that keeps less of its faces is cut short
+
+
+def _weldApart(datas, eps, info, guard):
+    """mergeWeld, but two vertices of one part in `guard` never become one (each such part is already welded)."""
+    pos = []; faces = []; grid = {}
+    for di, d in enumerate(datas):
+        mp = info.vmap[di] = {}; apart = di in guard
+        for f in d.faces:
+            for i in f:
+                if i in mp:
+                    continue
+                v = d.pos[i]; own = info.alone is not None and info.alone(v); j = None
+                c = [_cell(x, eps) for x in (v.x, v.y, v.z)]
+                near = product(*((x - 1, x, x + 1) for x in c)) if all(isinstance(x, int) for x in c) else [tuple(c)]
+                for u in (u for k in near for u in grid.get(k, ())):
+                    vs = info.vsrc[u]
+                    if pos[u].distanceToSquared(v) <= eps * eps and not (apart and di in vs) and (not own or (len(vs) == 1 and di in vs)):
+                        j = u; break
+                if j is None:
+                    j = len(pos); pos.append(v.clone()); grid.setdefault(tuple(c), []).append(j)
+                mp[i] = j; info.vsrc.setdefault(j, {})[di] = True
+            g0 = [mp[i] for i in f]; g = [x for k, x in enumerate(g0) if x != g0[k - 1]]
+            if len(set(g)) >= 3 and len(g) == len(set(g)):
+                faces.append(g); info.fsrc.append(di)
+    return M.MeshData(pos=pos, faces=faces)
+
+
+def _pinches(faces, src):
+    """(the edges of 3+ faces, {lock: those where 3+ faces are its own}): where locks merely meet, no lock is pinched.
+    Faces that filled a hole count for the lock around them."""
+    cnt = {}
+    for f in faces:
+        a = f[-1]
+        for b in f:
+            k = (a, b) if a < b else (b, a); cnt[k] = cnt.get(k, 0) + 1; a = b
+    if not cnt or max(cnt.values()) < 3:
+        return 0, {}
+    by = {k: {} for k, c in cnt.items() if c > 2}
+    for f, l in zip(faces, src):
+        for k, b in enumerate(f):
+            e = by.get(_ekey(f[k - 1], b))
+            if e is not None:
+                e[l] = e.get(l, 0) + 1
+    out = {}
+    for e in by.values():
+        fill = e.pop(-1, 0)
+        for l, n in e.items():
+            if n + (fill if len(e) == 1 else 0) > 2:
+                out[l] = out.get(l, 0) + 1
+    return len(by), out
+
+
+def _openEdges(faces, src):
+    """The open edges of each lock: {lock: edges}."""
+    own = {}
+    for f, l in zip(faces, src):
+        for k, b in enumerate(f):
+            e = _ekey(f[k - 1], b); own[e] = None if e in own else l
+    out = {}
+    for l in own.values():
+        if l is not None:
+            out[l] = out.get(l, 0) + 1
+    return out
+
+
+def _farFrom(points, d, t):
+    """The indices of the points that lie farther than t from every face of mesh d."""
+    size = 4 * t; grid = {}; large = []
+    at_ = lambda p: tuple(_cell(x, size) for x in (p.x, p.y, p.z))
+    cells = [(i, c, p) for i, c, p in ((i, at_(p), p) for i, p in enumerate(points)) if all(isinstance(x, int) for x in c)]
+    want = {c for _i, c, _p in cells}
+    for f in d.faces:
+        box = Box3().setFromPoints(d.pos[i] for i in f).expandByScalar(t); lo = at_(box.min); hi = at_(box.max)
+        if not all(isinstance(x, int) for x in lo + hi):
+            continue
+        if math.prod(b - a + 1 for a, b in zip(lo, hi)) > 64:
+            large.append((box, f)); continue
+        for c in product(*(range(a, b + 1) for a, b in zip(lo, hi))):
+            if c in want:
+                grid.setdefault(c, []).append((box, f))
+
+    def near(p, f):
+        return _liveFaceOverlap(p, d.pos, f, t) or any(distToSeg(p, d.pos[f[k - 1]], d.pos[b]) <= t for k, b in enumerate(f))
+    return [i for i, c, p in cells if not any(box.containsPoint(p) and near(p, f) for fs in (grid.get(c, ()), large) for box, f in fs)]
+
+
+class _WeldGuard:
+    """What the walls of a group's locks are before any tolerance (`locks`: (sources, weld distance) of each, `walls`:
+    their walls, none for a grid), to tell a defect the welds made from one the walls have (three walls on one curve)."""
+
+    def __init__(self, locks, walls, T, h):
+        self.locks = locks; self.surfs = walls; self.T = T; self.h = h; self.raw = {}
+        self.parts = None; self.welded = []                         # of the first build: each lock's mesh, mergeTrunks' first weld
+
+    def joints(self, l):
+        """the edges along the curves that three or more walls of the lock share (walls() at next to no cost)"""
+        deg = {}
+        for s in self.surfs[l]:
+            for cid in (s.a, s.b):
+                deg[cid] = deg.get(cid, 0) + 1
+        eps = self.locks[l][1] * TINY
+        return sum(1 for cid, n in deg.items() if n > 2 for a, b in zip(self.T[cid].rows, self.T[cid].rows[1:]) if a.distanceTo(b) > eps)
+
+    def walls(self, l):
+        """the walls of the lock, only points in the same place welded: (pinches, open edges, faces, their centres, their
+        sizes: the longest edge in h, at most 1)"""
+        if l not in self.raw:
+            datas, eps = self.locks[l]; d = mergeWeld(datas, eps * TINY); src = [l] * len(d.faces)
+            edge = lambda f: max(d.pos[a].distanceTo(d.pos[f[k - 1]]) for k, a in enumerate(f))
+            self.raw[l] = (_pinches(d.faces, src)[0], _openEdges(d.faces, src).get(l, 0), len(d.faces),
+                           [faceCenter(d.pos, f) for f in d.faces], [min(1, edge(f) / self.h) if self.h > 0 else 1 for f in d.faces])
+        return self.raw[l]
+
+    def gone(self, l, d):
+        """the faces of the lock's walls with no face of mesh d near them: {(lock, face): its size}"""
+        _pin, _open, _n, centres, sizes = self.walls(l)
+        return {(l, i): sizes[i] for i in _farFrom(centres, d, AWAY * self.h)}
+
+    def short(self, l, d, n):
+        """whether mesh d, with n faces of the lock, lacks much of it (welded rows alone, their place still covered, are
+        no loss)"""
+        if n >= SHORT * sum(len(s.faces) for s in self.locks[l][0]):
+            return False
+        whole = self.walls(l)[2]
+        return whole > 0 and (n == 0 or (n < SHORT * whole and
+                                         math.fsum(self.gone(l, d).values()) > (1 - SHORT) * math.fsum(self.walls(l)[4])))
+
+    def cut(self, l, d):
+        """whether the welds of the lock's own mesh d take half of its faces, or cut it short"""
+        return len(d.faces) * 2 < self.walls(l)[2] or self.short(l, d, len(d.faces))
+
+    def faults(self, d, src):
+        """the locks to guard: with a defect (edges of 3+ faces the walls don't have, much of them gone, a tube left as an
+        open strip) that their own welds make"""
+        _n, pin = _pinches(d.faces, src); left = Counter(src); own = Counter(self.welded[1]) if self.welded else {}
+        bad = {l for l, k in pin.items() if k > self.joints(l) and k > self.walls(l)[0]}
+        for l, (datas, _eps) in enumerate(self.locks):
+            # (merging with other locks takes faces too: only a lock whose own welds took them, or that lost most, is looked at)
+            n = sum(len(s.faces) for s in datas); kept = min(len(self.parts[l].faces), own.get(l, 0) if self.welded else n)
+            if (kept < SHORT * n or left[l] * 2 < n) and (self.short(l, d, left[l]) or (
+                    left[l] * 2 < self.walls(l)[2] and _openEdges(d.faces, src).get(l, 0) > self.walls(l)[1])):
+                bad.add(l)
+        return {l for l in bad if self.selfMade(l)}
+
+    def selfMade(self, l):
+        """whether the lock's welds with itself break it; else merging it with other locks does, which no guard mends"""
+        pin = self.walls(l)[0]; part = self.parts[l]; src = [l] * len(part.faces)
+
+        def stages():
+            yield part, src
+            if self.welded:
+                yield self.welded
+            yield sewAnchorSeams(part, self.h, src=src), src
+        for d, of in stages():
+            mine = M.MeshData(pos=d.pos, faces=[f for f, s in zip(d.faces, of) if s == l])
+            if self.cut(l, mine) or _pinches(mine.faces, [l] * len(mine.faces))[0] > pin:
+                return True
+        return False
+
+    def score(self, d, src):
+        """how bad a mesh is: (faces of the walls that are gone, by size, edges of 3+ faces within a lock, open edges the
+        walls don't have and faces of 5+ sides together; all the edges of 3+ faces, for those where locks meet are not for a
+        guard to mend; then the edges of 3+ faces within a lock and the faces of 5+ sides), and the faces that are gone"""
+        n, pin = _pinches(d.faces, src); gone = {k: size for l in range(len(self.locks)) for k, size in self.gone(l, d).items()}
+        holes = sum(max(0, k - (self.walls(l)[1] if l >= 0 else 0)) for l, k in _openEdges(d.faces, src).items())
+        own = sum(pin.values()); ngons = sum(1 for f in d.faces if len(f) > 4)
+        return (math.fsum(gone.values()) + own + holes + ngons, n, own, ngons), gone
+
+    def weld(self, l, info):
+        """mergeWeld of one lock: its distance halved until the weld makes no defect (nor cuts it short)"""
+        datas, eps = self.locks[l]; pin, open_ = self.walls(l)[:2]
+        for _k in range(20):
+            d = mergeWeld(datas, eps, info); src = [l] * len(d.faces)
+            if (_pinches(d.faces, src)[0] <= pin and _openEdges(d.faces, src).get(l, 0) <= open_
+                    and not self.cut(l, d)):
+                return d
+            eps /= 2
+            if info is not None:
+                info.__init__()
+        return mergeWeld(datas, eps, info)
+
+    def sew(self, d, h, dbg, borders, src, guard):
+        """sewAnchorSeams, the reach of the guarded locks onto themselves halved until it makes no defect there (nor a
+        face of 5+ sides); as it is when that reach is not what makes them"""
+        if not guard:
+            return sewAnchorSeams(d, h, dbg, borders, src)
+
+        def state(faces, fs):
+            left = set(fs)
+            return (sum(n for l, n in _pinches(faces, fs)[1].items() if l in guard), sum(1 for l in guard if l not in left),
+                    sum(1 for f in faces if len(f) > 4))
+
+        def run(reach):
+            s = list(src); bs = [(cid, list(path)) for cid, path in borders] if borders is not None else None; info = {}
+            out = sewAnchorSeams(d, h, info, bs, s, guard, reach)
+            return state(out.faces, s), out, bs, s, info
+        fine = lambda st: all(a <= b for a, b in zip(st, goal))
+        goal = state(d.faces, src); best = run(1)
+        if not fine(best[0]):
+            none = run(0); goal = [max(a, b) for a, b in zip(goal, none[0])]   # (what its fills make stays)
+            if not fine(best[0]):
+                best = next((r for r in map(run, (0.5, 0.25, 0.125, 0.0625)) if fine(r[0])), none)
+        _st, out, bs, src[:], info = best
+        dbg.update(info)
+        if borders is not None:
+            borders[:] = bs
+        return out
 
 
 # Every lock is welded within itself (its walls, its tip). Neighbouring locks are not stitched — they get matching
@@ -1372,19 +1596,52 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
 def buildGroupMesh(P, surfs, T, dbg=None, borders=None):
     # port of buildGroupMesh (hair-modeler.clean.html:13769); T must come from buildRowTables (computed once per
     # project, where the original recomputes it per call — same table)
-    parts = []; grids = []; lockCurves = []; partBorders = []
+    locks = []
     for walls in lockGroups(P, wallsOf(surfs)):
         CP = convOf(P, P.items.get(walls[0].a) or walls[0]); hL = levelH_of(P, CP)
         columns = {} if borders is not None else None
-        g = lockGrid(P, walls, T, columns); eps = hL * 0.04
+        g = lockGrid(P, walls, T, columns)
         if g and CP.get('tipMode') == 'gradual':
             g = taperTip(g)
         cap = capOf(P, walls[0]) if g else None                      # Cap modifier of the group: open ends closed
         if cap:
             g = capGrid(g, cap.p) or g
         sources = [(s, d) for s in walls if (d := surfaceData(P, s, T))] if not g else []
-        info = WeldInfo() if borders is not None else None
-        part = mergeWeld([g] if g else [d for s, d in sources], eps, info)
+        locks.append((walls, hL, columns, g, sources))
+    CP = convOf(P, surfs[0]) if surfs else settings_conv(P)
+    # fork.42: the original's mesh, unless its welds broke a lock: then it is built again with those locks guarded, and
+    # the better one is kept (_WeldGuard.score), unless walls that were there are gone from it (and not twice as many back)
+    wg = _WeldGuard([([g] if g else [d for s, d in sources], hL * 0.04) for _w, hL, _c, g, sources in locks],
+                    [[s for s, d in sources] for _w, _h, _c, _g, sources in locks], T, levelH_of(P, CP))
+    dbg = dbg if dbg is not None else {}
+
+    def build(guard):
+        info = {k: v for k, v in dbg.items() if k == 'mergeOpts'}
+        return *_weldLocks(P, locks, T, CP, info, borders is not None, wg, guard), info
+    out, paths, src, info = build(set()); guard = set(); best = None
+    for _try in range(3):
+        bad = wg.faults(out, src)
+        if bad <= guard:
+            break
+        score, gone = best or wg.score(out, src)
+        guard = guard | bad; new = build(guard); best = wg.score(new[0], new[2])
+        less = lambda a, b: math.fsum(size for k, size in a.items() if k not in b)
+        lost, back = less(best[1], gone), less(gone, best[1])       # (by the faces' sizes, not their areas)
+        if best[0][:2] >= score[:2] or lost * 2 > back or (back < 1 and any(b > a for a, b in zip(score[1:], best[0][1:]))):
+            break                                                   # (no wall back: then no defect may grow for another to shrink)
+        out, paths, src, info = new
+    dbg.update(info)
+    if borders is not None:
+        borders.extend(paths)
+    return out
+
+
+def _weldLocks(P, locks, T, CP, dbg, wantBorders, wg, guard):
+    # the welds of buildGroupMesh (fork.42: apart from the grids, to run again): (mesh, borders, the lock of each face)
+    parts = []; grids = []; lockCurves = []; partBorders = []
+    for li, (walls, hL, columns, g, sources) in enumerate(locks):
+        info = WeldInfo() if wantBorders else None
+        part = wg.weld(li, info) if li in guard else mergeWeld(*wg.locks[li], info)
         paths = []
         if info is not None:
             if g:
@@ -1403,30 +1660,32 @@ def buildGroupMesh(P, surfs, T, dbg=None, borders=None):
             part = sewSeams(part, hL * 0.4, paths)                  # a lock with junction walls
         parts.append(part); grids.append(g)
         lockCurves.append(_lockCurves(P, walls))
-    CP = convOf(P, surfs[0]) if surfs else settings_conv(P)
+    src = [li for li, part in enumerate(parts) for _f in part.faces]
+    if wg.parts is None:
+        wg.parts = parts
     if truthy(CP.get('mergeTrunks')) and len(parts) > 1:
         _br('buildGroupMesh.mergeTrunks')
-        out = mergeTrunks(P, parts, grids, lockCurves, levelH_of(P, CP), dbg, CP.get('mergeDist'), partBorders)
+        out = mergeTrunks(P, parts, grids, lockCurves, levelH_of(P, CP), dbg, CP.get('mergeDist'), partBorders, src, guard,
+                          None if guard else wg.welded)
     else:
         out = concatMeshes(parts)
         offset = 0
         for paths, part in zip(partBorders, parts):
             _remapBorders(paths, lambda v: offset + v)
             offset += len(part.pos)
-    if borders is not None:
-        borders.extend(path for paths in partBorders for path in paths)
-    opts = dbg.get('mergeOpts', {}) if dbg is not None else {}
+    borders = [path for paths in partBorders for path in paths] if wantBorders else None
+    opts = dbg.get('mergeOpts', {})
     if opts.get('sew') is not False:                                # seams along shared anchors; slivers; seams again
         h = levelH_of(P, CP)
-        out = sewAnchorSeams(out, h, dbg, borders)
+        out = wg.sew(out, h, dbg, borders, src, guard)
         for _pass in range(2):
             if opts.get('slivers') is False:
                 break
-            o2 = dropSliverFaces(out, h)
+            o2 = dropSliverFaces(out, h, src)
             if o2 is out:
                 break
-            out = sewAnchorSeams(o2, h, dbg, borders)
-    return out
+            out = wg.sew(o2, h, dbg, borders, src, guard)
+    return out, borders, src
 
 
 def _num(x):
@@ -1440,8 +1699,9 @@ def _ek(a, b):
 
 # Open edges of the mesh lying on other open edges (seams along anchors two locks share, each lock with loops of its
 # own there) are sewn: a vertex close along the other edge is welded to it, else it is put into that edge.
-def sewAnchorSeams(d, h, dbg=None, borders=None):
+def sewAnchorSeams(d, h, dbg=None, borders=None, src=None, guard=(), reach=1):
     # port of sewAnchorSeams (hair-modeler.clean.html:13669)
+    # fork.42: src (the lock of each face) follows the faces; the locks in guard reach `reach` × as far onto themselves
     onTol = 0.06 * h; tolS = 0.4 * h
     ec = {}
     for f in d.faces:
@@ -1452,6 +1712,14 @@ def sewAnchorSeams(d, h, dbg=None, borders=None):
     edges = [kk for kk, c in ec.items() if c == 1]
     if not edges:
         return d
+    at_ = {}                                                        # fork.42: vertex -> the guarded locks whose open edges it is on
+    if guard:
+        for f, l in zip(d.faces, src):
+            if l in guard:
+                for k, a in enumerate(f):
+                    if ec[_ek(a, f[k - 1])] == 1:
+                        at_.setdefault(a, set()).add(l); at_.setdefault(f[k - 1], set()).add(l)
+    within = lambda *vs: bool(at_) and bool(set.intersection(*(at_.get(v, set()) for v in vs)))
     # chains: open edges along curves joined end to end (a vertex with more than two such edges ends them)
     adj = {}
     for a, b in edges:
@@ -1499,7 +1767,7 @@ def sewAnchorSeams(d, h, dbg=None, borders=None):
             a = pos0[Bv[i]]; b = pos0[Bv[i + 1]]; ab = b.clone().sub(a); l2 = ab.lengthSq()
             t = clamp(p.clone().sub(a).dot(ab) / l2, 0, 1) if l2 > 0 else 0
             dd = a.clone().addScaledVector(ab, t).distanceTo(p)
-            if dd < onTol and (best is None or dd < best[2]):
+            if dd < onTol and (best is None or dd < best[2]) and (dd < onTol * reach or not within(v, Bv[i], Bv[i + 1])):
                 best = (BL[i] + t * (BL[i + 1] - BL[i]), i, dd)
         return best
     boxes = []
@@ -1537,7 +1805,7 @@ def sewAnchorSeams(d, h, dbg=None, borders=None):
                     if self_ and (Bv[k] == xv or abs(k - kv) <= 1 or (closed and abs(k - kv) >= nB - 2)):
                         continue
                     dk = abs(BL[k] - on[0])
-                    if dk < tolS and (near is None or dk < nd):
+                    if dk < tolS and (near is None or dk < nd) and (dk < tolS * reach or not within(xv, Bv[k])):
                         near = k; nd = dk
                 if near is not None and i <= j:
                     a_ = fd(xv); b_ = fd(Bv[near])
@@ -1578,8 +1846,8 @@ def sewAnchorSeams(d, h, dbg=None, borders=None):
             for q in sorted(ins, key=lambda q: q[1], reverse=not (a < b)):
                 out.append(q[0])
         faces.append(out)
-    seen = set(); kept = []
-    for f in faces:
+    seen = set(); kept = []; ksrc = []
+    for fi, f in enumerate(faces):
         g0 = [fd(x) for x in f]; n = len(g0)
         g = [x for k, x in enumerate(g0) if x != g0[(k + n - 1) % n]]
         if len(g) < 3 or len(set(g)) != len(g):
@@ -1588,6 +1856,8 @@ def sewAnchorSeams(d, h, dbg=None, borders=None):
         if key in seen:
             continue
         seen.add(key); kept.append(g)
+        if src is not None:
+            ksrc.append(src[fi])
     faces = kept
     sv = set()
     for vs, _L in C:
@@ -1604,13 +1874,15 @@ def sewAnchorSeams(d, h, dbg=None, borders=None):
                 j = len(outp); mp[i] = j; outp.append(pos[i])
             g.append(j)
         nf.append(g)
+    if src is not None:
+        src[:] = ksrc + [-1] * (len(nf) - len(ksrc))
     _remapBorders(borders, lambda i: mp.get(fd(i)), split)
     return M.MeshData(pos=outp, faces=nf)
 
 
 # A small face on an edge of three or more faces lying on top of one of them (nearly parallel, its centre close to that
 # face's plane) is a sliver of a seam: dropped.
-def dropSliverFaces(d, h):
+def dropSliverFaces(d, h, src=None):
     # port of dropSliverFaces (hair-modeler.clean.html:13743)
     ef = {}
     for i, f in enumerate(d.faces):
@@ -1637,6 +1909,8 @@ def dropSliverFaces(d, h):
             continue
         if any(len(l) > 2 and any(g != i and g not in drop and onTop(i, g) for g in l) for l in es):
             drop.add(i)
+    if drop and src is not None:                                    # fork.42: the lock of each face
+        src[:] = [l for i, l in enumerate(src) if i not in drop]
     return M.MeshData(pos=d.pos, faces=[f for i, f in enumerate(d.faces) if i not in drop]) if drop else d
 
 
