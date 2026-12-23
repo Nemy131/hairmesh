@@ -1263,19 +1263,59 @@ def gizmoBlocked(tg):
     return None
 
 
+@dataclass(eq=False)
+class Baked:
+    """fork.41: a mesh item a drag moved, its data and token before, and the matrix of the whole drag"""
+    mesh: M.Item
+    data: M.MeshData
+    token: str | None
+    matrix: Mat4
+
+
 def bakeMeshes(P, st, Mx):
     """The release of a drag that holds converted meshes (hair-modeler.clean.html:4646-4651): the matrix of the whole
     drag baked into each mesh item's data (new positions, the same faces; m.bbox = null): the model stays the truth
     (Convert again builds from the curves, as the original's). Each new data gets a new token (ours: the Blender object
-    is refilled from it). Returns the meshes baked."""
+    follows it). Returns a Baked for each mesh: what the object needs to move by the same matrix (fork.41,
+    blender/meshes.py's dragged). Called for every drag, also one without meshes (_stray)."""
     from .conversion import new_token
+    out = [Baked(m, m.data, m.token, Mx) for m in st.meshes]
+    _stray(P, st, Mx)
     for m in st.meshes:
         m.data = _baked(m.data, Mx)
         m.bbox = None
         m.token = new_token()
     if st.meshes:
         P.rev += 1
-    return list(st.meshes)
+    return out
+
+
+def _stray(P, st, Mx):
+    """fork.41: the `away` of the converted meshes after a drag by Mx: a mesh that moved without its curves goes away from
+    them, curves that moved without their mesh leave it behind, and both together keep it as far, seen from where they
+    are now. A preview left behind is built again from its curves"""
+    from .conversion import meshes, sourceLines
+    e = Mx.e
+    turn = Mat4([*e[0:3], 0.0, *e[4:7], 0.0, *e[8:11], 0.0, 0.0, 0.0, 0.0, 1.0])
+    if all(abs(a - b) < 1e-12 for a, b in zip(turn.e, Mat4().e)):   # (moved only)
+        return
+    back = turn.clone().invert()                                    # (there is one: gizmoMatrix scales by no less than 1e-6)
+    anchors = {id(a) for a in st.list}; dragged = {id(m) for m in st.meshes}
+    for m in meshes(P):
+        own = id(m) in dragged
+        if m.pending and not own:
+            continue
+        src = {id(a) for A in sourceLines(P, m).values() for a in A}
+        n = len(src & anchors)
+        went = 2 * n > len(src) if own else 0 < n == len(src)       # (a patch may lie on a curve of another group, which stays; some curves alone: an edit)
+        if own == went and (m.away is None or not own):
+            continue
+        d = Mat4(m.away)
+        if own:
+            d.premultiply(turn)
+        if went:
+            d.multiply(back)
+        m.away = d.e
 
 
 def _baked(data, Mx):

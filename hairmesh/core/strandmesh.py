@@ -23,6 +23,7 @@ import json
 from .js import truthy
 
 ID_BASE = 1 << 40                                                   # the ids a strand's conversion makes in Q: one block per strand, by
+NONE = ((), (), ())                                                 # (StrandBuilder.made of a strand that made nothing)
 ID_SPAN = 1 << 20                                                   # its own id, so that the same strand gets the same ids in the next Q (rowhist)
 
 
@@ -239,8 +240,8 @@ def _held(P, c):
 
 
 def _convertAll(Q, todo, flat):
-    """Convert to Curves & Walls on every strand of `todo` in Q: {strand id: (its edge curves, its walls)}. The
-    ribs first (their edges run back along the curves they start from), then the modifiers; every original stays until
+    """Convert to Curves & Walls on every strand of `todo` in Q: {strand id: (its edge curves, its walls, the profile
+    corner of each edge — of a rib, its place among them)}. The ribs first (their edges run back along the curves they start from), then the modifiers; every original stays until
     all are made, and a source curve something else uses stays for good. No curve is settled in between: every strand is
     made from the shapes P shows. `flat`: the modifiers converted with their Bend Angle off"""
     from . import tube as TU
@@ -254,10 +255,11 @@ def _convertAll(Q, todo, flat):
     for it, c in sorted(todo, key=lambda e: e[0].type == 'tube'):
         first = Q.uid = ID_BASE + it.id * ID_SPAN
         if it.type == 'tube':
-            edges, _msg, _info = TU._convertTube(Q, it, use=0.0 if it.id in flat else TU.bendOf(it.p), keep_src=True)
+            edges, _msg, info = TU._convertTube(Q, it, use=0.0 if it.id in flat else TU.bendOf(it.p), keep_src=True)
         else:
-            edges, _msg = ribConvert(Q, c, keep=True)
-        made[it.id] = ([e.id for e in edges or ()], [i for i in range(first, Q.uid) if (w := Q.items.get(i)) is not None and w.type == 'surface'])
+            edges, _msg = ribConvert(Q, c, keep=True); info = None
+        made[it.id] = ([e.id for e in edges or ()], [i for i in range(first, Q.uid) if (w := Q.items.get(i)) is not None and w.type == 'surface'],
+                       info['corners'] if info else list(range(len(edges or ()))))
     Q.uid = max([Q.uid, *(ID_BASE + (it.id + 1) * ID_SPAN for it, _c in todo)])
     for it, c in todo:
         if it.type == 'tube':
@@ -265,6 +267,13 @@ def _convertAll(Q, todo, flat):
     for cid in {c.id: None for it, c in todo if made[it.id][0]}:
         if cid not in held:
             deleteItem(Q, cid)
+    # a curve that shares its anchors with the new edges (a common trunk) takes another shape. Deleting a curve marks
+    # them all, but when every source curve is held nothing was deleted
+    shared = {a.id for es, *_w in made.values() for e in es for a in Q.items[e].anchors}
+    for c in Q.curves():
+        if not c.dirty and any(a.id in shared for a in c.anchors):
+            c.dirty = True
+    Q.gen += 1
     return made
 
 
@@ -332,21 +341,32 @@ class StrandBuilder:
         self.Q = Q; self.ids = ids; self.T = ctx.T; self.made = made; self.flat = flat
 
     def data(self, P, mesh, crown_data=None, dbg=None, ids=None):
-        """(data, symBaked) of a mesh item of P that has strands, built in Q. `ids`: the roster of the whole conversion
-        (None: what the mesh alone needs)"""
+        """(data, symBaked) of a mesh item of P that has strands (make)"""
+        return self.make(P, mesh, crown_data, dbg, ids)[:2]
+
+    def make(self, P, mesh, crown_data=None, dbg=None, ids=None):
+        """(data, symBaked, the walls in the order they are joined) of a mesh item of P that has strands, built in Q.
+        `ids`: the roster of the whole conversion (None: what the mesh alone needs). The third is conversion.wallOrder in
+        names that an edit of anything else leaves as they are (the ids Q gives do not: they count the anchors too): a
+        wall of a strand is the strand's id, its edges '<strand id>.<profile corner>'"""
+        from .conversion import wallOrder
         from .convert import buildConvMesh, collect
         self.build(P, roster(P, [mesh], partners(P, mesh)) if ids is None else ids)
         Q = self.Q
         want = {i for i in mesh.srcSurfs or () if i in Q.items}
         for i in mesh.srcStrands or ():
-            want.update(w for w in self.made.get(i, ((), ()))[1] if w in Q.items)
+            want.update(w for w in self.made.get(i, NONE)[1] if w in Q.items)
         walls = [s.id for s in collect(Q, mesh.parent, (), ['surface']) if s.id in want]   # (the tree's order, as Convert collects them)
         have = set(walls)
         walls += [i for i in mesh.srcSurfs or () if i in want and i not in have]   # (moved out of the group since)
-        walls += [w for i in mesh.srcStrands or () for w in self.made.get(i, ((), ()))[1] if w in want and w not in have]
+        walls += [w for i in mesh.srcStrands or () for w in self.made.get(i, NONE)[1] if w in want and w not in have]
         qm = dataclasses.replace(mesh, data=None, srcSurfs=walls, srcCrowns=list(mesh.srcCrowns or ()), srcPatches=list(mesh.srcPatches or ()))
         buildConvMesh(Q, qm, self.T, dbg, crown_data)
-        return qm.data, qm.symBaked
+        name = {}
+        for i, (es, ws, corners) in self.made.items():
+            name.update((w, i) for w in ws); name.update((e, f'{i}.{k}') for e, k in zip(es, corners))
+        order = [[*(name.get(x, x) for x in row[:3]), *row[3:]] for row in wallOrder(Q, [Q.items[i] for i in walls], qm.parent)]
+        return qm.data, qm.symBaked, order
 
 
 def fillStrandConvs(P, mesh):
@@ -358,11 +378,65 @@ def fillStrandConvs(P, mesh):
 
 def buildStrandMesh(P, mesh, builder, crown_data=None, dbg=None, ids=None):
     """buildConvMesh for a mesh item with strands: the groups' conv filled in P (before Q is made: the next Convert
-    reads the very values this one did), its data and symBaked from Q"""
+    reads the very values this one did), its data and symBaked from Q. Returns the order of its walls (make)"""
     from .convert import fillConvs
     fillConvs(P, mesh)
-    mesh.data, mesh.symBaked = (builder if builder is not None else StrandBuilder()).data(P, mesh, crown_data, dbg, ids)
-    return mesh
+    mesh.data, mesh.symBaked, order = (builder if builder is not None else StrandBuilder()).make(P, mesh, crown_data, dbg, ids)
+    return order
+
+
+# ---------------- how the strands are laid out in a mesh (conversion.sourceOrder) ----------------
+
+def trunks(P, mesh):
+    """{curve id: its anchors from the root to the one a flat lock or a volume branch of the mesh starts from}: the
+    lock's edges run back along them (rib._trunk). A lock that starts at the root of a curve has no trunk there"""
+    from .rib import ribEnds, ribHost
+    out = {}
+    for it, _c in strandsOf(P, mesh):
+        for x in (ribEnds(P, it) or ()) if it.type != 'tube' else ():
+            h = ribHost(P, x)
+            i = next((i for i, a in enumerate(h.anchors) if a is x), 0) if h is not None else 0
+            if i > 0 and i >= len(out.get(h.id, ())):               # (two on one curve: the farther)
+                out[h.id] = h.anchors[:i + 1]
+    return out
+
+
+def record(P, mesh):
+    """what says which edge of a strand is which besides its curves, for each strand of the mesh: [id, its source curve,
+    the anchors a flat lock starts from, in order (None: free)] or [id, its source curve, the profile's points — of the
+    three profiles, when they are there]: a corner has no name but its place in the list"""
+    from .rib import ribEnds
+    from .tube import _profsOk
+    by = {it.id: (it, c) for it, c in strandsOf(P, mesh)}
+    out = []
+    for it, c in (by[i] for i in mesh.srcStrands or () if i in by):
+        if it.type == 'tube':
+            out.append([it.id, c.id, [[list(q) for q in A] for A in (it.profs if _profsOk(it) else [it.profile])]])
+        else:
+            e = ribEnds(P, it)
+            out.append([it.id, c.id, [a.id for a in e] if e else None])
+    return out
+
+
+def sameStrands(a, b):
+    """whether two records name the same edges. A profile may have changed shape: each point must still be nearer to its
+    own old place than to the old place of another one. A point deleted and another added, the points turned round or
+    another profile put in its place move the names along; so does an edit that cannot be told from them"""
+    if [x[:2] for x in a] != [y[:2] for y in b]:
+        return False
+    for (*_x, u), (*_y, v) in zip(a, b):
+        if not (u and v and isinstance(u[0], list) and isinstance(v[0], list)):   # (the anchors a flat lock starts from)
+            if u != v:
+                return False
+            continue
+        old, new = ([[x for A in (s if len(s) == 3 else s[:1] * 3) for x in A[i]] for i in range(len(s[0]))] for s in (u, v))
+        if len(old) != len(new):
+            return False
+        for i, q in enumerate(new):
+            d = [sum((x - y) ** 2 for x, y in zip(q, p)) for p in old]
+            if any(d[j] <= d[i] * (1 + 1e-9) for j in range(len(old)) if old[j] != old[i]):
+                return False
+    return True
 
 
 # ---------------- the signature ----------------
@@ -373,16 +447,25 @@ _SKIP = {'name', 'visible', 'raw', 'dirty', 'cl', 'anchors', 'ovr', 'samples', '
          'ribF', 'ribRings', 'ribX', 'rib_geom', 'rib_key', 'ribDirty'}
 
 
+def _plain(x):
+    """every number a float: a default is 0 where the file read again gives 0.0 (an undo reads it)"""
+    if isinstance(x, int) and not isinstance(x, bool):
+        return float(x)
+    if isinstance(x, dict):
+        return {k: _plain(v) for k, v in x.items()}
+    return [_plain(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+
 def _fields(it):
-    return [[f.name, getattr(it, f.name)] for f in dataclasses.fields(it) if f.name not in _SKIP]
+    return [[f.name, _plain(getattr(it, f.name))] for f in dataclasses.fields(it) if f.name not in _SKIP]
 
 
 def _vec(v):
-    return [repr(v.x), repr(v.y), repr(v.z)] if v is not None else None
+    return [repr(_plain(x)) for x in (v.x, v.y, v.z)] if v is not None else None
 
 
 def _curveKey(c):
-    return [_fields(c), [[a.id, _vec(a.pos), a.smooth, a.pass_, a.att.key() if a.att is not None else None, a.sec] for a in c.anchors],
+    return [_fields(c), _plain([[a.id, _vec(a.pos), a.smooth, a.pass_, a.att.key() if a.att is not None else None, a.sec] for a in c.anchors]),
             [[i, _vec(o.in_), _vec(o.out)] for i, o in c.ovr.items()]]
 
 

@@ -44,17 +44,18 @@ def meshes(P):
 
 def _build(P, mesh, T, crown_data, strands=None, ids=None):
     if SM.through(P, mesh, ids):                                    # fork.43: built in a copy of the project
-        SM.buildStrandMesh(P, mesh, strands, crown_data, ids=ids)
+        walls = SM.buildStrandMesh(P, mesh, strands, crown_data, ids=ids)
     else:
-        CV.buildConvMesh(P, mesh, T, None, crown_data)
+        CV.buildConvMesh(P, mesh, T, None, crown_data); walls = None
     mesh.token = new_token()
+    mesh.srcOrder = sourceOrder(P, mesh, walls); mesh.away = None   # fork.41
 
 
 def startConversion(P, T, crown_data=None, reuse=None, replace=True, strands=None):
     """port of startConversion (hair-modeler.clean.html:14243): (made, message). The caller has the row tables T
     built after the curves settled (the original's buildGroupMesh builds them itself: the same tables).
-    `reuse(mesh)` (ours): (data, symBaked, token) of an earlier build with the same signature, or None — the mesh is
-    not built again. `replace` (ours): the confirmed meshes of the converted groups are hidden until Confirm deletes
+    `reuse(mesh)` (ours): (data, symBaked, token, srcOrder) of an earlier build with the same signature, or None — the
+    mesh is not built again. `replace` (ours): the confirmed meshes of the converted groups are hidden until Confirm deletes
     them. `strands` (fork.43): the strandmesh.StrandBuilder the caller keeps between conversions (None: one for this
     Convert). Returns P.conv's entries made (empty: nothing converted, with the original's toast as the message)."""
     steps = startConversionSteps(P, T, crown_data, reuse, replace, strands)
@@ -103,8 +104,12 @@ def startConversionSteps(P, T, crown_data=None, reuse=None, replace=True, strand
             mesh.name = P.items[gid].name + ' mesh'
             got = reuse(mesh) if reuse is not None else None
             if got is not None:
-                mesh.data, mesh.symBaked, mesh.token = got
+                mesh.data, mesh.symBaked, mesh.token, *was = got
                 CV.fillConvs(P, mesh)                               # (what building it would have done to the groups' conv)
+                # fork.41; fork.43: with strands, the order of the walls is known where they are made (strandmesh.make): the
+                # earlier build's, the same as its signature is. It has none, a mesh of an older version: not known
+                mesh.srcOrder = (sourceOrder(P, mesh) if not mesh.srcStrands else
+                                 {**sourceOrder(P, mesh, ()), 'of': was[0]['of']} if was and was[0] else None)
             else:
                 _build(P, mesh, T, crown_data, strands, ids)
             conv['entries'].append(mesh.id)
@@ -169,6 +174,70 @@ def _empties(P, c, m):
     mine = set(_src_ids(m))
     es = [e for e in (P.items[i] for i in c['entries'] if i in P.items) if e.parent == m.parent or mine.intersection(_src_ids(e))]
     return es if all(_empty(e) for e in es) else []
+
+
+def _sources(P, m):
+    return [P.items[i] for i in _src_ids(m) if i in P.items]
+
+
+def sourceCurves(P, m):
+    """fork.41: the curves mesh m was made from: its walls', its crowns' (the connectors, the curves between them), its
+    patches' and (fork.43) its strands' source curves"""
+    from .crown import crownCurves
+    ids = {}                                                        # (insertion-ordered)
+    for s in _sources(P, m):
+        if s.type == 'surface':
+            ids.update(dict.fromkeys((s.a, s.b)))
+        elif s.type == 'crown':
+            ids.update(dict.fromkeys((s.part, s.low, *(r['c'].id for r in crownCurves(P, s)))))
+        elif s.type == 'patch':
+            ids.update(dict.fromkeys(sd['c'] for sd in s.sides))
+    ids.update((c.id, None) for _it, c in SM.strandsOf(P, m))
+    return [c for i in ids if (c := P.items.get(i)) is not None and c.type == 'curve']
+
+
+def sourceLines(P, m):
+    """fork.43: {curve id: anchors} mesh m lies along: its sourceCurves whole and, of a curve a flat lock starts from, the
+    part the lock's edges run back along — what Convert to Curves & Walls gives the lock's own curves"""
+    return {**(SM.trunks(P, m) if m.srcStrands else {}), **{c.id: c.anchors for c in sourceCurves(P, m)}}
+
+
+def wallOrder(P, surfs, parent):
+    """the walls of a mesh in the order buildConvMesh joins them (mergeUnits, lockGroups): [id, its curves, the columns of
+    its surfaces]"""
+    columns = lambda s: [max(1, CV.to_int32(CV.nullish(w.p.get('segs'), 0))) for w in CV.wallsOf([s])]   # (its second surface's too)
+    return [[s.id, s.a, s.b, *columns(s)] for u in (CV.mergeUnits(P, surfs, parent) if surfs else ()) for walls in CV.lockGroups(P, u) for s in walls]
+
+
+def sourceOrder(P, m, walls=None):
+    """fork.41: what decides which vertex of mesh m is which, for its shape alone does not say it: 'of', the sources in
+    the order buildConvMesh joins them (a Container and a shared curve change the walls', mergeUnits and lockGroups),
+    each with its curves and, a wall, the columns of its surfaces (a closed lock is one grid of them all); 'curves', the anchors of each curve from its root (Reverse turns them round).
+    fork.43: a mesh with strands: `walls`, its walls and those its strands became, as strandmesh.make names them; 'strands',
+    what tells the edges of each apart (strandmesh.record). Without strands: as in fork.41"""
+    src = _sources(P, m)
+    of = list(walls) if m.srcStrands and walls is not None else wallOrder(P, [s for s in src if s.type == 'surface'], m.parent)
+    of += [[s.id, s.part, s.low] for s in src if s.type == 'crown']
+    of += [[s.id, *(sd['c'] for sd in s.sides)] for s in src if s.type == 'patch']
+    strands = SM.record(P, m) if m.srcStrands else []
+    return {'of': of, 'curves': [[i, [a.id for a in A]] for i, A in sourceLines(P, m).items()], **({'strands': strands} if strands else {})}
+
+
+def sameSources(a, b):
+    """fork.41: whether two mesh items were made from the same sources laid out in the same way (sourceOrder): the
+    vertices of each keep their place in the mesh only then (as many of another wall say nothing). None: the same
+    sources, but one was made before fork.41 and does not say how"""
+    if _src_ids(a) != _src_ids(b):
+        return False
+    if a.srcOrder is None or b.srcOrder is None:
+        return None
+    x, y = dict(a.srcOrder['curves']), dict(b.srcOrder['curves'])
+
+    def same_way(i):                                                # (by the anchors in both: others may have been added or deleted)
+        both = set(x[i]) & set(y[i])
+        return len(both) > 1 and [k for k in x[i] if k in both] == [k for k in y[i] if k in both]
+    return (a.srcOrder['of'] == b.srcOrder['of'] and x.keys() == y.keys() and all(same_way(i) for i in x)
+            and SM.sameStrands(a.srcOrder.get('strands') or [], b.srcOrder.get('strands') or []))   # fork.43
 
 
 def replacedBy(P, m, entries):

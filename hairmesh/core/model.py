@@ -296,6 +296,8 @@ class MeshItem(Item):
     srcCrowns: list[int] = field(default_factory=list)
     srcPatches: list[int] = field(default_factory=list)  # fork.16: source patches converted into this mesh
     srcStrands: list[int] = field(default_factory=list)  # fork.43: the Profile modifiers and flat lock curves converted into this mesh (core/strandmesh.py)
+    srcOrder: dict | None = None         # fork.41: how the sources were laid out in the mesh (conversion.sourceOrder); None: made before
+    away: list | None = None             # fork.41: Mat4.e, no translation: from the shape its curves give to where drags left it (edit._stray); None: on its curves
     symBaked: bool = False
     smoothN: bool = False                # 1.0.2: the app's smooth normals display (1321); kept
     token: str | None = None             # ours (3.7): names this data; rebuilt data gets a new one (never in the file)

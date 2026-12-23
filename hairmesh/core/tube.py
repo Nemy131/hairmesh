@@ -2427,4 +2427,6 @@ def _convertTube(P, it, bend=None, want_info=False, use=None, keep_src=False):
     if want_info:
         edge_of = [next((i for i, q in enumerate(keep) if all(a is b for a, b in zip(A[j], A[q]))), 0) for j in range(n)]
         info = {'fr': fr, 'edge_of': edge_of, 'nr': nr_used, 'surfs': surfs, 'cl': cl}
+    elif keep_src:                                                  # fork.43: the profile corner of each edge
+        info = {'corners': keep}
     return made, msg, info

@@ -405,7 +405,8 @@ def _item_from_dict(o, proj):
         return M.MeshItem(**c, data=data, pending=bool(o.get('pending')), srcSurfs=list(o.get('srcSurfs') or []), srcCrowns=list(o.get('srcCrowns') or []),
                           srcPatches=list(o.get('srcPatches') or []), symBaked=bool(o.get('symBaked')),  # fork.16
                           srcStrands=list(o.get('srcStrands') or []),  # fork.43
-                          smoothN=bool(o.get('smoothN')))
+                          smoothN=bool(o.get('smoothN')), srcOrder=_copy(o['srcOrder']) if o.get('srcOrder') else None,
+                          away=list(o['away']) if o.get('away') else None)   # fork.41
     return M.Item(**c)
 
 
@@ -605,6 +606,10 @@ def snapshot(proj, mesh_data=True):
                 o['srcPatches'] = list(it.srcPatches)
             if it.srcStrands:                                       # fork.43: likewise
                 o['srcStrands'] = list(it.srcStrands)
+            if it.srcOrder:                                         # fork.41: both omitted when unset, as srcPatches
+                o['srcOrder'] = _copy(it.srcOrder)
+            if it.away:
+                o['away'] = list(it.away)
             if it.smoothN:
                 o['smoothN'] = True                                 # 1.0.2 (1321)
         elif t == 'tube':
