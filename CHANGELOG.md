@@ -2,7 +2,7 @@
 
 ## 1.2.0+fork.43 (unofficial fork, github.com/Nemy131/hairmesh)
 
-These changes build on fork.41 and were checked only in Blender 5.3.0.
+These changes build on fork.42 and were checked only in Blender 5.3.0.
 
 - **Convert takes Profile strands and flat locks too, and keeps them.** Curves with a Profile modifier, flat locks,
   volume branches and extruded locks inside the ticked groups (and their unticked sub-groups) now go into the group's
@@ -26,6 +26,8 @@ These changes build on fork.41 and were checked only in Blender 5.3.0.
   has no mirror image. When another one took its place there, with as many vertices, Confirm (fork.41) kept the UV maps and
   weights of the mirrored half on the image of the wrong part. Now the mesh is made again. A symmetric mesh converted by an
   earlier version does not say which parts have an image: at the first Convert and Confirm it stays only if nothing moved.
+  The same goes for a wall tied to a lock of another group: when a mirrored edit makes its vertices run from its other end,
+  the mesh is made again. Before, the UV maps could stay upside down.
 - **Apply Symmetry** makes the mirror of a flat lock, a volume branch or an extruded lock a lock too. Before, the mirror
   was a plain curve, and Convert made nothing of it.
 - **Convert to Curves & Walls** by its own button works as before. A converted mesh made from the strand goes on with
@@ -35,7 +37,7 @@ These changes build on fork.41 and were checked only in Blender 5.3.0.
   keeps both. The button deletes that curve and what hangs on it.
 - **Confirm keeps the mesh there was** when everything that was to replace it has no face (all it was made from was
   deleted while pending). Before, an empty mesh replaced it.
-- Models without strands give the same meshes and files as fork.41, with two exceptions: a mesh under a Symmetry says in the
+- Models without strands give the same meshes and files as fork.42, with two exceptions: a mesh under a Symmetry says in the
   file which vertices have a mirror image, and Confirm keeps the mesh there was instead of an empty one (above).
 
 Known limitations:
@@ -53,11 +55,29 @@ Known limitations:
   walls.
 - A project without a head takes its center and size from the curves each time the file is opened, for walls too. When they
   differ from those of the session before, the first Convert after opening can make the mesh a little differently: a
-  strand's section turns, and in most cases the UV maps stay with their part; a flat lock, a wall and now and then a strand can face the other way, and then the mesh is
-  made again without the work on it. Later openings change nothing while the curves stay as they are. With a head this does
-  not happen.
+  strand's section turns, and in most cases the UV maps stay with their part; a flat lock, a wall and now and then a strand
+  can face the other way, and then the mesh is made again without the work on it. Later openings change nothing while the
+  curves stay as they are. With a head this does not happen.
 - With **Symmetry** and **Weld Seam**, a strand on the mirror plane that is thinner than the **Weld Distance** is flattened
   onto the plane, as it was after **Convert to Curves & Walls**. Lower the Weld Distance, or turn Weld Seam off.
+
+## 1.2.0+fork.42 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.41 and were checked only in Blender 5.3.0.
+
+- **Convert: pinched and vanishing strands.** On tight bends and very thin sections, Convert's welds could join a strand
+  to itself, leaving edges with three or more faces, or take most or all of its faces. Such a group is now built again
+  with smaller weld distances for those strands only. The new mesh is kept only when it is better: walls that were gone
+  are back, or there are fewer defects and no kind of them grew. All other meshes are the same as before.
+  - The next Convert of a group with such a strand can give another mesh than before, with other vertices and faces.
+  - Converting a group with such a strand takes longer, as it is built two to four times.
+
+Known limitations:
+
+- Edges where several locks meet under **Merge Shared Trunks** can still have three or more faces.
+- A thin strand that loses up to a quarter of its faces, often near its tip, is not built again.
+- Where very thin locks share a trunk, a mesh with much more of the strands back can lack a little that was there, or
+  have a few new faces with five or more sides.
 
 ## 1.2.0+fork.41 (unofficial fork, github.com/Nemy131/hairmesh)
 
