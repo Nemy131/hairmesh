@@ -160,7 +160,7 @@ def applyTogether(P, g):
     return mgs, '. '.join([symmetriesMessage(mgs), *([AT.noOtherSide(no_side)] if no_side else []), *tails])
 
 
-def crownLooseText(n, master=None, symmetric=False, both=False):
+def crownLooseText(n, master=None, symmetric=False, both=False, own=False):
     """ours (lot 1.4c): the toast's second sentence when `n` mirrored anchors of the copy came off a crown — anchors
     welded on a crown's connector whose mirrored point holds no anchor of it (a crown that is not symmetric, or a
     symmetric one whose connector got the roots after: a curve end welded on it adds an anchor on that side only, as in
@@ -170,10 +170,14 @@ def crownLooseText(n, master=None, symmetric=False, both=False):
     the other side a root that is not near a mirrored anchor stays loose). `symmetric`: the crowns are symmetric
     already — their Symmetric box is on, the way is Mirror Again alone. `both`: the roots that came off are on both
     sides — crownMakeSymmetric leaves the other side's own anchors where they are, so no side keeps them all on: they
-    are welded by hand, each dragged onto the lower connector (the Attach pie, or Weld over one of its anchors)"""
+    are welded by hand, each dragged onto the lower connector (the Attach pie, or Weld over one of its anchors).
+    `own` (fork.44): a crown they came off mirrors across a plane of its own (crowntool.ownPlane): no Mirror Again puts
+    anchors where this Apply mirrors to"""
     from .crowntool import SIDE_PIE
     them = 'them' if n != 1 else 'it'
     head = f'{n} mirrored root{"s" if n != 1 else ""} came off the crown (no anchor of it at the mirrored spot)'
+    if own:
+        return f"{head}. That crown has a mirror plane of its own, not the head's center: weld {them} by hand, dragging each one onto the lower connector"
     if both:
         return f"{head}. The group's roots are on both sides of the crown: weld {them} by hand, dragging each one onto the lower connector"
     if symmetric:
@@ -292,6 +296,7 @@ def _applyOne(P, g, later, pending, made=None):
                 if c is not None and id(c) not in copied for x in c.anchors}   # (a connector copied with the group — Apply on the crown's own group — is a plain curve of the copy: its anchors no roots on a crown)
     loose = {}                                                      # (ours, lot 1.4c: welded on a crown, no anchor of it at the mirrored point: its side in X)
     loose_sym = set()                                               # (whether each crown they came off is symmetric already)
+    loose_own = set()                                               # fork.44: (whether each crown they came off mirrors across a plane of its own)
     held = []                                                       # (ours, lot 1.4c: (the copy, the source) of every attached end, attached once every curve is copied)
 
     def outsideMirror(a):
@@ -317,8 +322,10 @@ def _applyOne(P, g, later, pending, made=None):
                 n = o
             else:
                 if a.id in on_crown:
+                    from .crowntool import ownPlane
                     loose[a.id] = a.pos.x - P.S.center.x
                     loose_sym.add(bool((on_crown[a.id].p.get('sym') or {}).get('on')))
+                    loose_own.add(ownPlane(on_crown[a.id]) is not None)
                 n = newAnchor(P, mirrorPt(P, a.pos, ax)); n.smooth = a.smooth; n.man = a.man
                 if a.sec is not None:
                     n.sec = a.sec                                   # 1.0.1 (9877)
@@ -430,7 +437,7 @@ def _applyOne(P, g, later, pending, made=None):
     sides = {1 if dx > 0 else -1 for dx in loose.values()}
     both = ax == 'x' and len(sides) == 2                            # (off on both sides: no Mirror Again keeps them all)
     master = sides.pop() if ax == 'x' and len(sides) == 1 else None    # (the crown mirrors across X only)
-    return mg, no_side, crownLooseText(len(loose), master, symmetric=loose_sym == {True}, both=both)
+    return mg, no_side, crownLooseText(len(loose), master, symmetric=loose_sym == {True}, both=both, own=True in loose_own)
 
 
 def _mirroredRib(P, cv, amap, outside, ax):

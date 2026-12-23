@@ -11,7 +11,8 @@
               toast), attachAnchor, checkAttach's candidates, connectToConnector / insertIntoConnector (a curve end
               becomes an anchor of the connector), detachFromConnector (Ctrl + click), slideStep (Ctrl + drag).
   Symmetry    crownMakeSymmetric (one half mirrored onto the other across X = S.center.x), crownSymSync (the frame's:
-              a moved anchor moves its pair, the middle ones stay on the plane).
+              a moved anchor moves its pair, the middle ones stay on the plane). fork.44: the plane goes with a crown
+              moved, turned or scaled as a whole (k.p.sym.plane, symPlane; without it X = S.center.x).
 
 The frame of the original runs crownSymSync and updateAttachments every frame (14804-14808); here frameSync runs the
 same steps at the end of every operator that changes the model (D4.8: session.save_project) and on every move of a
@@ -20,11 +21,11 @@ core.selection.Selection (S.sel / S.asel), changed in place. The crown's last sy
 the crown item (Crown.sym_last), never in the file."""
 import re
 
-from math import hypot
+from math import hypot, isfinite
 
 from . import curves as CM, edit
 from . import tubeanchor as TA
-from .crown import crownCurves, crownStep
+from .crown import crownCurves, crownStep, symOn
 from .geom import pointOnCurve, resample
 from .js import clamp, js_max, js_or
 from .model import Attachment
@@ -419,11 +420,223 @@ def slideStep(P, d, m, screen):
 
 # ---------------- symmetry ----------------
 
+ON_PLANE = 1e-9                                                     # (crownSymSync's own: a middle anchor nearer the plane than this is on it)
+
+
+def _unit(nx, ny, nz, d):
+    """fork.44: the plane n·p = d with a unit normal towards +X (so that Left (+X) stays the character's left), or, when
+    it has no X, with its largest component positive; None for a normal of no length"""
+    L = hypot(nx, ny, nz)
+    if not (isfinite(L) and L > 1e-9 and isfinite(d / L)):
+        return None
+    if abs(L - 1) > 1e-15:
+        nx /= L; ny /= L; nz /= L; d /= L
+    if (nx if abs(nx) > 1e-6 else max((nx, ny, nz), key=abs)) < 0:
+        nx = -nx; ny = -ny; nz = -nz; d = -d
+    return nx, ny, nz, d
+
+
+def ownPlane(k):
+    """fork.44: the mirror plane crown k keeps since it was moved, turned or scaled as a whole (k.p.sym.plane = [nx, ny,
+    nz, d]: n·p = d), or None: the head's center. A value that is no plane (a file's) counts as none"""
+    sy = k.p.get('sym')
+    v = sy.get('plane') if isinstance(sy, dict) else None
+    if (not isinstance(v, (list, tuple)) or len(v) != 4
+            or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= 1e300 for x in v)):
+        return None
+    return _unit(*map(float, v))
+
+
+def symPlane(P, k):
+    """fork.44: the mirror plane of crown k, (nx, ny, nz, d)"""
+    return ownPlane(k) or (1.0, 0.0, 0.0, P.S.center.x)
+
+
+def planeDist(plane, p):
+    nx, ny, nz, d = plane
+    return p.x - d if ny == nz == 0 else nx * p.x + ny * p.y + nz * p.z - d
+
+
+def mirrorIn(plane, p):
+    """point p across the plane (across X: the original's sum, bit for bit)"""
+    nx, ny, nz, d = plane
+    if ny == nz == 0:
+        return V3(2 * d - p.x, p.y, p.z)
+    return p.clone().addScaledVector(V3(nx, ny, nz), -2 * planeDist(plane, p))
+
+
+def flipIn(plane, v):
+    """a direction across the plane"""
+    nx, ny, nz, _d = plane
+    if ny == nz == 0:
+        return V3(-v.x, v.y, v.z)
+    return v.clone().addScaledVector(V3(nx, ny, nz), -2 * (nx * v.x + ny * v.y + nz * v.z))
+
+
+def _ontoPlane(plane, p):
+    nx, ny, nz, d = plane
+    if ny == nz == 0:
+        p.x = d
+    else:
+        p.addScaledVector(V3(nx, ny, nz), -planeDist(plane, p))
+
+
+def _setPlane(P, k, plane, first=None):
+    """fork.44: k.p.sym.plane — no key when it is the head's center again. `first`: a master anchor of a pair (the first
+    of the two, crownMakeSymmetric): the side it is on now is the master side the sheet names"""
+    sy = {key: v for key, v in k.p['sym'].items() if key != 'plane'}
+    # (no wider: in a slow move of the whole crown the middle anchors would go back to the center step after step)
+    if not (abs(plane[1]) <= 1e-9 and abs(plane[2]) <= 1e-9 and abs(plane[3] - P.S.center.x) <= P.S.scale * 1e-9):
+        sy['plane'] = [x + 0.0 for x in plane]                      # (no -0.0 in the file)
+    if first is not None and sy.get('master') in (1, -1):
+        sy['master'] = 1 if planeDist(plane, first) > 0 else -1
+    k.p = {**k.p, 'sym': sy}                                        # (a new dict: a snapshot keeps the one before)
+
+
+def _sameMove(X, Y):
+    """fork.44: the one move that takes the points X to Y — shift, turn or reflection, even scale — as a function of a
+    plane, or None: they did not move as one body, or lie along a line (the turn is not known). Points in one plane
+    are enough: the mirror plane is square to it or is it"""
+    if len(X) < 4:
+        return None
+    import numpy as np
+    X = np.array(X); Y = np.array(Y); far = np.abs([X, Y]).max()
+    if not far < 1e150:                                             # (not finite, or its square is not)
+        return None
+    move = np.linalg.norm(Y - X, axis=1).max(); c = X.mean(0); e = Y.mean(0); X -= c; Y -= e
+    U, S, Vt = np.linalg.svd(Y.T @ X)
+    if not S[1] > S[0] * 1e-10:
+        return None
+    R = U @ Vt; s = S.sum() / (X * X).sum()
+    size = min(np.linalg.norm(X, axis=1).max(), np.linalg.norm(Y, axis=1).max())
+    # (against the move too: one anchor dragged by less than a millionth of the crown is no move of the whole)
+    if np.linalg.norm(Y - s * X @ R.T, axis=1).max() > min(size * 1e-6, move * 1e-3) + far * 1e-13:
+        return None
+
+    def to(plane):
+        n = np.array(plane[:3]); p = R @ ((plane[3] - n @ c) * n) * s + e; m = R @ n
+        m[np.abs(m) < 1e-12] = 0.0; m /= np.linalg.norm(m)          # (a shift: the normal as it was)
+        return _unit(*map(float, m), float(m @ p))
+    return to
+
+
+def _misfit(plane, pairs, mids):
+    """how far the pairs [(point, point)] and the middle points are from being symmetric across the plane"""
+    return max([mirrorIn(plane, a).distanceTo(b) for a, b in pairs] + [abs(planeDist(plane, p)) for p in mids], default=0.0)
+
+
+def _pairPlane(P, plane, pairs, mids):
+    """fork.44: the plane halfway between the pairs, when every pair and middle point is symmetric across it and not
+    across `plane`; else None"""
+    off = _misfit(plane, pairs, mids)
+    vs = [b.clone().sub(a) for a, b in pairs]
+    if not vs or off <= ON_PLANE or not all(isfinite(x) for p in [*mids, *(p for pr in pairs for p in pr)] for x in p.toArray()):
+        return None
+    ref = max(vs, key=lambda v: v.lengthSq()); n = V3()
+    for v in vs:
+        n.addScaledVector(v, 1 if v.dot(ref) >= 0 else -1)
+    d = sum(n.dot(a) + n.dot(b) for a, b in pairs) / (2 * len(pairs))
+    new = _unit(n.x, n.y, n.z, d)
+    # (against `off` too: in a slow drag of some anchors the ones left behind are off any plane by about as much)
+    if new is None or _misfit(new, pairs, mids) > min(P.S.scale * 1e-4, off * 1e-3):
+        return None
+    return new
+
+
+def _settle(P, k, A, at):
+    """fork.44: the plane of crown k read again from where its anchors are (`at`: anchor id -> point), when its middle
+    ones are off it although nobody moved them: the head's center is another one (another head; a project without a
+    head, opened again)"""
+    sy = k.p['sym']; plane = symPlane(P, k)
+    mids = [at[i] for i in sy.get('mid') or [] if i in at and i in A and A[i].att is None]
+    if all(abs(planeDist(plane, p)) <= ON_PLANE for p in mids):
+        return
+    pairs = [(at[x], at[y]) for x, y in sy.get('pairs') or [] if x in at and y in at and x in A and y in A]
+    new = _pairPlane(P, plane, pairs, mids)
+    if new is not None:
+        _setPlane(P, k, new, pairs[0][0])
+
+
+def _carryPlane(P, k, A, last, loose):
+    """fork.44: a crown moved as a whole since the last sync (`last`) takes its mirror plane along — before, its middle
+    anchors went back to the head's center, and the ends attached to the parting line came off. Moved as one body
+    (_sameMove), or, scaled along one axis, still symmetric across another plane. An edit of some anchors moves no plane.
+    What is no part of the crown now does not count when it stayed (the crown item selected, not its group): a curve
+    detached from it, a lock in its group. Nor does, for _pairPlane, an anchor without a pair to compare: with every
+    other one dragged, the plane goes along though the added curve's anchor, or the one whose mirror is on a detached
+    curve, was left out of the selection"""
+    sy = k.p['sym']; plane = symPlane(P, k)
+    pairs = [(x, y) for x, y in sy.get('pairs') or [] if x in A and y in A and x in last and y in last]
+    mids = [i for i in sy.get('mid') or [] if i in A and i in last and A[i].att is None]
+    body = [i for i in dict.fromkeys([*(i for pr in pairs for i in pr), *mids, *(a.id for a in loose if a.id in last)]) if A[i].att is None]
+    went = {i for i in {*body, *(i for pr in pairs for i in pr)} if not last[i].equals(A[i].pos)}
+
+    def rests(pairs, mids):                                         # (nothing moved, or along the plane)
+        return (went.isdisjoint([*mids, *(i for pr in pairs for i in pr)])
+                or _misfit(plane, [(A[x].pos, A[y].pos) for x, y in pairs], [A[i].pos for i in mids]) <= ON_PLANE)
+
+    def asOne(ids):
+        to = _sameMove([last[i].toArray() for i in ids], [A[i].pos.toArray() for i in ids])
+        return to(plane) if to is not None else None
+
+    if rests(pairs, mids):
+        return
+    tries = [(pairs, mids)]; new = asOne(body)
+    here = {a.id for c in (P.items.get(k.low), P.items.get(k.part)) if c is not None for a in c.anchors}
+    if new is None and any(i in here and i in went for i in body):  # (neither connector moved: not the crown)
+        here |= {a.id for r in crownCurves(P, k) for a in r['c'].anchors}
+        if not here.issuperset(body):
+            pairs = [pr for pr in pairs if here.issuperset(pr)]; mids = [i for i in mids if i in here]
+            if rests(pairs, mids):
+                return
+            tries.append((pairs, mids)); new = asOne([i for i in body if i in here])
+    if new is None:                                                 # (last: halfway between the pairs is less exact than the move)
+        for pairs, mids in tries:
+            if not went.isdisjoint(mids) or all(x in went and y in went for x, y in pairs):
+                new = _pairPlane(P, plane, [(A[x].pos, A[y].pos) for x, y in pairs], [A[i].pos for i in mids])
+                if new is not None:
+                    break
+    if new is None or (all(abs(x - y) <= 1e-9 for x, y in zip(new[:3], plane[:3]))
+                       and all(abs(planeDist(new, A[i].pos) - planeDist(plane, A[i].pos)) <= ON_PLANE for i in [*mids, *(x for x, _y in pairs)])):
+        return
+    _setPlane(P, k, new, A[pairs[0][0]].pos if pairs else None)
+
+
+def keepMiddle(P, k):
+    """fork.44: a crown brought in from another project (Migrate Hair), symmetric across that one's center: the plane its
+    middle anchors came in on is its own when this project's center is another"""
+    if not symOn(k) or ownPlane(k) is not None:
+        return
+    xs = [P.anchors[i].pos.x for i in k.p['sym'].get('mid') or [] if i in P.anchors and P.anchors[i].att is None]
+    if xs and max(xs) - min(xs) <= ON_PLANE:
+        _setPlane(P, k, (1.0, 0.0, 0.0, xs[0]))
+
+
+def _carryTips(P, pulled):
+    """fork.44: before the middle anchors `pulled` go back to the plane: an end moved together with the connector it is
+    held on, and still on it there, stays attached where it is along it (part of a crown moved: its parting line and
+    some curves)"""
+    from .attach import _onCurve, tol
+    ids = {id(a) for a in pulled}
+    hosts = {c.id: c for c in P.curves() if any(id(a) in ids for a in c.anchors)}
+    for a in P.anchors.values():
+        h = hosts.get(a.att.c) if a.att is not None else None
+        if h is None or a.attPos is None or a.pos.distanceToSquared(a.attPos) <= 1e-14:
+            continue
+        if h.dirty or len(h.samples) < 2:
+            CM.rebuildCurve(P, h)
+        t, q = _onCurve(h, a.pos)
+        if q is not None and q.distanceTo(a.pos) <= tol(P):
+            a.att.t = t; a.attPos = a.pos.clone()
+
+
 def crownMakeSymmetric(P, sel, k, master, silent=False):
     """port of crownMakeSymmetric (hair-modeler.clean.html:11336): the master half (1: the character's left, +X; -1: its
     right) copied onto the other across X = S.center.x — the lower connector's anchors there and the crown curves there
     replaced by mirrored copies (lock curves attached on that side stay: their anchors go onto the new connector), the
-    parting line and the anchors near the plane onto it. Returns the toast (None when silent)."""
+    parting line and the anchors near the plane onto it. Returns the toast (None when silent). fork.44: across the
+    crown's own plane when it has one (ownPlane) — with the symmetry off, as long as the parting line is still on it —
+    and across the head's center when that plane is all but there (a crown put back by hand, or scaled where it is)."""
     part = P.items.get(k.part); low = P.items.get(k.low)
     if not part or not low:
         return None
@@ -431,15 +644,18 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
         if c.dirty or len(c.samples) < 2:
             CM.rebuildCurve(P, c)
     S = P.S
-    cx = S.center.x; tol = js_max(js_or(low.arc[len(low.arc) - 1] if low.arc else None, S.scale) * 0.01, 1e-6)
+    size = js_or(low.arc[len(low.arc) - 1] if low.arc else None, S.scale)
+    plane = symPlane(P, k); tol = js_max(size * 0.01, 1e-6); home = (1.0, 0.0, 0.0, S.center.x)
+    if (not symOn(k) and any(abs(planeDist(plane, a.pos)) >= tol for a in part.anchors)
+            or all(abs(planeDist(plane, a.pos) - planeDist(home, a.pos)) <= size * 1e-3 for a in [*part.anchors, *low.anchors])):
+        plane = home                                                # fork.44: moved since the symmetry went off, or its plane is the head's center but for a hair
 
     def side(a):
-        dx = a.pos.x - cx
+        dx = planeDist(plane, a.pos)
         return 0 if abs(dx) < tol else (1 if dx > 0 else -1)      # (Math.sign)
 
     def mir(p):
-        q = p.clone(); q.x = 2 * cx - q.x
-        return q
+        return mirrorIn(plane, p)
     rads = crownCurves(P, k); crownIds = {r['c'].id for r in rads}
 
     def lowEnd(r):
@@ -456,7 +672,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
 
     def toMid(a):
         if a.att is None:
-            a.pos.x = cx
+            _ontoPlane(plane, a.pos)
         if a.id not in mid:
             mid.append(a.id)
     TA.bake(P, low)                                                 # fork.32: the lower connector loses the replaced side
@@ -494,7 +710,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
     from .model import HandleOverride
 
     def flipV(v):
-        return V3(-v.x, v.y, v.z) if v is not None else None
+        return flipIn(plane, v) if v is not None else None
     for r in rads:
         s = side(lowEnd(r))
         if s == -master:
@@ -532,6 +748,7 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
         if c.parent == k.parent:
             c.dirty = True
     k.p = {**k.p, 'sym': {'on': True, 'master': master, 'pairs': pairs, 'mid': mid}}; k.sym_last = None
+    _setPlane(P, k, plane)                                          # fork.44
     from .patches import fixPatches                                 # fork.14: drop patches broken by rebuilt connector / crown curves
     fixPatches(P)
     P.gen += 1
@@ -542,8 +759,10 @@ def crownMakeSymmetric(P, sel, k, master, silent=False):
 
 
 def crownSymOff(P, k):
-    """the Symmetric checkbox unticked (7828): k.p.sym = null. Returns the toast."""
-    k.p = {**k.p, 'sym': None}
+    """the Symmetric checkbox unticked (7828): k.p.sym = null. Returns the toast. fork.44: a plane of its own stays, for
+    Symmetric to use again"""
+    own = ownPlane(k)
+    k.p = {**k.p, 'sym': {'on': False, 'plane': list(own)} if own else None}
     return SYM_OFF
 
 
@@ -645,9 +864,10 @@ def symDeletePartnerCurves(P, ids):
 
 def _unpaired(P, k, sy):
     """the anchors of crown k's curves that have no pair and are not in the middle (ours, lot 1.1.2: a crown curve
-    added after the crown was made symmetric); attached ones follow their connector"""
+    added after the crown was made symmetric); attached ones follow their connector. fork.44: a pair with an anchor on
+    a connector only (its crown curve detached or deleted) is a pair still, as crownSymSync takes it"""
     mine = [a for c in P.curves() if c.parent == k.parent and c.id not in (k.low, k.part) for a in c.anchors]
-    here = {a.id for a in mine}
+    here = {a.id for a in mine} | {a.id for c in (P.items.get(k.low), P.items.get(k.part)) if c is not None for a in c.anchors}
     paired = {i for pr in sy.get('pairs') or [] if all(j in here for j in pr) for i in pr} | set(sy.get('mid') or [])   # (a pair whose other anchor's curve was deleted pairs nothing)
     return [a for a in mine if a.id not in paired and a.att is None]
 
@@ -656,13 +876,15 @@ def crownSymSync(P, said=None):
     """port of crownSymSync (hair-modeler.clean.html:11389): symmetric crowns — an anchor moved on either side since the
     last sync moves its pair, the middle ones stay on the plane. The first sync of a crown (after it was made, mirrored
     or read) only records. Returns the anchors it moved. Ours (lot 1.1.2, item 3): an anchor with no pair that moved
-    puts NO_MIRROR in `said` (a list), once per anchor until the crown is mirrored again."""
-    out = []
+    puts NO_MIRROR in `said` (a list), once per anchor until the crown is mirrored again. fork.44: a crown moved as a
+    whole takes its plane along first (_carryPlane); a middle anchor two crowns share (a weld) stays on the first one's
+    plane — pulled by both, it slid between their planes sync after sync."""
+    out = []; taken = set()
     for k in P.crowns():
         sy = k.p.get('sym')
         if not sy or not sy.get('on'):
             continue
-        cx = P.S.center.x; A = {}; moved = []
+        A = {}; moved = []
         for c in P.curves():
             if c.parent == k.parent or c.id == k.low or c.id == k.part:
                 for a in c.anchors:
@@ -672,12 +894,16 @@ def crownSymSync(P, said=None):
             k.sym_last = {}; k.sym_said = set()
         last = k.sym_last
         warned = k.sym_said if k.sym_said is not None else set()
-        for a in _unpaired(P, k, sy):
+        loose = _unpaired(P, k, sy)
+        _settle(P, k, A, {i: a.pos for i, a in A.items()} if fresh else last)   # fork.44
+        _carryPlane(P, k, A, last, loose)
+        plane = symPlane(P, k)
+        for a in loose:
             p = last.get(a.id)
             if not fresh and p is not None and not p.equals(a.pos) and a.id not in warned and said is not None:
                 warned.add(a.id); said.append(NO_MIRROR)                # (said to no one, it is still to say)
             last[a.id] = a.pos.clone()
-        k.sym_said = warned
+        k.sym_said = warned; both = set()
         for ia, ib in sy.get('pairs') or []:
             a = A.get(ia); b = A.get(ib)
             if a is None or b is None:
@@ -685,14 +911,18 @@ def crownSymSync(P, said=None):
             if not fresh and ia in last and ib in last:            # (a pair not recorded yet — its curve came back with an undo — records only: the original would throw in its frame)
                 am = not last[ia].equals(a.pos); bm = not last[ib].equals(b.pos)
                 if am and not bm:
-                    b.pos.set(2 * cx - a.pos.x, a.pos.y, a.pos.z); moved.append(b)
+                    b.pos.copy(mirrorIn(plane, a.pos)); moved.append(b)
                 elif bm and not am:
-                    a.pos.set(2 * cx - b.pos.x, b.pos.y, b.pos.z); moved.append(a)
-            last[ia] = a.pos.clone(); last[ib] = b.pos.clone()
-        for i in sy.get('mid') or []:
-            a = A.get(i)
-            if a is not None and a.att is None and abs(a.pos.x - cx) > 1e-9:
-                a.pos.x = cx; moved.append(a)
+                    a.pos.copy(mirrorIn(plane, b.pos)); moved.append(a)
+            last[ia] = a.pos.clone(); last[ib] = b.pos.clone(); both |= {ia, ib}
+        mids = [A[i] for i in sy.get('mid') or [] if i in A]
+        off = [a for a in mids if a.att is None and a.id not in taken and abs(planeDist(plane, a.pos)) > ON_PLANE]
+        taken |= {a.id for a in mids}
+        if off:
+            _carryTips(P, off)                                      # fork.44
+        for a in off:
+            _ontoPlane(plane, a.pos); moved.append(a)
+        last.update((a.id, a.pos.clone()) for a in mids if a.id not in both)   # fork.44 (one in a pair too: as the pair left it, before the pull — its pair follows next time, as before)
         if moved:
             CM.markAnchorsDirty(P, moved)
         out.extend(moved)
@@ -703,7 +933,8 @@ def syncSnapshot(P):
     """(ours, 4.3: the Esc of a Blender drag puts back what frameSync moved while it ran) the position and attachment of
     every anchor attached or on a crown's curves and connectors, and every crown's last synced positions; None when
     there is nothing a frame step could move. Fork: the attached end's attSig too — an end that came off in the drag
-    (attSig None) and was put back would otherwise not read its fraction again on the next edit of its curve"""
+    (attSig None) and was put back would otherwise not read its fraction again on the next edit of its curve; and the
+    crowns' symmetry, whose plane goes with a crown moved as a whole (fork.44)"""
     crowns = P.crowns()
     if not crowns and not any(a.att is not None for a in P.anchors.values()):
         return None
@@ -713,7 +944,7 @@ def syncSnapshot(P):
         for a in c.anchors:
             if (mine or a.att is not None) and id(a) not in keep:
                 keep[id(a)] = (a, a.pos.clone(), a.att.copy() if a.att is not None else None, a.attPos.clone() if a.attPos is not None else None, a.attSig)
-    return list(keep.values()), [(k, dict(k.sym_last) if k.sym_last is not None else None, set(k.sym_said) if k.sym_said is not None else None) for k in crowns]
+    return list(keep.values()), [(k, dict(k.sym_last) if k.sym_last is not None else None, set(k.sym_said) if k.sym_said is not None else None, k.p.get('sym')) for k in crowns]
 
 
 def syncRestore(P, snap):
@@ -724,9 +955,11 @@ def syncRestore(P, snap):
     for a, pos, att, attPos, sig in anchors:
         a.pos.copy(pos); a.att = att.copy() if att is not None else None; a.attPos = attPos.clone() if attPos is not None else None
         a.attSig = sig                                              # (an immutable tuple, attach._pass)
-    for k, last, said in syms:
+    for k, last, said, sym in syms:
         k.sym_last = dict(last) if last is not None else None
         k.sym_said = set(said) if said is not None else None            # (lot 1.1.2: the notice said in the drag put back, said again on the next)
+        if k.p.get('sym') is not sym:
+            k.p = {**k.p, 'sym': sym}                               # fork.44
     if anchors:
         CM.markAnchorsDirty(P, [a for a, *_r in anchors])
 
@@ -739,7 +972,8 @@ def recordSym(P):
         if not sy or not sy.get('on'):
             continue
         A = {a.id: a for c in P.curves() if c.parent == k.parent or c.id in (k.low, k.part) for a in c.anchors}
-        k.sym_last = {i: A[i].pos.clone() for pr in sy.get('pairs') or [] for i in pr if i in A}
+        _settle(P, k, A, {i: a.pos for i, a in A.items()})          # fork.44
+        k.sym_last = {i: A[i].pos.clone() for i in [*(i for pr in sy.get('pairs') or [] for i in pr), *(sy.get('mid') or [])] if i in A}
         k.sym_last.update((a.id, a.pos.clone()) for a in _unpaired(P, k, sy))   # (lot 1.1.2: the anchors with no pair too)
 
 

@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.2.0+fork.44 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.43 and were checked only in Blender 5.3.0.
+
+- **A symmetric crown stays connected when you move, turn or scale it.** Moving its group sideways, or turning it about
+  any axis but the one across the head, pulled the middle of the crown back to the head's center while the rest went
+  along. The ends of the crown curves then came off the connectors, and Convert lost faces. Now the crown moves as one
+  piece, and its mirror plane goes with it.
+  - Afterwards the two sides still follow each other: moving an anchor or a handle, deleting, and **Mirror Again** all
+    work across the crown's own plane. The crown sheet says when a crown has one.
+  - Back in its first place, the crown mirrors across the head's center again. Put back by hand it is seldom there
+    exactly: **Mirror Again**, or **Symmetric** turned off and on, then takes the head's center when the crown's own
+    plane is no farther from it than 0.1% of the lower connector's length, measured at the anchors of the parting line
+    and the lower connector.
+  - It works with the crown item selected as well as its group, also when a crown curve was detached before or the
+    group holds other locks.
+  - Undo, Esc and saving keep the plane. A copy (**Shift+D**) of a crown has no symmetry, as before.
+  - Dragging only some of a crown's anchors works as before: the middle ones stay on the plane. When the parting line
+    and curves that end on it are dragged together, those ends stay attached too. The exception: anchors that have no
+    pair to compare with (those of a curve added on one side, or of the curve whose mirror was detached) do not count
+    as left out. When all the others are dragged, the crown moves as a whole and takes its plane along.
+  - When a crown curve was detached from the lower connector, or deleted, the anchor it leaves there still follows its
+    pair, the root of the mirror curve, and the other way round. Before, it stayed behind with a notice that the curve
+    has no mirror. Anchors that really have no pair stay where they are, with that notice, as before.
+  - When two symmetric crowns share a middle anchor (their parting lines welded together, then **Mirror Again**), that
+    anchor stays on the plane of the crown that was made first.
+  - **Symmetry Off** keeps the crown's own plane. Turned on again, the crown mirrors across it, or across the head's
+    center when it was moved off that plane in between.
+- **Another center.** When the head is replaced, or a project without a head is opened again and its center comes out
+  elsewhere, a symmetric crown stays as it is, on its own plane. Before, the first edit pulled its middle to the new
+  center.
+- **Migrate Hair keeps a crown symmetric.** The crown came in with the pairs and middle anchors of the file it was in, by
+  their old numbers: editing one side did not move the other, and an anchor that happened to have one of those numbers
+  could be pulled onto the mirror plane. Now they come in under the new numbers, and the crown's own plane with them.
+
+Known limitations:
+
+- The original app and earlier versions do not know a crown's own plane. When a file with a moved or turned symmetric
+  crown is edited there, the middle of the crown goes back to the head's center, as before.
+- A crown that was turned and is then scaled along one axis only is no longer symmetric. Its curves stay attached, but its
+  middle is pulled onto the mirror plane it had, so the shape changes around the parting line. Scale before you turn it,
+  scale all axes together, or turn the crown's symmetry off first.
+- Of two symmetric crowns that share a middle anchor, move the one made later together with the first: moved alone out
+  of its plane, its middle goes back to the plane it had, and its shape changes around the parting line. The ends stay
+  attached, so no notice says so.
+- A crown that an earlier version already pulled apart is not put together again. Undo there, or attach the ends again.
+
 ## 1.2.0+fork.43 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.42 and were checked only in Blender 5.3.0.
