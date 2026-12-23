@@ -710,7 +710,7 @@ class _Transform:
             self._drop(context, P)
             live.update(context, root, commit=False)
             return {'CANCELLED'}
-        baked = edit.bakeMeshes(P, st, M) if st.meshes else []    # (the release, 4646)
+        baked = edit.bakeMeshes(P, st, M)                           # (the release, 4646)
         if self.mode == 'rotate':
             edit.rotateOwnAxes(P, st, r[1])
         if self.mode == 'translate':

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fork (Nemy131/hairmesh) 1.2.0+fork.41: Convert and Confirm again keep what the user put on the mesh objects
-# (meshes.adopt, meshes._keep). Needs bpy, no window. Blender 5.3.0 only, with a temporary BLENDER_USER_RESOURCES:
+# (meshes.adopt, meshes._keep), and a drag moves them as they are (meshes.dragged). Needs bpy, no window. Blender 5.3.0 only, with a temporary BLENDER_USER_RESOURCES:
 #   "<Blender 5.3>/blender.exe" -b --factory-startup --python-exit-code 1 --python tests/test_convert_keep_mesh.py
 import sys
 sys.dont_write_bytecode = True
@@ -398,8 +398,8 @@ def test_follow():
                 turn = Matrix.Rotation(1.1, 3, (0.6, -0.8, 0.0)) * size
             elif name == 'the curves turned':
                 turn = Matrix.Rotation(-0.7, 3, 'Z')
-            elif name == 'scaled on one axis' and depth:
-                turn = Matrix.Diagonal((1.0, 2.5, 1.0))             # (a flat one: what it does across the mesh is unknown, the offsets stay)
+            elif name == 'scaled on one axis':
+                turn = Matrix.Diagonal((1.0, 2.5, 1.0))
             followed(tag, 'A', w, k, turn)
 
 
@@ -665,10 +665,674 @@ def test_transform():
         bm = bmesh.new(); bm.from_mesh(ob.data); bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
         bmesh.ops.delete(bm, geom=[bm.faces[0] if context == 'FACES_ONLY' else bm.verts[0]], context=context)
         bm.to_mesh(ob.data); bm.free()
+        saw, w, (co, fs) = shown(ob), work(ob), geometry(ob.data)
         move()
         ob = obj('A')
-        check(f'transform, {what} deleted before: made again, without the keys', keys(ob) is None and geometry(ob.data) == expected('A')
-              and np.abs(shown(ob) - np.array(expected('A')[0])).max() < 1e-6)
+        check(f'transform, {what} deleted before: it moves as it is', not diff(w, work(ob)) and geometry(ob.data)[1] == fs != expected('A')[1]
+              and np.abs(np.array(geometry(ob.data)[0]) - co - (0.5, 0, 0)).max() < 1e-6 and np.abs(shown(ob) - saw - (0.5, 0, 0)).max() < 1e-5)
+
+
+def pick(ids):
+    S = m('blender.select')
+    S.store(bpy.context.scene.hairmesh, S.Selection(list(ids), []))
+
+
+def run(op, ids=None, **how):
+    """an operator of the add-on on the selection `ids`, as a tool or a script runs it"""
+    if ids is not None:
+        pick(ids)
+    assert getattr(bpy.ops.hairmesh, op)(**how) == {'FINISHED'}, (op, how)
+
+
+def group_id(name):
+    return next(i.id for i in state()[1].items.values() if i.type == 'group' and i.name == name)
+
+
+def item(group):
+    """the confirmed mesh item of a group: to drag the mesh alone"""
+    return [obj(group)['hairmesh_id']]
+
+
+def model(group='A'):
+    """the coordinates the item says, with nothing of the object"""
+    _root, P = state()
+    return np.array([m('blender.coords').to_blender(p) for p in P.items[obj(group)['hairmesh_id']].data.pos], np.float32).astype(np.float64)
+
+
+def current(ob):
+    ks = ob.data.shape_keys
+    return np.array([d.co[:] for d in (ks.reference_key.data if ks else ob.data.vertices)], np.float64)
+
+
+def one_wall(depth=0.4, keyed=True):
+    """scene() with the wall of A bent (`depth`; 0: flat); a key 'Wave' whose offsets have every direction"""
+    scene()
+    bend('A', lambda x, y, z: (x, y, depth and z + depth * (y - 1) ** 2 * (1 + x)))
+    again()
+    ob = obj('A')
+    if keyed:
+        ob.shape_key_add(name='Basis'); k = ob.shape_key_add(name='Wave')
+        for i, d in enumerate(k.data):
+            d.co.x += 0.1; d.co.y += 0.03; d.co.z += 0.05 * (i % 3)
+    return ob
+
+
+def by_hand(ob, dz):
+    """vertex 0 of the Basis moved in Edit Mode, as a user does"""
+    ob.active_shape_key_index = 0
+    edit_mode(ob)
+    bm = bmesh.from_edit_mesh(ob.data); bm.verts.ensure_lookup_table(); bm.verts[0].co.z += dz
+    bmesh.update_edit_mesh(ob.data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def subdivide(ob):
+    """a cut through every face, and a face deleted"""
+    edit_mode(ob)
+    bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.subdivide()
+    bm = bmesh.from_edit_mesh(ob.data); bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.faces[0]], context='FACES_ONLY')
+    bmesh.update_edit_mesh(ob.data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def spin(degrees):
+    """a turn about Z: (the operator, its settings, the matrix)"""
+    return 'rotate_anchors', {'axis': 'Z', 'value': degrees}, np.array(Matrix.Rotation(np.radians(degrees), 3, 'Z'))
+
+
+def size(x, y, z):
+    """scale factors along the axes of the project (Y up)"""
+    return 'scale_anchors', {'scale': (x, y, z)}, np.diag((x, z, y)).astype(float)
+
+
+def by_gizmo(op, how):
+    """the same drag with the gizmo, which also runs in Edit Mode"""
+    if op == 'rotate_anchors':
+        return {'mode': 'ROTATE', 'axis': how['axis'], 'angle': np.radians(how['value'])}
+    return {'mode': 'TRANSLATE' if op == 'grab_anchors' else 'SCALE', **how}
+
+
+def keys_are(name, want, tol=2e-5):
+    ob = obj('A')
+    now = offsets(ob)['Wave'] if ob.data.shape_keys else None
+    err = np.abs(now - want).max() if now is not None and now.shape == want.shape else None
+    return check(name, err is not None and err < tol, f'error {err}')
+
+
+def shows_model(name):
+    ob = obj('A')
+    _root, P = state()
+    return check(name, geometry(ob.data) == expected('A') and np.array_equal(current(ob), model())
+                 and ob['hairmesh_token'] == P.items[ob['hairmesh_id']].token)
+
+
+def walls(xs, z=lambda y: 0.2 * y):
+    """one group 'A' with a loose wall at each x, converted and confirmed: [(wall, its curves)]"""
+    bpy.ops.wm.read_homefile(use_empty=True)
+    edit, G = m('core.edit'), m('core.groups')
+    P = edit.new_project()
+    P.settings.step = 0.5
+    g = G.createGroup(P, None, 'A')
+    if g.id not in P.settings.convChecked:
+        P.settings.convChecked.append(g.id)
+    ids = [wall(P, g.id, x, z) for x in xs]
+    root, _stats = m('blender.scene_build').build_project(bpy.context, P, import_head=False, curve_objects=False)
+    bpy.context.view_layer.objects.active = root
+    m('blender.live').update(bpy.context, root)
+    again()
+    return ids
+
+
+def ring(segs):
+    """as walls(): a closed lock of as many walls, each with its Width Segments"""
+    bpy.ops.wm.read_homefile(use_empty=True)
+    edit, G, V3 = m('core.edit'), m('core.groups'), m('core.vec3').V3
+    P = edit.new_project()
+    P.settings.step = 0.5
+    g = G.createGroup(P, None, 'A')
+    P.settings.convChecked[:] = [g.id]
+    cs = []
+    for t in np.arange(len(segs)) * 2 * np.pi / len(segs):
+        c = edit.makeCurve(P, g.id)
+        c.anchors = [edit.newAnchor(P, V3(float(np.cos(t)), y, float(np.sin(t)))) for y in (0.0, 1.0, 2.0)]
+        c.dirty = True
+        cs.append(c)
+    ids = []
+    for i, n in enumerate(segs):
+        s = m('core.walls').makeSurface(P, cs[i], cs[(i + 1) % len(cs)])
+        s.p['segs'] = n
+        ids.append((s.id, [s.a, s.b]))
+    root, _stats = m('blender.scene_build').build_project(bpy.context, P, import_head=False, curve_objects=False)
+    bpy.context.view_layer.objects.active = root
+    m('blender.live').update(bpy.context, root)
+    again()
+    return ids
+
+
+def wall(P, gid, x, z=lambda y: 0.2 * y):
+    edit, V3 = m('core.edit'), m('core.vec3').V3
+    cs = []
+    for dx in (0.0, 0.6):
+        c = edit.makeCurve(P, gid)
+        c.anchors = [edit.newAnchor(P, V3(x + dx, y, z(y))) for y in (0.0, 1.0, 2.0)]
+        c.dirty = True
+        cs.append(c)
+    return m('core.walls').makeSurface(P, *cs).id, [c.id for c in cs]
+
+
+def arch(y):
+    return 0.4 * (y - 1) ** 2
+
+
+def map_place(ob):
+    """a UV map and weights that say where each vertex is"""
+    uv = ob.data.uv_layers.new(name='Place')
+    vs = ob.data.vertices
+    for d, l in zip(uv.data, ob.data.loops):
+        d.uv = (vs[l.vertex_index].co.x / 10 + 0.5, vs[l.vertex_index].co.z / 4)
+    vg = ob.vertex_groups.new(name='Place')
+    for v in vs:
+        vg.add([v.index], v.co.x / 10 + 0.5, 'REPLACE')
+
+
+def grab(anchor, d):
+    """one anchor moved with G"""
+    S = m('blender.select')
+    S.store(bpy.context.scene.hairmesh, S.Selection([], [anchor]))
+    assert bpy.ops.hairmesh.grab_anchors(delta=d) == {'FINISHED'}
+
+
+def grab_curve(curve, i, d):
+    """anchor `i` of a curve (an id, or which of group A's) moved with G"""
+    _root, P, cs = curves_of('A')
+    grab((cs[curve] if curve < len(cs) else P.items[curve]).anchors[i].id, d)
+
+
+def misplaced(dx=0.0, dz=0.0):
+    """how far what map_place put is from where it belongs, on a mesh moved by dx, dz since; None: made again"""
+    ob = obj('A')
+    if not ob.data.uv_layers:
+        return None
+    vs = ob.data.vertices
+    return max([abs(a - b) for d, l in zip(ob.data.uv_layers['Place'].data, ob.data.loops)
+                for a, b in zip(d.uv, ((vs[l.vertex_index].co.x - dx) / 10 + 0.5, (vs[l.vertex_index].co.z - dz) / 4))]
+               + [abs(v.groups[0].weight - (v.co.x - dx) / 10 - 0.5) for v in vs])
+
+
+def in_place(name, **moved):
+    off = misplaced(**moved)
+    return check(name, off is not None and off < 1e-5, f'{off}')
+
+
+def sources():
+    return list(state()[1].items[obj('A')['hairmesh_id']].srcSurfs)
+
+
+def test_other_part():
+    """K1: as many vertices and the same faces, but of another wall, or of the other end of it: made again"""
+    walls((-3.0, 0.0, 3.0)); map_place(obj('A')); again()
+    in_place('other part: nothing changed, kept')
+    ids = walls((-3.0, 0.0, 3.0)); map_place(obj('A'))
+    was, co = sources(), sorted(geometry(obj('A').data)[0])
+    pick([ids[2][0]])
+    moved = [bpy.ops.hairmesh.outliner_move(up=True) for _ in range(3)]
+    again()
+    check('other part: a wall moved up in the Outliner', {'FINISHED'} in moved and sources() != was and sorted(sources()) == sorted(was)
+          and sorted(geometry(obj('A').data)[0]) == co and misplaced() is None, f'{was} -> {sources()}, {misplaced()}')
+    ids = walls((-3.0, 0.0, 3.0)); map_place(obj('A')); n = len(obj('A').data.vertices)
+    run('delete_selected', [ids[0][0], *ids[0][1]])
+    root, P = state()
+    wall(P, group_id('A'), 1.5)
+    commit(root, P); again()
+    check('other part: a wall deleted, another drawn', len(obj('A').data.vertices) == n and misplaced() is None, f'{misplaced()}')
+    ids = walls((0.0,), arch); map_place(obj('A')); co, fs = geometry(obj('A').data)
+    run('reverse_curves', ids[0][1])
+    again()
+    now = geometry(obj('A').data)
+    check('other part: the curves of a symmetric wall reversed', np.abs(np.array(sorted(now[0])) - sorted(co)).max() < 1e-4 and now[1] == fs
+          and misplaced() is None, f'{misplaced()}')
+    for name, op, how in (('moved', 'grab_anchors', {'delta': (0.7, 0.0, 0.3)}), ('turned', 'rotate_anchors', {'axis': 'Z', 'value': 30.0})):
+        ids = walls((0.0,), arch); map_place(obj('A'))
+        run(op, item('A'), **how)
+        run('reverse_curves', ids[0][1]); again()
+        check(f'other part: reversed after the mesh alone was {name}', misplaced() is None, f'{misplaced()}')
+
+
+def test_laid_out():
+    """the same walls, their vertices in another order: a Container, a curve reversed. Seen also when a curve was edited
+    since, which hides it from any look at the shapes"""
+    for which in ('A', 'S'):
+        for edited in (False, True):
+            bpy.ops.wm.read_homefile(use_empty=True)
+            edit, G = m('core.edit'), m('core.groups')
+            P = edit.new_project()
+            P.settings.step = 0.5
+            g = G.createGroup(P, None, 'A')
+            first = wall(P, g.id, -3.0)
+            sub = G.createGroup(P, g.id, 'S')
+            wall(P, sub.id, 0.0); wall(P, g.id, 3.0)
+            P.settings.convChecked[:] = [g.id]
+            gid = {'A': g.id, 'S': sub.id}[which]
+            root, _stats = m('blender.scene_build').build_project(bpy.context, P, import_head=False, curve_objects=False)
+            bpy.context.view_layer.objects.active = root
+            m('blender.live').update(bpy.context, root)
+            again()
+            map_place(obj('A')); was, n = sources(), len(obj('A').data.vertices)
+            pick([gid]); bpy.context.scene.hairmesh.group_container = True
+            if edited:
+                grab(state()[1].items[first[1][0]].anchors[2].id, (0.02, 0.0, 0.0))
+            again()
+            check(f'laid out: Container on {which}{", a curve edited" if edited else ""}, made again',
+                  sources() == was and len(obj('A').data.vertices) == n and misplaced() is None, f'{misplaced()}')
+            map_place(obj('A')); again()
+            in_place(f'laid out: Container on {which}{", a curve edited" if edited else ""}, converted once more')
+    for name, z in (('arch', arch), ('leaning arch', lambda y: arch(y) + 0.2 * y), ('flat', lambda y: 0.0)):
+        for d in (0.0, 0.02, 0.3):
+            ids = walls((0.0,), z); map_place(obj('A'))
+            run('reverse_curves', ids[0][1])
+            if d:
+                grab(state()[1].items[ids[0][1][1]].anchors[1].id, (d, 0.0, 0.0))
+            again()
+            check(f'laid out: {name} reversed, then an anchor moved by {d}: made again', misplaced() is None, f'{misplaced()}')
+    ids = walls((-3.0, 0.0, 3.0), arch); map_place(obj('A'))
+    run('reverse_curves', ids[1][1]); grab(state()[1].items[ids[0][1][0]].anchors[2].id, (0.02, 0.0, 0.0)); again()
+    check('laid out: one wall reversed, another edited: made again', misplaced() is None, f'{misplaced()}')
+    ids = walls((0.0,), arch); map_place(obj('A'))
+    run('reverse_curves', ids[0][1]); run('reverse_curves', ids[0][1]); run('grab_anchors', ids[0][1], delta=(0.0, 0.3, 0.0)); again()
+    in_place('laid out: reversed twice and moved, kept', dz=0.3)
+    for segs, new in (([4, 1, 1, 1], [1, 1, 4, 1]), ([2, 3, 2], [3, 2, 2])):   # (a closed lock is one grid: as many columns in all)
+        for change in (False, True):
+            ids = ring(segs); map_place(obj('A')); n = len(obj('A').data.vertices)
+            if change:
+                root, P = state()
+                for (wid, _c), s in zip(ids, new):
+                    m('core.walls').setWallProp(P, P.items[wid], 'segs', s)
+                m('blender.session').save_project(root, P); m('blender.live').update(bpy.context, root)
+            again()
+            check(f'laid out: a closed lock, {segs} columns{f" to {new}: made again" if change else ": kept"}',
+                  (misplaced() is None) == change and len(obj('A').data.vertices) == n, f'{misplaced()}')
+    for moved in (False, True):                                     # (a mesh converted before fork.41 does not say how it is laid out)
+        ids = walls((0.0,), arch); map_place(obj('A'))
+        root, P = state(); P.items[item('A')[0]].srcOrder = None; m('blender.session').save_project(root, P)
+        if moved:
+            run('grab_anchors', ids[0][1], delta=(0.0, 0.3, 0.0))
+        again()
+        check(f'laid out: a mesh of an older version{", moved: made again" if moved else ", the same: kept"}', (misplaced() is None) == moved, f'{misplaced()}')
+        if moved:
+            map_place(obj('A'))
+        run('grab_anchors', ids[0][1], delta=(0.0, 0.3, 0.0)); again()
+        in_place(f'laid out: and from then on it says{", moved" if moved else ""}', dz=0.3)
+
+
+def test_same_part():
+    """moves that put vertices where others were, and are still the same part: kept"""
+    walls((0.0,), lambda y: 0.0); map_place(obj('A'))
+    rows = sorted({round(c[2], 5) for c in geometry(obj('A').data)[0]}); step = rows[1] - rows[0]
+    old = {tuple(np.round(c, 3)) for c in geometry(obj('A').data)[0]}
+    bend('A', lambda x, y, z: (x, y + step, z)); again()
+    both = old & {tuple(np.round(c, 3)) for c in geometry(obj('A').data)[0]}
+    check('same part: vertices where the next row was', len(both) >= len(old) / 2, f'{len(both)} of {len(old)}')
+    in_place('same part: slid by one of its own rows', dz=step)
+    walls((-3.0, 0.0, 3.0)); map_place(obj('A'))
+    bend('A', lambda x, y, z: (x + 3.0, y, z)); again()
+    in_place('same part: every wall where the next one was', dx=3.0)
+    for name, z in (('flat', lambda y: 0.0), ('arch', arch)):
+        walls((0.0,), z); map_place(obj('A'))
+        run('gizmo_drag', item('A'), mode='ROTATE', axis='Y', angle=np.pi)
+        mid = misplaced()
+        again()
+        check(f'same part: the mesh alone turned half way round, {name}', mid is not None and mid > 0.1)
+        in_place(f'same part: it turned half way round, converted again, {name}')
+
+
+def normals(ob):
+    at = ob.data.attributes.get('custom_normal')
+    return None if at is None else np.array([d.vector[:] for d in at.data], np.float64)
+
+
+def free_normals(ob, domain='POINT'):
+    at = ob.data.attributes.new('custom_normal', 'FLOAT_VECTOR', domain)
+    n = np.random.default_rng(2).random((len(at.data), 3)) + 0.1
+    at.data.foreach_set('vector', (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32).ravel())
+    return normals(ob)
+
+
+def normals_are(name, want):
+    now = normals(obj('A'))
+    if now is not None:                                             # (what a subdivision puts between two is shorter)
+        now = now / np.linalg.norm(now, axis=1, keepdims=True)
+    err = np.abs(now - want).max() if now is not None and now.shape == want.shape else None
+    return check(name, err is not None and err < 1e-5, f'error {err}')
+
+
+def turned_normals(n, true):
+    """the inverse transpose, on the side the faces have (a mirror turns them over)"""
+    n = n @ np.linalg.inv(true) * np.sign(np.linalg.det(true))
+    return n / np.linalg.norm(n, axis=1, keepdims=True)
+
+
+def move_a_curve():
+    root, P, cs = curves_of('A')
+    cs[1].anchors[1].pos.x += 0.02
+    commit(root, P)
+
+
+def test_normals():
+    """K2: free custom normals turn with the mesh, the others follow the faces"""
+    for keyed in (False, True):
+        for name, (op, how, true) in (('turned', spin(90)), ('scaled on one axis', size(1, 1.5, 1)), ('mirrored', size(-1, 1, 1))):
+            for domain in ('POINT', 'CORNER'):
+                ob = one_wall(keyed=keyed); n = free_normals(ob, domain)
+                tag = f'normals, {name}, {domain}, {"with" if keyed else "no"} keys'
+                run(op, item('A'), **how)
+                normals_are(tag, turned_normals(n, true))
+                again()
+                normals_are(f'{tag}, converted again: as before', n)
+    n = free_normals(one_wall(0.0))
+    shift('A', dx=0.25); again()
+    check('normals: only moved', np.array_equal(normals(obj('A')), n))
+    free_normals(one_wall()); move_a_curve(); again()
+    check('normals: a curve edited, automatic again', not obj('A').data.has_custom_normals and obj('A').data.shape_keys is not None)
+    ob = one_wall(); ob.data.normals_split_custom_set([(0.3, 0.2, 0.93)] * len(ob.data.loops))
+    kind = ob.data.attributes['custom_normal'].data_type
+    n = np.array([c.vector[:] for c in ob.data.corner_normals])
+    op, how, true = spin(90)
+    run(op, item('A'), **how)
+    now = np.array([c.vector[:] for c in obj('A').data.corner_normals])
+    check('normals: relative to the faces', kind == 'INT16_2D' and np.abs(now - n @ true.T).max() < 1e-3, kind)
+    ob = one_wall(); n = free_normals(ob); ob.active_shape_key_index = 1
+    edit_mode(ob); run('gizmo_drag', item('A'), **by_gizmo(op, how))
+    in_edit = obj('A').data.is_editmode
+    bpy.ops.object.mode_set(mode='OBJECT')
+    check('normals: still in Edit Mode', in_edit)
+    normals_are('normals: turned in Edit Mode', turned_normals(n, true))
+    move_a_curve(); convert(); edit_mode(obj('A')); confirm()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    check('normals: a curve edited, Confirm in Edit Mode', not obj('A').data.has_custom_normals and obj('A').data.shape_keys is not None)
+
+
+def test_drags():
+    """C1, C3, C6, K3, K4, K5: the keys through drags of the mesh alone or of its group: the matrix, never a guess"""
+    for what in ('mesh', 'group'):
+        for depth in (0.4, 0.01, 0.0):
+            for name, steps in (('R', [spin(90)]), ('S on one axis', [size(2, 1, 1)]), ('S across', [size(1, 1, 3)]),
+                                ('R then S', [spin(30), size(1, 1.5, 1)]), ('mirrored', [size(-1, 1, 1)]), ('mirrored across', [size(1, 1, -1)]),
+                                ('turned inside out', [size(-1, -1, -1)]), ('thinned and back', [size(1, 1, 0.02), size(1, 1, 50)]),
+                                ('to 0.01 and back', [size(0.01, 0.01, 0.01), size(100, 100, 100)])):
+                for dz in (0.0, 1e-4, 0.05):
+                    ob = one_wall(depth)
+                    if dz:
+                        by_hand(ob, dz)
+                    want, at, faces = offsets(ob)['Wave'], current(ob), geometry(ob.data)[1]
+                    for op, how, true in steps:
+                        run(op, item('A') if what == 'mesh' else [group_id('A')], **how)
+                        want, at = want @ true.T, at @ true.T
+                    tag = f'drag the {what}, depth {depth}, a vertex moved by {dz}, {name}'
+                    now = current(obj('A'))
+                    keys_are(f'{tag}: the keys', want)
+                    off = np.abs((now - now.mean(0)) - (at - at.mean(0))).max() if now.shape == at.shape else None
+                    check(f'{tag}: the mesh, its faces', off is not None and off < 2e-5 and geometry(obj('A').data)[1] == faces == expected('A')[1], f'{off}')
+                    if not dz:
+                        shows_model(f'{tag}: exactly the model')
+
+
+def test_drag_steps():
+    """nothing adds up over many drags, G included"""
+    want = offsets(one_wall())['Wave']
+    for i in range(20):
+        op, how, _true = spin(18)
+        run(op, item('A'), **how); run('grab_anchors', item('A'), delta=(0.1 * (-1) ** i, 0.03, 0.0))
+    keys_are('20 turns and moves: the keys', want)
+    shows_model('20 turns and moves: exactly the model')
+
+
+def test_back_to_the_curves():
+    """C2, C3, K3: the mesh alone dragged, then converted again: the keys come back with it"""
+    for name, steps in (('G', []), ('R', [spin(90)]), ('R, S on one axis', [spin(90), size(1, 1.5, 1)]), ('R, S on all', [spin(40), size(1.5, 1.5, 1.5)]),
+                        ('S on one axis', [size(1, 1.5, 1)]), ('mirrored', [size(-1, 1, 1)]), ('thinned', [size(1, 1, 0.02)])):
+        for depth in (0.4, 0.0):
+            for curve in (False, True):
+                want = offsets(one_wall(depth))['Wave']
+                run('grab_anchors', item('A'), delta=(0.2, 0.0, 0.1))
+                for op, how, _true in steps:
+                    run(op, item('A'), **how)
+                if curve:
+                    move_a_curve()
+                again()
+                tag = f'converted again after {name}, depth {depth}{", a curve edited" if curve else ""}'
+                keys_are(f'{tag}: the keys', want, 5e-5)
+                shows_model(f'{tag}: the mesh')
+                again()
+                keys_are(f'{tag}: and stay', want, 5e-5)
+    for curve in (False, True):                                     # the group: its curves went along, the keys must not come back
+        want, faces = offsets(one_wall())['Wave'], geometry(obj('A').data)[1]
+        op, how, true = spin(20)
+        run(op, [group_id('A')], **how)
+        if curve:
+            move_a_curve()
+        again()
+        tag = f'the group turned, converted again{", a curve edited" if curve else ""}'
+        check(f'{tag}: the same faces', geometry(obj('A').data)[1] == faces)
+        keys_are(f'{tag}: the keys', want @ true.T)
+    # small drags, then an anchor moved by more than the drag moved anything: what the drag did is known, not read off the shapes
+    kept_keys = {'mesh': 0, 'group': 0, 'curves': 0}
+    for what in kept_keys:
+        for name, (op, how, true) in (('R 5', spin(5)), ('R 10', spin(10)), ('R -15', spin(-15)), ('S 1.1 on one axis', size(1.1, 1, 1)), ('S 1.2', size(1.2, 1.2, 1.2))):
+            for c, i, d in ((0, 1, (0.3, 0.0, 0.0)), (1, 2, (-0.3, 0.0, 0.0)), (1, 1, (0.0, 0.0, 0.25))):
+                want = offsets(one_wall())['Wave']
+                ids = item('A') if what == 'mesh' else [group_id('A')] if what == 'group' else [k.id for k in curves_of('A')[2]]
+                run(op, ids, **how)
+                grab_curve(c, i, d); again()
+                if obj('A').data.shape_keys is None:                # (other faces: made again)
+                    continue
+                kept_keys[what] += 1
+                keys_are(f'the {what}, {name}, then anchor {i} of curve {c} moved by {d}: the keys', want if what == 'mesh' else want @ true.T, 5e-5)
+    check('small drags and edits: enough kept the faces', min(kept_keys.values()) >= 5, f'{kept_keys}')
+    # drags of the mesh alone, of the curves alone and of both, mixed; `want`: the turns of the curves
+    M_, G_, C_ = 'mesh', 'group', 'curves'
+    for steps in (((M_, spin(90)), (G_, spin(20))), ((M_, spin(90)), (M_, size(1, 1.5, 1)), (G_, spin(20))), ((M_, size(1.5, 1, 1)), (G_, spin(20))),
+                  ((G_, spin(20)), (M_, spin(30)), (M_, size(1.5, 1, 1))), ((G_, size(1.5, 1, 1)), (M_, spin(20))),
+                  ((M_, spin(30)), (G_, size(1.2, 1, 1)), (M_, spin(-50)), (G_, spin(15))), ((M_, spin(90)), (C_, spin(90))), ((C_, spin(20)), (M_, spin(50)), (G_, spin(10)))):
+        for curve in (False, True):
+            want = offsets(one_wall())['Wave']
+            for what, (op, how, true) in steps:
+                run(op, item('A') if what == M_ else [group_id('A')] if what == G_ else [k.id for k in curves_of('A')[2]], **how)
+                if what != M_:
+                    want = want @ true.T
+            if curve:
+                move_a_curve()
+            again()
+            tag = f'{", ".join(f"{w} {op[:-8]} {list(how.values())[-1]}" for w, (op, how, _t) in steps)}{", a curve edited" if curve else ""}'
+            keys_are(f'{tag}: the keys', want, 5e-5)
+            shows_model(f'{tag}: the mesh')
+    # the preview alone, after a drag of the mesh or not: it is confirmed where it was left, and goes back at the next Convert
+    for first in (None, spin(90)):
+        for steps in ([spin(90)], [spin(30), size(1, 1.5, 1)], [size(1, 1.5, 1)]):
+            for curve in (False, True):
+                want = offsets(one_wall())['Wave']
+                if first:
+                    run(first[0], item('A'), **first[1])
+                if curve:
+                    move_a_curve()
+                convert()
+                there = want
+                for op, how, true in steps:
+                    run(op, [state()[1].conv['entries'][0]], **how)
+                    there = there @ true.T
+                confirm()
+                tag = f'the preview alone, {" and ".join(op[:-8] for op, *_ in steps)}{", the mesh turned before" if first else ""}{", a curve edited" if curve else ""}'
+                keys_are(f'{tag}, confirmed: the keys', there, 5e-5)
+                shows_model(f'{tag}, confirmed: the mesh')
+                move_a_curve(); again()
+                keys_are(f'{tag}, converted again: the keys', want, 5e-5)
+                shows_model(f'{tag}, converted again: the mesh')
+    want = offsets(one_wall())['Wave']                              # (a preview left behind by its curves is built again: nothing of its drag stays)
+    convert(); run('rotate_anchors', [state()[1].conv['entries'][0]], axis='Z', value=40.0); move_a_curve(); confirm()
+    keys_are('the preview alone turned, then a curve edited: the keys', want)
+    shows_model('the preview alone turned, then a curve edited: the mesh')
+    ids = walls((1.0,), arch)                                       # a symmetric group: the half its curves make
+    pick([group_id('A')]); bpy.context.scene.hairmesh.group_sym_on = True; again()
+    ob = obj('A'); ob.shape_key_add(name='Basis'); k = ob.shape_key_add(name='Wave')
+    for d in k.data:
+        d.co.x += 0.1; d.co.y += 0.03
+    want, mine = offsets(ob)['Wave'], current(ob)[:, 0] > 0
+    op, how, true = spin(90)
+    run(op, [group_id('A')], **how); again()
+    now = offsets(obj('A'))['Wave'] if obj('A').data.shape_keys else None
+    check('a symmetric group turned, converted again: the keys of its own half', now is not None and 0 < mine.sum() < len(mine)
+          and np.abs(now - want @ true.T)[mine].max() < 5e-5)
+    ob = one_wall(); ob.active_shape_key_index = 0                  # an edit of the whole Basis by hand is no drag: the offsets stay as it left them
+    want = offsets(ob)['Wave']
+    edit_mode(ob)
+    bm = bmesh.from_edit_mesh(ob.data); bmesh.ops.transform(bm, matrix=Matrix.Rotation(np.pi / 2, 4, 'Z'), verts=bm.verts)
+    bmesh.update_edit_mesh(ob.data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    keys_are('the Basis turned by hand: Edit Mode leaves the offsets', want)
+    again()
+    keys_are('the Basis turned by hand, converted again: the keys', want)
+    shows_model('the Basis turned by hand, converted again: the mesh')
+
+
+def test_flattened():
+    """a drag that flattens the mesh has no way back: no error, and the mesh is right after Convert"""
+    ob = one_wall(); free_normals(ob); decorate(ob, keys=False)
+    w = work(ob)
+    run('gizmo_drag', item('A'), mode='SCALE', scale=(1.0, 1.0, 0.0))
+    ob = obj('A')
+    check('flattened: the mesh, no normals left', min(np.ptp(current(ob), axis=0)) < 1e-5 and normals(ob) is None and np.isfinite(offsets(ob)['Wave']).all())
+    again()
+    shows_model('flattened, converted again')
+    check('flattened, converted again: the work stays', not diff(w, work(obj('A'))) and np.isfinite(offsets(obj('A'))['Wave']).all())
+
+
+def test_hand_work_moves():
+    """C4: vertices, edges and faces made or deleted by hand move along, with what was put on them"""
+    for what in ('mesh', 'group'):
+        for in_edit in (False, True):
+            for name, (op, how, true) in (('G', ('grab_anchors', {'delta': (0.01, 0.0, 0.0)}, np.eye(3))), ('R', spin(90)), ('S', size(1, 1, -2))):
+                ob = one_wall()
+                subdivide(ob)
+                decorate(ob, keys=False)
+                w, at, want, faces = work(ob), current(ob) @ true.T, offsets(ob)['Wave'] @ true.T, geometry(ob.data)[1]
+                if in_edit:
+                    edit_mode(ob)
+                pick(item('A') if what == 'mesh' else [group_id('A')])
+                if in_edit:
+                    run('gizmo_drag', **by_gizmo(op, how))
+                else:
+                    run(op, **how)
+                ob = obj('A')
+                still = ob.data.is_editmode == in_edit
+                if in_edit:
+                    bpy.ops.object.mode_set(mode='OBJECT')
+                tag = f'work by hand, the {what}, {name}{", in Edit Mode" if in_edit else ""}'
+                now = current(ob)
+                check(f'{tag}: moved along', still and now.shape == at.shape and np.ptp(now - at, axis=0).max() < 1e-5 and geometry(ob.data)[1] == faces
+                      and not diff(w, work(ob)), f'{len(at)} -> {len(now)} vertices, {diff(w, work(ob))}')
+                keys_are(f'{tag}: the keys', want)
+                again()
+                check(f'{tag}: Convert and Confirm make it again', geometry(obj('A').data) == expected('A'))
+
+
+def linked(tmp, ob):
+    """the mesh of the object swapped for the same one, linked from a library"""
+    name = ob.data.name = 'FromLibrary'
+    path = os.path.join(tmp, f'lib{len(os.listdir(tmp))}.blend')
+    bpy.data.libraries.write(path, {ob.data}, fake_user=True)
+    with bpy.data.libraries.load(path, link=True) as (_there, here):
+        here.meshes = [name]
+    ob.data = here.meshes[0]
+    assert ob.data.library is not None and not ob.data.is_editable
+
+
+def test_linked(tmp):
+    """C5: a mesh of a library cannot be written: a copy of this file takes its place first"""
+    def is_model():
+        ob = obj('A')
+        _root, P = state()
+        return ob.data.library is None and geometry(ob.data) == expected('A') and ob['hairmesh_token'] == P.items[ob['hairmesh_id']].token
+    ob = one_wall(0.0, keyed=False); decorate(ob); w = work(ob); linked(tmp, ob)
+    again()
+    check('linked: the same, nothing to write', obj('A').data.library is not None and not diff(w, work(obj('A'))))
+    shift('A', dx=0.25); again()
+    check('linked: moved', is_model() and not diff(w, work(obj('A'))))
+    ob = one_wall(0.0, keyed=False); decorate(ob); w = work(ob); linked(tmp, ob)
+    run('grab_anchors', item('A'), delta=(0.5, 0.0, 0.0))
+    check('linked: dragged', is_model() and not diff(w, work(obj('A'))))
+    ob = one_wall(0.0, keyed=False); decorate(ob); linked(tmp, ob)
+    shift('A', stretch=2.0); again()
+    check('linked: new faces', is_model() and not obj('A').data.uv_layers)
+
+
+def test_drag_undo():
+    """Ctrl+Z, Ctrl+Shift+Z, what Adjust Last Operation does (undo, then the operator with other settings) and Esc"""
+    op, how, true = spin(90)
+    op2, how2, true2 = spin(30)
+    for name in ('untouched', 'a vertex moved', 'subdivided'):
+        ob = one_wall(); free_normals(ob)
+        if name == 'a vertex moved':
+            by_hand(ob, 0.05)
+        elif name == 'subdivided':
+            subdivide(ob)
+        pick(item('A'))
+        bpy.ops.ed.undo_push(message='Work')
+        ob = obj('A')
+        co, off, n, token = current(ob), offsets(ob)['Wave'], normals(ob), ob['hairmesh_token']
+
+        def as_before():
+            ob = obj('A')
+            return np.array_equal(current(ob), co) and np.array_equal(offsets(ob)['Wave'], off) and np.array_equal(normals(ob), n) \
+                and ob['hairmesh_token'] == token and state()[1].items[item('A')[0]].away is None
+        run(op, **how); bpy.ops.ed.undo_push(message='R')
+        new = current(obj('A'))
+        bpy.ops.ed.undo()
+        check(f'{name}, undo', as_before())
+        bpy.ops.ed.redo()
+        keys_are(f'{name}, redo: the keys', off @ true.T)
+        normals_are(f'{name}, redo: the normals', turned_normals(n, true))
+        check(f'{name}, redo: the mesh', np.array_equal(current(obj('A')), new))
+        bpy.ops.ed.undo()
+        run(op2, **how2); bpy.ops.ed.undo_push(message='R again')
+        keys_are(f'{name}, adjusted: the keys', off @ true2.T)
+        run(op, **how); bpy.ops.ed.undo_push(message='R more')
+        keys_are(f'{name}, one more: the keys', off @ true2.T @ true.T)
+        bpy.ops.ed.undo(); bpy.ops.ed.undo()
+        check(f'{name}, undo twice', as_before())
+        check(f'{name}, Esc', getattr(bpy.ops.hairmesh, op)(**how, cancel_=True) == {'CANCELLED'} and as_before())
+    root, P = state()                                               # (the modal's: what the objects show meanwhile)
+    edit, V3 = m('core.edit'), m('core.vec3').V3
+    st = edit.startGizmo(P, edit.gizmoTargets(P, item('A'), []), 'rotate')
+    follow = m('blender.ops_gizmo').MeshFollow(root, st)
+    follow.show(edit.gizmoMatrix(st, st.pos.clone(), edit.gizmoRotation(st.quat, V3(0, 1, 0), 1.0, 'world'), V3(1, 1, 1)))
+    away = obj('A').matrix_basis != Matrix.Identity(4)
+    follow.reset()
+    check('Esc of the modal: the object goes back, the mesh was not touched', away and obj('A').matrix_basis == Matrix.Identity(4) and as_before())
+
+
+def test_drag_elsewhere(tmp):
+    """an object that does not show the item as it was before the drag: compared and written, as at Confirm"""
+    ob = one_wall(keyed=False); decorate(ob); w = work(ob)
+    ob['hairmesh_token'] = 'another'
+    op, how, _true = spin(90)
+    run(op, item('A'), **how)
+    shows_model('the token of something else: the model')
+    check('the token of something else: the work stays', not diff(w, work(obj('A'))))
+    scene()                                                         # two confirmed meshes given the same mesh data
+    a, b = obj('A'), obj('B')
+    b.data = a.data
+    run('grab_anchors', [a['hairmesh_id'], b['hairmesh_id']], delta=(0.5, 0.0, 0.0))
+    check('two objects with one mesh: moved once', geometry(obj('A').data) in (expected('A'), expected('B')))
+    want = offsets(one_wall())['Wave']
+    run(op, item('A'), **how)
+    run('scale_anchors', item('A'), scale=(1.0, 1.5, 1.0))
+    path = os.path.join(tmp, 'dragged.blend')
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    m('blender.session').forget()
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    m('blender.meshes')._recent.clear()
+    move_a_curve(); again()
+    keys_are('dragged, saved and opened, a curve edited, converted again: the keys', want)
 
 
 def main():
@@ -682,7 +1346,9 @@ def main():
         bpy.ops.preferences.addon_enable(module=MODULE)
         for fn, *args in ((test_same, False), (test_same, True), (test_reopen, tmp), (test_moved, False), (test_moved, True),
                           (test_topology,), (test_by_hand,), (test_keys,), (test_follow,), (test_turned,), (test_edit_mode,), (test_edit_goes_on,), (test_edit_undo,), (test_edit_refill,), (test_pending,), (test_shared,), (test_cancel,),
-                          (test_undo,), (test_validate,), (test_transform,)):
+                          (test_undo,), (test_validate,), (test_transform,), (test_other_part,), (test_laid_out,), (test_same_part,), (test_normals,),
+                          (test_drags,), (test_drag_steps,), (test_back_to_the_curves,), (test_flattened,), (test_hand_work_moves,), (test_drag_undo,),
+                          (test_drag_elsewhere, tmp), (test_linked, tmp)):
             try:
                 fn(*args)
             except Exception:
