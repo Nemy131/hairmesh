@@ -483,8 +483,9 @@ def _curveKey(c):
 
 def _reach(P, mesh, srcs):
     """{id: curve} of the curves whose locks can shape the mesh once the strands `srcs` are walls: those of its walls,
-    crowns, patches and strands, what shares an anchor with them, an attached end, what a flat lock starts from, the
-    locks of an Even Loops item they are under; with a Proxy Shell in effect, all"""
+    crowns, patches and strands, the other curve of every wall on them (all the curves of a lock place its rows), what
+    shares an anchor with them, an attached end, what a flat lock starts from, the locks of an Even Loops item they are
+    under; with a Proxy Shell in effect, all"""
     from .groups import curvesIn
     from .scene import _evenshell_on, _evenshell_sig
     byId = P.items
@@ -493,6 +494,9 @@ def _reach(P, mesh, srcs):
     for c in curves:
         for a in c.anchors:
             onCurve.setdefault(a.id, []).append(c)
+    across = {}                                                     # curve id -> the other curves of its walls
+    for s in P.surfaces():
+        across.setdefault(s.a, []).append(s.b); across.setdefault(s.b, []).append(s.a)
     seen = {}
     stack = []
 
@@ -533,6 +537,8 @@ def _reach(P, mesh, srcs):
     while stack:                                                    # what can be welded to them, or shares an Even Loops item with them
         while stack:
             c = stack.pop()
+            for i in across.get(c.id, ()):
+                add(byId.get(i))
             for a in c.anchors:
                 for h in onCurve.get(a.id, ()):
                     add(h)

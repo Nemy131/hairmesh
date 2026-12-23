@@ -36,7 +36,8 @@ These changes build on fork.42 and were checked only in Blender 5.3.0.
 - **A curve used twice.** When a wall, a patch, a crown, a guide or another strand uses a strand's source curve, Convert
   keeps both. The button deletes that curve and what hangs on it.
 - **Confirm keeps the mesh there was** when everything that was to replace it has no face (all it was made from was
-  deleted while pending). Before, an empty mesh replaced it.
+  deleted while pending, or a move cut the ends of a crown's curves off its connectors). The message after Convert and
+  Confirm names it. Before, an empty mesh replaced it. A mesh that lost only some of its faces still replaces the earlier one.
 - Models without strands give the same meshes and files as fork.42, with two exceptions: a mesh under a Symmetry says in the
   file which vertices have a mirror image, and Confirm keeps the mesh there was instead of an empty one (above).
 
@@ -51,6 +52,8 @@ Known limitations:
 - Converting again after you move, turn or scale a strand can place its loops a little differently, so the mesh is not
   exactly the old one moved. Shape keys keep the direction the turn gave them, also where a strand's profile or a free
   flat lock did not turn with its curve.
+- While a conversion is pending, an edit of a strand takes longer than one of a wall: about 1 s in a group of 3 strands and
+  2 to 3 s in one of 40. Confirm first, or use smaller groups.
 - After **Shift+D** on a converted mesh, edits of the copy are not counted as changed until you convert it again, as with
   walls.
 - A project without a head takes its center and size from the curves each time the file is opened, for walls too. When they
