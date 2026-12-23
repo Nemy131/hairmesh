@@ -818,7 +818,7 @@ class HairMeshSceneProps(PropertyGroup):
         ('TOLERANCE', 'By Tolerance', 'Place anchors where the stroke bends, more of them where it bends more (Simplify sets how closely they follow it)', 0),
         ('COUNT', 'By Count', 'Spread a set number of anchors evenly along the stroke: the same count for a short or a long stroke, so a long one gets them far apart and a sharp turn between two anchors is rounded off', 1)), default='TOLERANCE')
     draw_count: IntProperty(name='Anchors', description='Set how many anchors a stroke makes, spread evenly along it', min=2, soft_max=50, max=500, default=8)
-    crown_sym: BoolProperty(name='Symmetric', description="New crowns are symmetric across the head's center (X): either side drives the other. A new dome off the head's middle gets its group's Symmetry instead: its mirror shows on the other side", default=True, update=_redraw)   # (4.3: S.crownSym, 8963; Fork: the dome's part)
+    crown_sym: BoolProperty(name='Symmetric', description="New crowns are symmetric across the head's center (X): either side drives the other. Moved, turned or scaled as a whole, a symmetric crown takes its mirror plane along. A new dome off the head's middle gets its group's Symmetry instead: its mirror shows on the other side", default=True, update=_redraw)   # (4.3: S.crownSym, 8963; Fork: the dome's part)
     # Fork (Nemy131/hairmesh): the Crown page's Dome (core/crowndome.py) — what a click makes, and the dome's size
     crown_click: EnumProperty(name='Click Creates', description='What a click on the head makes in the Crown sub-tool', items=(
         ('CROWN', 'Crown', 'The reference crown with its whorl on the clicked point (as it is on the top of the head: not turned to the head there)', 0),

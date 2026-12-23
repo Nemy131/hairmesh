@@ -153,9 +153,9 @@ def _freeze(a, vals):
 
 def _pair(P, a):
     """the symmetric crown's pair of `a` and how to map a's neighbours to the pair's: (b, {id: mirror id}, {ids that are
-    their own mirror}, the plane's x, {ids of the crown's curves}), or None. An end of a crown curve attached to a
-    connector has no pair in the crown's list (crownMakeSymmetric attaches a new copy): the same end of the mirror curve
-    (crowntool._mirrorCurve) is its pair."""
+    their own mirror}, the crown's mirror plane (crowntool.symPlane), {ids of the crown's curves}), or None. An end of
+    a crown curve attached to a connector has no pair in the crown's list (crownMakeSymmetric attaches a new copy): the
+    same end of the mirror curve (crowntool._mirrorCurve) is its pair."""
     from . import crowntool as CT
     from .crown import crownCurves
     for k, pm, mid in CT._symCrowns(P):
@@ -177,7 +177,7 @@ def _pair(P, a):
             continue
         part = P.items.get(k.part)
         own = set(mid) | ({x.id for x in part.anchors} if part is not None else set())
-        return b, pm, own, P.S.center.x, mine
+        return b, pm, own, CT.symPlane(P, k), mine                  # fork.44
     return None
 
 
@@ -340,7 +340,8 @@ def mirror_writes(P, a, pair, off0, writes):
     """the pair b of a symmetric crown's anchor a gets a's handles mirrored: b's neighbour n maps to a's neighbour whose
     mirror n is (the pairs; the parting line's and the middle anchors are their own mirror; else the one at n's mirrored
     place: a curve end attached to a connector has no pair)"""
-    b, pm, own, cx, mine = pair
+    from .crowntool import flipIn, mirrorIn
+    b, pm, own, plane, mine = pair
     near = {}
     for h in holders(P, a):
         for nb in _sides(h, a).values():
@@ -358,13 +359,13 @@ def mirror_writes(P, a, pair, off0, writes):
             if m is None and nb.id in own:
                 m = nb.id
             if m is None:
-                mp = V3(2 * cx - nb.pos.x, nb.pos.y, nb.pos.z)
+                mp = mirrorIn(plane, nb.pos)
                 best = min(near.values(), key=lambda q: q.pos.distanceTo(mp), default=None)
                 if best is not None and best.pos.distanceTo(mp) <= tol * 100:
                     m = best.id
             v = writes.get(m) if m is not None else None
             if v is not None:
-                bw[nb.id] = V3(-v.x, v.y, v.z)
+                bw[nb.id] = flipIn(plane, v)
     apply_writes(P, off0, b, bw, only=mine)
 
 

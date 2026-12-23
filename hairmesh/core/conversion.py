@@ -532,7 +532,10 @@ def crownSignature(P, k):
         if conn or touches:
             curves.append([c.id, bool(c.ring), bool(c.conn), len(A), _sample_digest(cache, c), [end(a) for a in ends], [a.id for a in A] if conn else None])
     walls = [[s.id, s.a, s.b, _j(s.p)] for s in P.surfaces() if s.a in low_ends and s.b in low_ends]
-    return [k.id, k.part, k.low, _j(k.p), _j(_conv_peek(P, k).get('step')), repr(defaultStep(P)), curves, walls]   # (crownStep 6860: the step of its group's conv, else the default)
+    p = k.p
+    if isinstance(p.get('sym'), dict) and 'plane' in p['sym']:      # fork.44: crownData does not read the mirror plane
+        p = {**p, 'sym': {key: v for key, v in p['sym'].items() if key != 'plane'}}
+    return [k.id, k.part, k.low, _j(p), _j(_conv_peek(P, k).get('step')), repr(defaultStep(P)), curves, walls]   # (crownStep 6860: the step of its group's conv, else the default)
 
 
 def patchSignature(P, pt):
