@@ -23,6 +23,7 @@ REPO = 'strand_convert_test'
 MODULE = f'bl_ext.{REPO}.hairmesh'
 RESULTS = []
 SAID = []
+KEPT = []
 
 
 def check(name, ok, detail=''):
@@ -415,6 +416,41 @@ def test_no_face():
     check('Confirm: the mesh there was stays', [x.id for x in P.of_type('mesh')] == [iid] and bits(mesh_of(P)) == had and mesh_of(P).visible)
     ob = obj(root, mesh_of(P))
     check('Confirm: its object too', len(ob.data.polygons) == faces and ob.data.uv_layers.get('UVMap') is not None and not ob.hide_get())
+
+
+def test_no_face_said():
+    def make(P):
+        for n, x in (('A', 0.0), ('B', 4.0), ('C', 8.0)):
+            wall(P, group(P, n), x)
+    build(make); again(); root, P = state(); had = {n: bits(mesh_of(P, n)) for n in 'ABC'}
+    for n in 'AB':                                                  # (both curves of the wall on one line)
+        w = next(s for s in P.of_type('surface') if P.items[s.parent].name == n)
+        for p, q in zip(P.items[w.a].anchors, P.items[w.b].anchors):
+            q.pos.copy(p.pos)
+    commit(root, P); KEPT.clear(); op('convert')
+    check('Convert names the meshes that stay', KEPT and KEPT[-1] == 'No faces came out for A mesh, B mesh: the earlier meshes stay' and SAID[-1].endswith(KEPT[-1]), KEPT)
+    KEPT.clear(); op('confirm_conversion'); root, P = state()
+    check('Confirm names them too', KEPT == ['No faces came out for A mesh, B mesh: the earlier meshes stay'], KEPT)
+    check('... and they stay', all(bits(mesh_of(P, n)) == had[n] for n in 'ABC'))
+    KEPT.clear(); op('convert'); op('cancel_conversion')
+    check('one mesh alone', m('blender.convert_op')._kept_text(['A mesh']) == 'No faces came out for A mesh: the earlier mesh stays')
+
+
+def test_older_way():
+    """a wall of one row of faces converted by fork.41 or fork.42, whose files do not say which way its rows run"""
+    seen = 0
+    for x, z, way in ((2, -0.8, 1), (-2, 0.8, 1), (2, -0.8, -1), (-2, 0.8, -1)):
+        def make(P):
+            g = group(P, 'A'); line(P, None, [(-4, 2, -2), (4, 0, 2)])
+            c = [line(P, g, [(x + dx + 0.05 * k, 1.5 - 0.2 * k, z) for k in range(3)]) for dx in (0, 0.4)[::way]]
+            m('core.curves').rebuild_dirty(P); m('core.walls').makeSurface(P, *c).p['segs'] = 1
+        build(make); again(); root, P = state(); it = mesh_of(P); obj(root, it).data.uv_layers.new(name='Mine')
+        of = it.srcOrder['of'][0]
+        if '-' not in of:
+            continue
+        seen += 1; of.remove('-'); commit(root, P); again(); root, P = state(); it = mesh_of(P)
+        check(f'converted again unchanged: the work stays, the way is known ({x}, {way})', 'Mine' in obj(root, it).data.uv_layers and it.srcOrder['of'][0][-1] == '-', it.srcOrder['of'])
+    check('some of these walls run from the tip', seen)
 
 
 def test_keeps_work():
@@ -834,9 +870,10 @@ def main():
         repo.use_custom_directory = True
         bpy.ops.preferences.addon_enable(module=MODULE)
         CO = m('blender.convert_op'); said = CO._done_report
+        kept = CO._kept_text; CO._kept_text = lambda names: KEPT.append(kept(names)) or KEPT[-1]
         CO._done_report = lambda *a, **k: SAID.append(said(*a, **k)) or SAID[-1]
         for fn, *args in ((test_convert,), (test_nothing,), (test_views,), (test_undo,), (test_reopen, tmp), (test_original_file, tmp), (test_pending_edit,),
-                          (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_keeps_work,), (test_keeps_the_same_part,),
+                          (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_no_face_said,), (test_older_way,), (test_keeps_work,), (test_keeps_the_same_part,),
                           (test_other_part,), (test_dragged,), (test_reversed,), (test_kept_reopened, tmp), (test_reused_order,), (test_undo_changes_nothing,),
                           (test_the_mesh_moved_out,), (test_button_then, tmp), (test_button_hides,), (test_places_in_the_tree,), (test_mirror_plane,), (test_reopened_frame, tmp), (test_symmetry_container_copy,)):
             try:
