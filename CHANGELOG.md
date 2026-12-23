@@ -38,8 +38,8 @@ These changes build on fork.42 and were checked only in Blender 5.3.0.
 - **Confirm keeps the mesh there was** when everything that was to replace it has no face (all it was made from was
   deleted while pending, or a move cut the ends of a crown's curves off its connectors). The message after Convert and
   Confirm names it. Before, an empty mesh replaced it. A mesh that lost only some of its faces still replaces the earlier one.
-- Models without strands give the same meshes and files as fork.42, with two exceptions: a mesh under a Symmetry says in the
-  file which vertices have a mirror image, and Confirm keeps the mesh there was instead of an empty one (above).
+- Models without strands give the same meshes and files as fork.42, with three exceptions: a mesh under a Symmetry says in the
+  file which vertices have a mirror image, a wall whose rows run from its tip is marked in the mesh's list, and Confirm keeps the mesh there was instead of an empty one (above).
 
 Known limitations:
 
@@ -54,6 +54,10 @@ Known limitations:
   flat lock did not turn with its curve.
 - While a conversion is pending, an edit of a strand takes longer than one of a wall: about 1 s in a group of 3 strands and
   2 to 3 s in one of 40. Confirm first, or use smaller groups.
+- A very short wall whose faces lie on one another, so that only one row is left, can keep its UV maps upside down after an
+  edit that turns it over (in a test of 2,871 random models, 6 of 15,911 kept meshes had a vertex or more out of place).
+- A file saved by fork.41 or fork.42: the first time you convert again, a mesh with a wall of one row of faces stays only if
+  nothing moved.
 - After **Shift+D** on a converted mesh, edits of the copy are not counted as changed until you convert it again, as with
   walls.
 - A project without a head takes its center and size from the curves each time the file is opened, for walls too. When they

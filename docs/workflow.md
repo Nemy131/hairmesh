@@ -146,7 +146,7 @@ depends on the result (since fork.41):
   opening can then turn a strand's section a little, or make a flat lock, a wall or now and then a strand face the other way; in the second case
   the mesh is made again. Later openings change nothing while the curves stay as they are.
 - **A mesh converted before fork.41** does not say which vertex came from where. The first time, it stays only if nothing
-  moved; otherwise it is made again.
+  moved; otherwise it is made again. The same holds for a mesh of fork.41 or fork.42 that has a wall of one row of faces.
 
 **Confirm** takes vertices or faces you edited by hand back to the converted result.
 

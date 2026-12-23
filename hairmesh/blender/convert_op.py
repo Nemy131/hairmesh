@@ -84,7 +84,7 @@ def _why_tooltip(context, fn, doc):
 
 def _kept_text(names):
     """fork.43: the meshes that stay because the new ones have no faces (Confirm would lose them)"""
-    return f'No faces came out for {", ".join(names)}: the earlier mesh stays' if names else ''
+    return f'No faces came out for {", ".join(names)}: the earlier {"mesh stays" if len(names) == 1 else "meshes stay"}' if names else ''
 
 
 def _done_report(n, seconds, stats, outside=0, kept=()):

@@ -1007,7 +1007,14 @@ class Laid(unittest.TestCase):
         for k, r in zip(f.rib['k'].values(), (0, 3, -30)):          # (turned: the lock ends up the other way about)
             k['r'] = r
         line(P, None, [(-4, 2, -2), (4, 0, 2)]); P = IO.load_project_text(IO.project_file_text(P))
-        was = {m.parent: m for m in convert(P)}; CONV.confirmConversion(P)
+        def again():
+            """converted again with nothing changed: not made again, the record stays"""
+            CONV.confirmConversion(P); had = {m.parent: m for m in P.of_type('mesh')}
+            CONV.startConversion(P, ready(P), reuse=lambda m: (had[m.parent].data, False, had[m.parent].token, had[m.parent].srcOrder))
+            for m in map(P.items.get, P.conv['entries']):
+                self.assertEqual(m.srcOrder, had[m.parent].srcOrder); self.assertIs(CONV.sameSources(m, had[m.parent]), True)
+            return had
+        convert(P); was = again(); CONV.confirmConversion(P)
         z0 = P.S.center.z
         for q in {q.id: q for c in P.curves() for q in c.anchors}.values():
             q.pos.z = 2 * z0 - q.pos.z
@@ -1017,12 +1024,9 @@ class Laid(unittest.TestCase):
         new = {m.parent: m for m in convert(P)}; u, v = was[a.id], new[a.id]
         self.assertEqual(u.data.faces, v.data.faces)
         self.assertGreater(max(abs(p.y - q.y) for p, q in zip(u.data.pos, v.data.pos)), 1.0)
-        self.assertIs(CONV.sameSources(v, u), False)
-        self.assertIn('-', u.srcOrder['of'][0] + v.srcOrder['of'][0])
-        CONV.confirmConversion(P); had = {m.parent: m for m in P.of_type('mesh')}   # (converted again with nothing changed: not made again)
-        CONV.startConversion(P, ready(P), reuse=lambda m: (had[m.parent].data, False, had[m.parent].token, had[m.parent].srcOrder))
-        for m in map(P.items.get, P.conv['entries']):
-            self.assertEqual(m.srcOrder, had[m.parent].srcOrder); self.assertIs(CONV.sameSources(m, had[m.parent]), True)
+        self.assertIsNone(CONV.sameSources(v, u))                   # (moved: made again)
+        self.assertIn('-', u.srcOrder['of'][0]); self.assertNotIn('-', v.srcOrder['of'][0])
+        again()
 
     def test_one_row_of_faces(self):
         """a lock of one row of faces turned over begins at its other end: the side is its grid's, not a wall's"""
@@ -1035,7 +1039,11 @@ class Laid(unittest.TestCase):
         u, v = said
         self.assertEqual(u.data.faces, v.data.faces)
         self.assertGreater(max(abs(p.y - q.y) for p, q in zip(u.data.pos, v.data.pos)), 0.3)
-        self.assertIs(CONV.sameSources(v, u), False)
+        self.assertIsNone(CONV.sameSources(v, u))
+        old = copy.deepcopy(u if '-' in u.srcOrder['of'][0] else v)   # (fork.41 and 42 wrote no mark: only what did not move is safe)
+        new = copy.deepcopy(old); old.srcOrder['of'][0].remove('-')
+        self.assertIsNone(CONV.sameSources(new, old)); self.assertIs(CONV.sameSources(new, new), True)
+        new.srcOrder['of'][0][3] += 1; self.assertIs(CONV.sameSources(new, old), False)
 
     def test_far_curve_of_the_lock(self):
         """a flat lock on two curves of a closed lock of another group: every curve of that lock places its rows"""
