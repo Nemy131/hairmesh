@@ -1294,7 +1294,7 @@ def _stray(P, st, Mx):
     """fork.41: the `away` of the converted meshes after a drag by Mx: a mesh that moved without its curves goes away from
     them, curves that moved without their mesh leave it behind, and both together keep it as far, seen from where they
     are now. A preview left behind is built again from its curves"""
-    from .conversion import meshes, sourceCurves
+    from .conversion import meshes, sourceLines
     e = Mx.e
     turn = Mat4([*e[0:3], 0.0, *e[4:7], 0.0, *e[8:11], 0.0, 0.0, 0.0, 0.0, 1.0])
     if all(abs(a - b) < 1e-12 for a, b in zip(turn.e, Mat4().e)):   # (moved only)
@@ -1305,7 +1305,7 @@ def _stray(P, st, Mx):
         own = id(m) in dragged
         if m.pending and not own:
             continue
-        src = {id(a) for c in sourceCurves(P, m) for a in c.anchors}
+        src = {id(a) for A in sourceLines(P, m).values() for a in A}
         n = len(src & anchors)
         went = 2 * n > len(src) if own else 0 < n == len(src)       # (a patch may lie on a curve of another group, which stays; some curves alone: an edit)
         if own == went and (m.away is None or not own):

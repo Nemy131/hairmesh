@@ -37,12 +37,24 @@ For sliders, the reason is also in the **i** at the right of the block's title. 
 ## Convert makes nothing
 
 - **"Tick the groups to convert"**: open the Conversion tab (D) and tick at least one group.
-- **"The ticked groups contain no walls"**: the curves have no walls yet. Select two curves, then Shift+RMB > **Walls /
-  Lock** > **Create Wall**. Walls at the root level are not converted: put them in a group.
+- **"The ticked groups contain no walls or strands"**: the curves have no walls yet. Select two curves, then Shift+RMB >
+  **Walls / Lock** > **Create Wall**, or give a curve a Profile modifier. Walls and strands at the root level are not
+  converted: put them in a group.
+
+## Some strands are not in the converted mesh
+
+- **"... outside any group"** in the message after Convert: drag the strand's curve into a ticked group in the Outliner.
+- **A mesh made in an earlier version** has no strands. **Convert** again.
+
+## A thin strand is flat in the converted mesh
+
+It lies on the mirror plane of a group with **Symmetry** and **Weld Seam**, and is thinner than the **Weld Distance**. Lower
+the distance, or turn Weld Seam off.
 
 ## Curves or walls disappeared
 
-- **Baked view.** Baked hides the walls and curves that a confirmed mesh came from. Click **Live**.
+- **Baked view.** Baked hides the walls, curves and strands that a converted mesh came from. Click **Live**. This also
+  brings back strands an earlier version left hidden.
 - **Auto mode.** A group whose curves mode is **Auto** shows its curves and anchors only while you work inside it. Set
   it to **Show** in the Outliner (O) or in the group's **Display** block.
 - **Hidden.** Something was hidden with the eye, H or Shift+H. Press **Alt+H**, or open the Outliner and turn the eye

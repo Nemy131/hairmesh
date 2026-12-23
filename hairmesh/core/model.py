@@ -286,6 +286,7 @@ class MeshData:
     faces: list[list[int]] = field(default_factory=list)
     topo: Any = field(default=None, repr=False)   # ours: edges.edgeTopo's memo (EDGE_TOPO, a WeakMap on this data; never in the file)
     world: Any = field(default=None, repr=False)   # ours: edges.edgeWorld's memo (it._ew; never in the file)
+    mirrored: Any = field(default=None, repr=False)   # fork.43: of a mesh convert.mirrorData made: the vertices with an image of their own, in the order of the images (conversion.sourceOrder; never in the file)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -295,6 +296,7 @@ class MeshItem(Item):
     srcSurfs: list[int] = field(default_factory=list)
     srcCrowns: list[int] = field(default_factory=list)
     srcPatches: list[int] = field(default_factory=list)  # fork.16: source patches converted into this mesh
+    srcStrands: list[int] = field(default_factory=list)  # fork.43: the Profile modifiers and flat lock curves converted into this mesh (core/strandmesh.py)
     srcOrder: dict | None = None         # fork.41: how the sources were laid out in the mesh (conversion.sourceOrder); None: made before
     away: list | None = None             # fork.41: Mat4.e, no translation: from the shape its curves give to where drags left it (edit._stray); None: on its curves
     symBaked: bool = False

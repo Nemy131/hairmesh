@@ -27,6 +27,7 @@ from ..core import crown as CR
 from ..core import edit
 from ..core.meshdata import clean_mesh
 from ..core.names import unique_names
+from ..core.strandmesh import StrandBuilder, through
 from . import errorlog, naming, session, slow, wire_sync
 from .coords import to_blender
 from .smoothing import apply_smoothing, option_on
@@ -581,6 +582,16 @@ def tables(root, P):
     return session.state(root, P)['rows'].T
 
 
+_strands = {}                                                       # root name -> StrandBuilder (fork.43)
+
+
+def strand_builder(root):
+    """fork.43: the builder of the meshes with strands (core/strandmesh.py), cleared for the model as it is now: kept per
+    root for its history, which makes the update of a pending conversion after an edit cheap. The caller clears it
+    again when its meshes are built"""
+    return _strands.setdefault(root.name, StrandBuilder()).clear()
+
+
 def signatures(root, P):
     """the signature each mesh data was built with, by the data's token (lot 3.7-estab: by token and not by mesh id, so
     a data an undo brought back is matched with what IT was built from, never with what a later build of the same item
@@ -590,11 +601,11 @@ def signatures(root, P):
 
 
 RECENT = 64                                                         # the meshes built lately kept for Convert to reuse (per root)
-_recent = {}                                                        # root name -> {(group, walls, crowns, signature): (data, symBaked, token)}, oldest first
+_recent = {}                                                        # root name -> {(group, walls, crowns, signature): (data, symBaked, token, srcOrder)}, oldest first
 
 
 def _recent_key(m, sig):
-    return (m.parent, tuple(m.srcSurfs or ()), tuple(m.srcCrowns or ()), tuple(m.srcPatches or ()), sig)   # fork.16
+    return (m.parent, tuple(m.srcSurfs or ()), tuple(m.srcCrowns or ()), tuple(m.srcPatches or ()), sig, *([tuple(m.srcStrands)] if m.srcStrands else []))   # fork.16, fork.43
 
 
 def remember(root, P, ms):
@@ -615,7 +626,7 @@ def remember(root, P, ms):
         if sig is not None and m.data is not None:
             k = _recent_key(m, sig)
             recent.pop(k, None)
-            recent[k] = (m.data, m.symBaked, m.token)
+            recent[k] = (m.data, m.symBaked, m.token, m.srcOrder)
     while len(recent) > RECENT:
         recent.pop(next(iter(recent)))
 
@@ -723,24 +734,31 @@ def follow_conversion(context, root, P, save=True):
     one was rebuilt and `save` (live.update's commit). Returns the meshes rebuilt."""
     if not P.conv:
         return []
+    from .live import held
     t0 = time.perf_counter()
     T = tables(root, P)
-    before = {iid: (P.items[iid].data, P.items[iid].symBaked, P.items[iid].token) for iid in P.conv['entries'] if iid in P.items}
+    before = {iid: (m.data, m.symBaked, m.token, m.srcOrder, m.away) for iid in P.conv['entries'] if (m := P.items.get(iid)) is not None}
     with slow.part('pending meshes rebuilt (regenConversion)') as what:
-        rebuilt = CONV.regenConversion(P, T, CR.crownData, lambda m: changed(root, P, m))
+        strands = strand_builder(root)                              # fork.43
+        waits = held(root.name)                                     # (a drag whose rebuild waits for the release: the strands too)
+        rebuilt = CONV.regenConversion(P, T, CR.crownData, lambda m: not (waits and through(P, m)) and changed(root, P, m), strands)
+        strands.clear()
         # a mesh that came out the very same (a crown's, rebuilt at every edit: no signature says what crownData
         # reads; one whose walls' grids were computed again equal) keeps its data and token: nothing to refill or write
         same = [m for m in rebuilt if m.id in before and _same_data(before[m.id][0], m.data) and before[m.id][1] == m.symBaked]
         for m in same:
-            m.data, m.symBaked, m.token = before[m.id]
+            m.data, m.symBaked, m.token = before[m.id][:3]
         if same:
             remember(root, P, same)
+        # fork.43: but what it says of its walls may be new (a strand made walls by its button): written, or an undo and a
+        # file opened again bring the old names back, and the next Convert takes the mesh for one of other walls
+        said = [m for m in same if (m.srcOrder, m.away) != before[m.id][3:]]
         rebuilt = [m for m in rebuilt if m not in same]
         what[0] = ', '.join(m.name for m in rebuilt) or 'none'
     if rebuilt:
         remember(root, P, rebuilt)
-        if save:
-            session.save_project(root, P)
+    if save and (rebuilt or said):
+        session.save_project(root, P)
     last_regen[root.name] = (time.perf_counter() - t0, len(rebuilt))
     return rebuilt
 
@@ -773,9 +791,10 @@ def reuser(root, P):
         sig = CONV.meshSignature(P, new, rev)
         for old in by_group.get(new.parent, ()):
             if (sig is not None and old.srcSurfs == new.srcSurfs and list(old.srcCrowns or ()) == list(new.srcCrowns or ())
-                    and list(old.srcPatches or ()) == list(new.srcPatches or ()) and sigs.get(old.token) == sig):   # fork.16
+                    and list(old.srcPatches or ()) == list(new.srcPatches or ()) and list(old.srcStrands or ()) == list(new.srcStrands or ())   # fork.16, fork.43
+                    and sigs.get(old.token) == sig):
                 stats['reused'] += 1
-                return old.data, old.symBaked, old.token
+                return old.data, old.symBaked, old.token, old.srcOrder
         got = _recent.get(root.name, {}).get(_recent_key(new, sig)) if sig is not None else None
         if got is not None:
             stats['reused'] += 1
@@ -800,7 +819,7 @@ def banner(P):
     n = len(ms)
     what = f'{n} converted mesh{"" if n == 1 else "es"}'
     if view == 'baked':
-        return (f'BAKED · {what} shown, walls and curves hidden · Live: D > Conversion', 'baked')
+        return (f'BAKED · {what} shown, {"walls, curves and strands" if any(m.srcStrands for m in ms) else "walls and curves"} hidden · Live: D > Conversion', 'baked')
     if view == 'live':
         return (f'LIVE · {what} hidden · Baked: D > Conversion', 'live')
     return (f'{what}, some shown · Live / Baked: D > Conversion', 'live')

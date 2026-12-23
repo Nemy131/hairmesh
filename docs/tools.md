@@ -470,7 +470,8 @@ The sheet of a Profile modifier has:
   Rotation, Collapse the Tip, Tip Length, Loop Step and Bend Angle. Curves without a modifier use the defaults from **Apply**.
   The profile and full modifier clipboards are independent and last for the session.
 - **Convert to Curves & Walls**: makes a curve along every corner of the profile and walls between them, and deletes
-  the modifier and its source curve;
+  the modifier and its source curve. Use it to edit the walls themselves: **Convert** takes the strand as it is
+  ([Strands](workflow.md#strands));
 - **Delete Modifier**, and in the pie **Its Curve**, which selects the source curve.
 
 **Thickness and tilt per anchor**. In Select, pick anchors on a curve with a Profile modifier. **Alt+S** multiplies
@@ -930,7 +931,8 @@ one, use the Lock mode of [Draw](#lock-mode).
   Extrude is painted; the **i** says why.
 - **Convert to Curves & Walls** turns the lock into curves along the edges of the ribbon (and of its extrusion) and
   walls between them, and deletes the middle curve. **Plain Curve** drops the lock and keeps its curve as an ordinary
-  curve. Both are also in **Walls / Lock** with a flat lock selected.
+  curve. Both are also in **Walls / Lock** with a flat lock selected. **Convert** takes the lock as it is
+  ([Strands](workflow.md#strands)).
 
 The anchor sheet of a flat lock has **Flat Lock at the Anchor**: **Width** (the whole width of the ribbon there) and
 **Rotation**. At the root of a lock started from anchors both are dimmed, because its shape follows those anchors.

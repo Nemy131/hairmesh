@@ -21,7 +21,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 
-from ..core import effects as E, rib as RB
+from ..core import effects as E, rib as RB, strandmesh as SM
 from ..core.js import truthy
 from ..core.selection import Selection
 from . import live, owner, select, session
@@ -239,7 +239,7 @@ class HAIRMESH_OT_rib_convert(bpy.types.Operator):
         from .pick import model_cam
         cam = model_cam(root, context.region_data)[0] if getattr(context, 'region_data', None) is not None else None
         name = c.name
-        made, msg = RB.ribConvert(P, c, cam)
+        made, msg = SM.relinked(P, c, lambda: RB.ribConvert(P, c, cam))   # fork.43: the meshes made from the lock go on with its walls
         if not made:
             self.report({'WARNING'}, msg or RB.NO_SHAPE)
             session.forget_model(root.name)                         # (ribConvert may have rebuilt the ribbon in memory: the text holds the state)

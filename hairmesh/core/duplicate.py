@@ -11,6 +11,7 @@ from typing import Any
 from . import model as M
 from . import tubeanchor as TA
 from . import tubesub as SUB                                        # fork.36:
+from .conversion import new_token
 from .edit import addItem, makeCurve, newAnchor
 from .groups import convTargets, curvesIn, outlinerOrder
 from .guides import discBasis, discRings
@@ -272,7 +273,8 @@ def duplicateSelection(P, sel_items, sel_anchors):
             # (the same data object, as the original's `data: it.data`; setItemObj is the Blender side's)
             n = addItem(P, 'mesh', parent, {'data': it.data, 'pending': False, 'srcSurfs': list(it.srcSurfs), 'symBaked': it.symBaked, 'smoothN': bool(it.smoothN), 'token': it.token,   # smoothN: 1.0.2 (12589)
                                              'srcCrowns': list(it.srcCrowns or ()), 'srcPatches': list(it.srcPatches or ()),   # fork.24: as srcSurfs
-                                             'srcOrder': it.srcOrder, 'away': it.away})   # fork.41 (never changed in place)
+                                             'srcOrder': it.srcOrder, 'away': it.away,   # fork.41 (never changed in place)
+                                             'srcStrands': list(it.srcStrands or ())})   # fork.43
         elif it.type == 'crown':
             n = addItem(P, 'crown', parent, {'part': it.part, 'low': it.low, 'p': {**it.p, 'sym': None}, 'dirty': True}); new_crowns.append(n)
         elif it.type == 'xmod' and it.mesh is not None:             # a mesh modifier: copied with its mesh when that is copied too
@@ -313,6 +315,12 @@ def duplicateSelection(P, sel_items, sel_anchors):
         o = P.items.get(oid); n = P.items.get(nid)
         if o is not None and n is not None and o.type in ('tip', 'shell', 'even') and truthy(o.mask):   # (JS truth: an empty mask {} is copied too)
             n.mask = {imap.get(int(cid), cid): list(W) for cid, W in o.mask.items()}
+    for n in [P.items[i] for i in imap.values() if i in P.items and P.items[i].type == 'mesh' and P.items[i].srcStrands]:
+        # fork.43: a mesh copied with its strands is made from the copies (Live / Baked, their own Convert to Curves &
+        # Walls), so it is another data to the session: what was known of the original's says nothing of them
+        ids = [imap.get(i, i) for i in n.srcStrands]
+        if ids != n.srcStrands:
+            n.srcStrands = ids; n.token = new_token()
     for s in new_surfs:
         s.a = imap.get(s.a, s.a); s.b = imap.get(s.b, s.b)
     id_of = {aid: n.id for aid, n in amap.items()}
