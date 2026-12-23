@@ -131,6 +131,18 @@ While a modal runs, the status bar shows its keys. These are the same lists.
 | Esc | Cancel Stroke |
 | MMB | Navigate |
 
+### Draw: Strand stroke
+
+*(Fork, 1.2.0+fork.45.)* Between strokes the width keys of Lock work too: **F**, **Ctrl + right drag** and
+**Ctrl+Shift + left drag** ([Lock Width](#brush-radius-and-hardness-lock-width-f)).
+
+| Key | Action |
+|---|---|
+| LMB | Release: Finish Strand |
+| [ / ] | Width |
+| Esc | Cancel Stroke |
+| MMB | Navigate |
+
 ### Select: dragging anchors
 
 | Key | Action |

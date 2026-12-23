@@ -77,6 +77,10 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
   are. The originals stay, so you can go on editing them.
 - **[Symmetric crowns move whole](docs/tools.md#crown)** (fork.44): move, turn or scale a symmetric crown's group and it
   stays connected, with its mirror plane going along.
+- **[Strands in one stroke](docs/tools.md#strand-mode)** (fork.45): in Draw > **Strand**, one drag makes a curve with its
+  Profile modifier, as wide as the circle at the cursor and lying flat on the head.
+- **[Strand presets](docs/tools.md#strand-presets)** (fork.45): save a whole strand (profiles, thickness, rotation, tip and
+  Extras) and use it again in any file. Six are built in.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.
