@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.2.0+fork.41 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.40 and were checked only in Blender 5.3.0.
+
+- **Convert and Confirm again keep your work on the mesh.** Confirm used to refill every mesh, even one that came out
+  the same, so UV maps, vertex groups and the rest of the work on its vertices and faces were lost. It now compares
+  the new result with the mesh in the scene, also after saving and reopening the file.
+  - **The same mesh:** left alone. UV maps, vertex groups, attributes, the material slots of the faces, manual shading
+    and shape keys stay.
+  - **The same vertices and faces, moved:** only the positions are updated. Everything else stays. Shape keys follow:
+    the Basis takes the new positions and the other keys keep their difference from it, turned and scaled when all the
+    curves were turned or scaled as one. When the mesh or its preview was moved without the curves since the last Convert,
+    the keys go back to the curves with it, also when a curve was edited in between. Free custom normals turn too, or give
+    way to automatic ones when the mesh changed shape.
+    In a symmetric group turned across its mirror plane, by any angle, the keys of the mirrored half stay as they were
+    turned by the move and are wrong after the next Confirm.
+  - **Other walls, crowns or patches, another order of them, a Container switched, a curve reversed or Width Segments
+    moved from one wall to another:** the mesh is made again even with as many vertices and faces, as they belong to other parts now. To see this, each converted mesh now
+    says in the project how its walls and curves were laid out. A mesh converted by an earlier version does not: at the
+    first Convert and Confirm it stays only if nothing moved.
+  - **Different vertices or faces**, edits by hand included: the mesh is made again from the result, as before.
+- **Moving a confirmed mesh** with the gizmo, **G**, **R** or **S**, alone or with its group, moves everything on it:
+  UV maps, vertex groups, shape keys and custom normals stay, and so do vertices, edges and faces edited by hand. Before,
+  all of it was lost, and shape keys held the mesh at its old place.
+- **A mesh linked from a library** on a converted object is made local before it is written. Before, it was not updated, or
+  Blender crashed.
+- **Confirm while the mesh is in Edit Mode** now puts the new result into it when its vertices or faces changed. Before,
+  the old shape came back on leaving Edit Mode.
+
 ## 1.2.0+fork.40 (unofficial fork, github.com/Nemy131/hairmesh)
 
 - **Existing projects:** Bend Angle defaults to 15° on all Profile modifiers,

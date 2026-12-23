@@ -271,7 +271,8 @@ def duplicateSelection(P, sel_items, sel_anchors):
                 return None
             # (the same data object, as the original's `data: it.data`; setItemObj is the Blender side's)
             n = addItem(P, 'mesh', parent, {'data': it.data, 'pending': False, 'srcSurfs': list(it.srcSurfs), 'symBaked': it.symBaked, 'smoothN': bool(it.smoothN), 'token': it.token,   # smoothN: 1.0.2 (12589)
-                                             'srcCrowns': list(it.srcCrowns or ()), 'srcPatches': list(it.srcPatches or ())})   # fork.24: as srcSurfs
+                                             'srcCrowns': list(it.srcCrowns or ()), 'srcPatches': list(it.srcPatches or ()),   # fork.24: as srcSurfs
+                                             'srcOrder': it.srcOrder, 'away': it.away})   # fork.41 (never changed in place)
         elif it.type == 'crown':
             n = addItem(P, 'crown', parent, {'part': it.part, 'low': it.low, 'p': {**it.p, 'sym': None}, 'dirty': True}); new_crowns.append(n)
         elif it.type == 'xmod' and it.mesh is not None:             # a mesh modifier: copied with its mesh when that is copied too
