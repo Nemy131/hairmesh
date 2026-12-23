@@ -174,8 +174,8 @@ def blender_matrix(Mx):
 class MeshFollow:
     """4.0 (D4.11): the converted meshes of a drag (st.meshes). While it runs, their objects show the drag's matrix
     (the original: m.obj.matrix = M, 4674) — the data is not touched; on release the matrix is baked into the mesh
-    items (edit.bakeMeshes, 4646) and the objects are back at the identity, refilled from the new data by
-    live.update (meshes.sync, a new token); a cancel only puts the objects back."""
+    items (edit.bakeMeshes, 4646) and into the meshes of the objects (fork.41: meshes.dragged, commit_release; a
+    preview is refilled by live.update), which are back at the identity; a cancel only puts the objects back."""
 
     def __init__(self, root, st):
         from . import meshes
@@ -200,7 +200,7 @@ class MeshFollow:
             ob.matrix_basis = self.start[ob.name]
 
     def bake(self, P, st, Mx):
-        self.baked = edit.bakeMeshes(P, st, Mx) if st.meshes else []
+        self.baked = edit.bakeMeshes(P, st, Mx)
         self.reset()
         return self.baked
 
@@ -208,11 +208,13 @@ class MeshFollow:
 def commit_release(context, root, P, baked):
     """the release of a drag (the gizmo's, G / R / S's; modal and not): the text written (one undo step) and the
     preview rebuilt, the meshes it baked kept through that update and then while their walls stay as they are
-    (meshes.baking / baked: a pending mesh moved alone stays where it went; Convert never reuses a baked data)"""
+    (meshes.baking / baked: a pending mesh moved alone stays where it went; Convert never reuses a baked data).
+    `baked`: what edit.bakeMeshes returned"""
     from . import meshes
     session.save_project(root, P)
     if baked:
-        meshes.baking(root, P, baked)
+        meshes.baking(root, P, [b.mesh for b in baked])
+        meshes.dragged(root, P, baked)                              # fork.41
     live.update(context, root)
     if baked:
         meshes.baked(root, P)
@@ -1222,10 +1224,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         if mover:
             mover.step(st.list)
         edit.gizmoMoved(P, st)
-        if st.meshes:
-            baked = edit.bakeMeshes(P, st, M_from if group is not None else M)   # (the release, 4646)
-        else:
-            baked = []
+        baked = edit.bakeMeshes(P, st, M_from if group is not None else M)   # (the release, 4646)
         if mode == 'rotate':
             edit.rotateOwnAxes(P, st, quat)                         # the release (4653): the items' own axes turn with them
         if mode == 'translate':

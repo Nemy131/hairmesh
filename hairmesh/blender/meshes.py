@@ -93,13 +93,276 @@ def _material(name, color):
     return m
 
 
-def _fill(me, data, scene=None):
+def _put(me, data):
+    """the geometry of a mesh item into an empty mesh, as Blender takes it (validate may still drop or change a face)"""
     verts, faces, _kept = clean_mesh([to_blender(p) for p in data.pos], [list(f) for f in data.faces])
-    me.clear_geometry()
     me.from_pydata(verts, [], faces)
     me.validate()
+
+
+def _fill(me, data, scene=None):
+    if me.is_editmode:                                              # fork.41 (from_pydata refuses it, and the old shape came back on leaving Edit Mode)
+        new = bpy.data.meshes.new('HairMesh refill')
+        try:
+            _put(new, data)
+            apply_smoothing(new, option_on(scene))
+            _load_edit(me, new)
+        finally:
+            bpy.data.meshes.remove(new)
+        return
+    me.clear_geometry()
+    _put(me, data)
     me.update()
     apply_smoothing(me, option_on(scene))
+
+
+def _load_edit(me, src, key=None):
+    """fork.41: the edit mesh of `me` made again from the mesh `src`, Edit Mode kept (what is written to a mesh is lost
+    on leaving it). `key`: the index of the active shape key, whose shape Edit Mode shows"""
+    import bmesh
+    bm = bmesh.from_edit_mesh(me)
+    bm.clear()
+    bm.from_mesh(src, use_shape_key=key is not None, shape_key_index=key or 0)
+    bmesh.update_edit_mesh(me, destructive=True)
+
+
+def _coords(points):
+    """the coordinates of vertices or of a shape key: (n, 3), float64 holding the float32 values as they are"""
+    import numpy as np
+    out = np.empty(len(points) * 3, np.float32)
+    points.foreach_get('co', out)
+    return out.reshape(-1, 3).astype(np.float64)
+
+
+def _topology(me):
+    """(edge count, where each face starts, the vertices of the faces). The faces being equal, the count tells an edge
+    the user added or removed"""
+    import numpy as np
+    starts = np.empty(len(me.polygons), np.int32); me.polygons.foreach_get('loop_start', starts)
+    corners = np.empty(len(me.loops), np.int32); me.loops.foreach_get('vertex_index', corners)
+    return len(me.edges), starts, corners
+
+
+def _as_mesh(data):
+    """(topology, coordinates) of what _fill makes of the data, through the same clean_mesh and validate, in float32"""
+    new = bpy.data.meshes.new('HairMesh compare')
+    try:
+        _put(new, data)
+        return _topology(new), _coords(new.vertices)
+    finally:
+        bpy.data.meshes.remove(new)
+
+
+def _same_faces(me, topology):
+    import numpy as np
+    return all(np.array_equal(a, b) for a, b in zip(_topology(me), topology))
+
+
+def _at(me, co):
+    """whether the vertices are at `co`, the Basis too (with shape keys it is what shows)"""
+    import numpy as np
+    return np.array_equal(_coords(me.vertices), co) and (me.shape_keys is None or np.array_equal(_coords(me.shape_keys.reference_key.data), co))
+
+
+def _own(ob):
+    """the mesh of the object, about to be written: a copy of this file first when it is a library's (read only)"""
+    if not ob.data.is_editable:
+        ob.data = ob.data.copy()
+    return ob.data
+
+
+def _change(ob, change):
+    """change(mesh) on the mesh of the object, Edit Mode kept (the caller ran update_from_editmode). There it is made on
+    a copy, which the edit mesh is loaded from: the attributes cannot be read while it is open. False: not written"""
+    me = _own(ob)
+    if not me.is_editmode:
+        change(me)
+        me.update()
+        return True
+    shown = next((o for o in bpy.data.objects if o.data == me and o.mode == 'EDIT'), ob)   # (the active key is the object's: another may share the mesh)
+    copy = me.copy()
+    try:
+        change(copy)
+        _load_edit(me, copy, shown.active_shape_key_index if me.shape_keys is not None else None)
+    finally:
+        bpy.data.meshes.remove(copy)
+    return ob.update_from_editmode()
+
+
+def _place(me, co, turn):
+    """the vertices and the Basis go to `co`; the other shape keys keep their offsets from the Basis, times `turn`"""
+    import numpy as np
+    if me.shape_keys is not None:
+        old = _coords(me.shape_keys.reference_key.data)
+        for k in me.shape_keys.key_blocks:                          # (the Basis too: its offsets are zero)
+            k.data.foreach_set('co', (co + (_coords(k.data) - old) @ turn).astype(np.float32).ravel())
+    me.vertices.foreach_set('co', co.astype(np.float32).ravel())
+
+
+def _normals(me, turn):
+    """the free custom normals (directions in the space of the mesh) times `turn`; None: taken away, the normals are
+    automatic again. The other kind (INT16_2D) is relative to the faces and follows them by itself"""
+    import numpy as np
+    at = me.attributes.get('custom_normal')
+    if at is None or at.data_type != 'FLOAT_VECTOR' or (turn is not None and np.array_equal(turn, np.eye(3))):
+        return
+    if turn is None:
+        me.attributes.remove(at)
+        return
+    n = np.empty(len(at.data) * 3, np.float32); at.data.foreach_get('vector', n)
+    n = n.reshape(-1, 3) @ turn
+    size = np.linalg.norm(n, axis=1, keepdims=True)
+    at.data.foreach_set('vector', (n / np.where(size > 0, size, 1)).astype(np.float32).ravel())
+
+
+FLOAT_NOISE = 8 * 2.0 ** -23                                        # (the coordinates are float32)
+
+
+def _invertible(m):
+    """not flattened: a scale of 0 is made 1e-6 on its axis (edit.gizmoMatrix), and the way back from there is noise"""
+    import numpy as np
+    return bool(np.isfinite(m).all()) and np.linalg.cond(m) < 1e5
+
+
+def _turned(old, new):
+    """the 3x3 matrix that takes the vertices `old` to `new` ((n, 3), float64) when one turn or scale explains the whole
+    move (a group's curves moved as one), else the identity. First a turn with one scale, which a flat mesh gives too
+    (a mirrored one comes out as half a turn: they are the same there); then a scale along axes, only from enough
+    vertices with some depth: its part across a flat mesh would be noise. It is a symmetric matrix; a slant or a
+    flattening is an edit of the curves"""
+    import numpy as np
+    same = np.eye(3)
+    if len(old) < 4:
+        return same
+    tol = FLOAT_NOISE * max(np.abs(old).max(), np.abs(new).max())
+    a = old - old.mean(0); b = new - new.mean(0)
+    if np.abs(a - b).max() <= tol or np.abs(b).max() <= tol:        # (moved only; all on one point)
+        return same
+    size = np.linalg.svd(a, compute_uv=False)
+    if size[1] < 100 * tol * len(old) ** 0.5:                       # (all on a line: the turn about it is unknown)
+        return same
+    u, s, vt = np.linalg.svd(a.T @ b)
+    flip = np.array([1.0, 1.0, np.sign(np.linalg.det(u @ vt))])
+    m = (u * flip) @ vt * ((s * flip).sum() / (a * a).sum())        # (row vectors: a @ m = b)
+    if np.abs(a @ m - b).max() <= tol:
+        return m
+    if len(old) >= 8 and size[2] >= 1e-2 * size[0]:
+        m = np.linalg.lstsq(a, b, rcond=None)[0]
+        scales = np.linalg.svd(m, compute_uv=False)
+        if np.abs(a @ m - b).max() <= tol and np.abs(m - m.T).max() <= 1e-3 * scales[0] and scales[2] >= 1e-3 * scales[0]:
+            return m
+    return same
+
+
+def _miss(old, new, turn):
+    """how far `turn` leaves the vertices `old` from `new`, wherever the whole is"""
+    import numpy as np
+    return np.abs((old - old.mean(0)) @ turn - (new - new.mean(0))).max()
+
+
+def _axes(e):
+    """the 3x3 of a Mat4 of the model (its elements `e`) as Blender's, for row vectors; float64 (Matrix is float32)"""
+    import numpy as np
+    from .ops_gizmo import AXES
+    axes = np.array(AXES)[:3, :3]
+    return (axes @ np.array(e, np.float64).reshape(4, 4).T[:3, :3] @ axes.T).T
+
+
+def _way(old, new, was, now):
+    """the 3x3 matrix for the offsets of the shape keys when the model's vertices go from `old` to `new`. `was` and `now`:
+    how far the drags had taken each from its curves (MeshItem.away): back to the curves, as the curves turned by
+    themselves since (_turned), and away again. Known, not guessed from the shapes: an edit of the curves changes them too"""
+    import numpy as np
+    same = np.eye(3)
+    was, now = (same if e is None else _axes(e) for e in (was, now))
+    back = np.linalg.inv(was) if _invertible(was) else same         # (flattened: no way back)
+    turn = _turned(old @ back, new @ np.linalg.inv(now)) if _invertible(now) else same
+    return back @ turn @ now
+
+
+def _keep(ob, data, was=None, away=None, moves=True):
+    """fork.41: whether the object can show `data` without a refill, so that what the user put on its mesh stays (UV
+    maps, vertex groups, attributes, material slots of the faces, shading, shape keys). What _fill would make is compared
+    with the mesh as it is now: nothing to remember between sessions, and an edit by hand is seen. The same: nothing is
+    touched. The same vertices and faces, moved (`moves` False: no): only the coordinates are written; the Basis takes them
+    and the other shape keys keep their offsets from it, turned and scaled as the model was (_way) from `was`, the item
+    the mesh shows, to `data`, `away` from its curves (unknown: from the mesh as it is). Free custom normals turn with it,
+    or go when no turn explains the move. Anything else, or any doubt: False, the caller refills"""
+    import numpy as np
+    me = ob.data
+    if data is None or not isinstance(me, bpy.types.Mesh):
+        return False
+    try:
+        if me.is_editmode and not ob.update_from_editmode():        # (the edits so far live in the edit mesh only)
+            return False
+        if len(me.vertices) != len(data.pos):                       # (neither clean_mesh nor validate drops a vertex)
+            return False
+        if me.shape_keys is not None and any(len(k.data) != len(me.vertices) for k in me.shape_keys.key_blocks):   # (a script changed the mesh under its keys)
+            return False
+        topology, new = _as_mesh(data)
+        if not _same_faces(me, topology):
+            return False
+        same = _at(me, new)
+        if not moves or same and (was is None or was.away is None and away is None):
+            return same
+        now = _coords(me.vertices if me.shape_keys is None else me.shape_keys.reference_key.data)
+        turn = _turned(now, new) if was is None else _way(_as_mesh(was.data)[1], new, was.away, away)
+        if same and np.abs(turn - np.eye(3)).max() < 1e-9:
+            return True
+        whole = _miss(now, new, turn) <= FLOAT_NOISE * max(np.abs(now).max() * np.linalg.norm(turn, 2), np.abs(new).max())
+
+        def change(me):
+            _place(me, new, turn)
+            _normals(me, np.linalg.det(turn) * np.linalg.inv(turn).T if whole and _invertible(turn) else None)   # (the sign: a mirror turns the faces over)
+        return _change(ob, change)
+    except Exception as e:                                          # (the refill, as before)
+        errorlog.record('meshes: keep')
+        print(f'HairMesh mesh {ob.name!r}: {e!r}')
+        return False
+
+
+def _drag(ob, was, data, matrix):
+    """fork.41: the matrix of a drag on the mesh itself, with its shape keys and custom normals: what the user made of it,
+    its vertices and faces included, moves along. A mesh that was the model's (`was`) takes the coordinates of the new
+    `data`, so that nothing adds up over many drags. False: not done"""
+    import numpy as np
+    me = ob.data
+    if not isinstance(me, bpy.types.Mesh):
+        return False
+    try:
+        if me.is_editmode and not ob.update_from_editmode():
+            return False
+        topology, old = _as_mesh(was)
+        exact = _same_faces(me, topology) and _at(me, old)
+        new = _as_mesh(data)[1] if exact else None
+        turn = np.array(matrix.to_3x3(), np.float64)
+
+        def change(me):
+            me.transform(matrix, shape_keys=True)                   # (never turns the faces over: as the model, edit.bakeMeshes)
+            if exact:
+                _place(me, new, np.eye(3))
+            _normals(me, np.eye(3) * np.sign(np.linalg.det(turn)) if _invertible(turn) else None)   # (a mirror: on the side of the faces, as automatic ones)
+        return _change(ob, change)
+    except Exception as e:
+        errorlog.record('meshes: drag')
+        print(f'HairMesh mesh {ob.name!r}: {e!r}')
+        return False
+
+
+def dragged(root, P, baked):
+    """fork.41: the release of a drag moved these items (edit.bakeMeshes), before its live.update: the objects of the
+    confirmed ones move by the same matrix (_drag). An object that did not show the item as it was before the drag is left
+    to sync, as a preview is"""
+    from .ops_gizmo import blender_matrix
+    obs = mesh_objects(root, clean=False)
+    done = []
+    for b in baked:
+        m, ob = b.mesh, obs.get(b.mesh.id)
+        if ob is None or m.pending or ob.get('hairmesh_pending'):
+            continue
+        if b.token and ob.get('hairmesh_token') == b.token and ob.data not in done and _drag(ob, b.data, m.data, blender_matrix(b.matrix)):
+            ob['hairmesh_token'] = m.token
+            done.append(ob.data)                                    # (two objects given the same mesh: moved once)
 
 
 def sync(context, root, P, commit=True):
@@ -151,7 +414,7 @@ def sync(context, root, P, commit=True):
             ob.name = want_name[m.id]
             ob['hairmesh_obname'] = ob.name
             me = ob.data
-            if me is not None and me.get('hairmesh_data') and me.users == 1 and bpy.data.meshes.get(ob.name) is None:
+            if me is not None and me.is_editable and me.get('hairmesh_data') and me.users == 1 and bpy.data.meshes.get(ob.name) is None:
                 me.name = ob.name                                   # (the data gives its name up too: the next "Fringe mesh" data not ".001")
         ob['hairmesh_name'] = want_name[m.id]; ob['hairmesh_model_name'] = m.name
     for m in items:
@@ -170,13 +433,22 @@ def sync(context, root, P, commit=True):
                 ob['hairmesh_model_name'] = m.name
                 collection_of_group(root_col, m.parent).objects.link(ob)
             if ob.get('hairmesh_token') != m.token:
-                with slow.part('mesh object refilled', m.name):
-                    _fill(ob.data, m.data, context.scene)
+                # fork.41: a confirmed mesh whose data changed (a drag that `dragged` could not follow) keeps what the
+                # user put on it when it can; no token: new, or adopt already found that it cannot
+                kept = ob.get('hairmesh_token') and not m.pending and not ob.get('hairmesh_pending') and _keep(ob, m.data)
+                if not kept:
+                    _own(ob)
+                    if ob.data.shape_keys is not None:              # (keys of the old vertices: the new geometry has other ones)
+                        ob.shape_key_clear()
+                    with slow.part('mesh object refilled', m.name):
+                        _fill(ob.data, m.data, context.scene)
+                    if ob.data.is_editmode:
+                        ob.update_from_editmode()
                 ob['hairmesh_token'] = m.token
             elif m.pending or ob.get('hairmesh_pending'):
                 # Reused previews and Confirm still follow the option. After Confirm, keep
                 # manual shading edits until the next refill or explicit option change.
-                apply_smoothing(ob.data, option_on(context.scene))
+                apply_smoothing(_own(ob), option_on(context.scene))
             # what the model says is applied when it CHANGES (the item made, confirmed, renamed, moved): a confirmed
             # mesh is the user's deliverable — the material, the name, the collection they give it stay
             g = P.items.get(m.parent)
@@ -220,25 +492,29 @@ def sync(context, root, P, commit=True):
 
 def adopt(context, root, P, pairs):
     """lot 1.1d (item 4): at Confirm, a pending mesh item takes the object of the confirmed mesh it replaces
-    ({pending id: confirmed id}, conversion.adoptions) — the modifiers, the materials, the name and the collection the
-    user gave it stay, and the next sync refills it with the new item's geometry (_fill: the token no longer matches;
-    the geometry is new, so shape keys go, and what lives on the old vertices — UV maps, vertex groups — is lost).
+    ({pending id: confirmed item}, conversion.adoptions) — the modifiers, the materials, the name and the collection the
+    user gave it stay. fork.41: made from the same walls, crowns and patches laid out in the same way (conversion.sameSources)
+    and with the geometry the object has, its mesh is left alone (UV maps, vertex groups, attributes, the faces' material
+    slots, shape keys and shading stay); when only the coordinates differ, only they are written and the shape keys
+    follow: _keep. Otherwise the next sync refills it (_fill: the token no longer matches; the geometry is new, so shape
+    keys go, and what lives on the old vertices and faces is lost).
     The preview object goes. Called inside the Confirm operator, before live.update. The new item may be another
     group's (a sub-group's mesh replaced by its parent's): the name follows it unless the user gave one (hairmesh_model_name
     is the replaced item's), and the object moves to the new group's collection unless the user put it in another"""
     from .convert_op import collection_of_group
     existing = mesh_objects(root)
     root_col = next((c for c in bpy.data.collections if c.get('hairmesh_root') == root.name), None) or context.scene.collection
-    for new_id, old_id in pairs.items():
-        old, new = existing.get(old_id), existing.get(new_id)
+    for new_id, was in pairs.items():
+        old, new = existing.get(was.id), existing.get(new_id)
         if old is None or new is None or new_id not in P.items:
             continue
         _remove(new)
         old['hairmesh_id'] = new_id
-        old['hairmesh_token'] = ''                                  # (MADE_KEY: the new id is there since the preview; sync drops the old one)
-        if old.data is not None and old.data.shape_keys is not None:
-            old.shape_key_clear()                                   # (keys of the old vertices: the new geometry has other ones)
-        m = P.items[new_id]
+        m = P.items[new_id]                                         # (MADE_KEY: the new id is there since the preview; sync drops the old one)
+        shows = was.token and old.get('hairmesh_token') == was.token   # fork.41: (the object is what the replaced item says)
+        same = CONV.sameSources(m, was)                             # (None: `was` is older and does not say: only what did not move at all is safe)
+        kept = m.token and same is not False and _keep(old, m.data, was if shows else None, m.away, moves=same is not None)
+        old['hairmesh_token'] = m.token if kept else ''
         if old.name != old.get('hairmesh_obname'):
             old['hairmesh_model_name'] = m.name                     # (a name the user gave stays: sync renames only an item renamed in the model)
         gid = m.parent if m.parent is not None else -1

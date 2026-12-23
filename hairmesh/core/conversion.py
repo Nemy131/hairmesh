@@ -44,6 +44,7 @@ def meshes(P):
 def _build(P, mesh, T, crown_data):
     CV.buildConvMesh(P, mesh, T, None, crown_data)
     mesh.token = new_token()
+    mesh.srcOrder = sourceOrder(P, mesh); mesh.away = None          # fork.41
 
 
 def startConversion(P, T, crown_data=None, reuse=None, replace=True):
@@ -90,6 +91,7 @@ def startConversionSteps(P, T, crown_data=None, reuse=None, replace=True):
         if got is not None:
             mesh.data, mesh.symBaked, mesh.token = got
             CV.fillConvs(P, mesh)                                   # (what building it would have done to the groups' conv)
+            mesh.srcOrder = sourceOrder(P, mesh)                    # fork.41
         else:
             _build(P, mesh, T, crown_data)
         conv['entries'].append(mesh.id)
@@ -132,6 +134,54 @@ def restoreConv(P):
 def _src_ids(m):
     """fork.16: all source item ids (walls, crowns, patches) recorded on mesh item m"""
     return (*(m.srcSurfs or ()), *(m.srcCrowns or ()), *(m.srcPatches or ()))
+
+
+def _sources(P, m):
+    return [P.items[i] for i in _src_ids(m) if i in P.items]
+
+
+def sourceCurves(P, m):
+    """fork.41: the curves mesh m was made from: its walls', its crowns' (the connectors, the curves between them) and
+    its patches'"""
+    from .crown import crownCurves
+    ids = {}                                                        # (insertion-ordered)
+    for s in _sources(P, m):
+        if s.type == 'surface':
+            ids.update(dict.fromkeys((s.a, s.b)))
+        elif s.type == 'crown':
+            ids.update(dict.fromkeys((s.part, s.low, *(r['c'].id for r in crownCurves(P, s)))))
+        elif s.type == 'patch':
+            ids.update(dict.fromkeys(sd['c'] for sd in s.sides))
+    return [c for i in ids if (c := P.items.get(i)) is not None and c.type == 'curve']
+
+
+def sourceOrder(P, m):
+    """fork.41: what decides which vertex of mesh m is which, for its shape alone does not say it: 'of', the sources in
+    the order buildConvMesh joins them (a Container and a shared curve change the walls', mergeUnits and lockGroups),
+    each with its curves and, a wall, the columns of its surfaces (a closed lock is one grid of them all); 'curves', the anchors of each curve from its root (Reverse turns them round)"""
+    src = _sources(P, m)
+    surfs = [s for s in src if s.type == 'surface']
+    columns = lambda s: [max(1, CV.to_int32(CV.nullish(w.p.get('segs'), 0))) for w in CV.wallsOf([s])]   # (its second surface's too)
+    of = [[s.id, s.a, s.b, *columns(s)] for u in (CV.mergeUnits(P, surfs, m.parent) if surfs else ()) for walls in CV.lockGroups(P, u) for s in walls]
+    of += [[s.id, s.part, s.low] for s in src if s.type == 'crown']
+    of += [[s.id, *(sd['c'] for sd in s.sides)] for s in src if s.type == 'patch']
+    return {'of': of, 'curves': [[c.id, [a.id for a in c.anchors]] for c in sourceCurves(P, m)]}
+
+
+def sameSources(a, b):
+    """fork.41: whether two mesh items were made from the same sources laid out in the same way (sourceOrder): the
+    vertices of each keep their place in the mesh only then (as many of another wall say nothing). None: the same
+    sources, but one was made before fork.41 and does not say how"""
+    if _src_ids(a) != _src_ids(b):
+        return False
+    if a.srcOrder is None or b.srcOrder is None:
+        return None
+    x, y = dict(a.srcOrder['curves']), dict(b.srcOrder['curves'])
+
+    def same_way(i):                                                # (by the anchors in both: others may have been added or deleted)
+        both = set(x[i]) & set(y[i])
+        return len(both) > 1 and [k for k in x[i] if k in both] == [k for k in y[i] if k in both]
+    return a.srcOrder['of'] == b.srcOrder['of'] and x.keys() == y.keys() and all(same_way(i) for i in x)
 
 
 def replacedBy(P, m, entries):
