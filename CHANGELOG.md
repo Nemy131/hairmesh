@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0+fork.42 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.41 and were checked only in Blender 5.3.0.
+
+- **Convert: pinched and vanishing strands.** On tight bends and very thin sections, Convert's welds could join a strand
+  to itself, leaving edges with three or more faces, or take most or all of its faces. Such a group is now built again
+  with smaller weld distances for those strands only. The new mesh is kept only when it is better: walls that were gone
+  are back, or there are fewer defects and no kind of them grew. All other meshes are the same as before.
+  - The next Convert of a group with such a strand can give another mesh than before, with other vertices and faces.
+  - Converting a group with such a strand takes longer, as it is built two to four times.
+
+Known limitations:
+
+- Edges where several locks meet under **Merge Shared Trunks** can still have three or more faces.
+- A thin strand that loses up to a quarter of its faces, often near its tip, is not built again.
+- Where very thin locks share a trunk, a mesh with much more of the strands back can lack a little that was there, or
+  have a few new faces with five or more sides.
+
 ## 1.2.0+fork.41 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.40 and were checked only in Blender 5.3.0.
