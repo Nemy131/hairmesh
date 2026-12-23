@@ -94,6 +94,8 @@ in the project. You do not need **Convert to Curves & Walls** first; the mesh is
 - A strand you drag out of the converted groups stays in the mesh until the next **Convert**, which leaves it out;
   **Confirm** shows it again.
 - If something else uses the strand's curve (a wall, a patch, a crown, another strand), both are converted.
+- **Convert to Curves & Walls** on a hidden strand whose mesh is shown hides the new curves and walls too. Click **Live** to
+  see them.
 - After you move, turn or scale a strand, its loops can sit a little differently in the new mesh. A strand's profile keeps
   facing away from the project's axis and a free flat lock keeps its side, so after a turn that they do not follow, shape
   keys keep the direction the turn gave them.
@@ -131,10 +133,17 @@ depends on the result (since fork.41):
   as many vertices and faces as before, because each vertex may now belong to another wall. Switching
   a group's **Container** does the same when it changes that order, and so does reversing a curve or changing the
   **Width Segments** of a wall.
-- **Strands** (since fork.43) follow the same rule: reversing a strand's curve, another order of the strands, another
-  profile, or a point of the profile added or deleted makes the mesh again. Moving a point of the profile keeps your work,
-  unless the point comes nearer to where another one was. So does moving an anchor. **Convert to Curves & Walls** on a
-  strand makes the mesh again at the next Convert.
+- **Strands** (since fork.43) follow the same rule: reversing a strand's curve, another profile, or a point of the profile
+  added or deleted makes the mesh again. Moving a point of the profile keeps your work, unless the point comes nearer to
+  where another one was. So does moving an anchor. The order of the strands within one group does not matter, but moving one
+  to another sub-group makes the mesh again when the strand is joined in another place. **Convert to Curves & Walls** on a
+  strand of a confirmed mesh makes the mesh again at the next Convert.
+- **Symmetry:** a wall or a flat lock in the mirror plane has no mirror image. When another one takes its place there, the mesh is
+  made again (since fork.43), because the mirrored half now belongs to another part. A symmetric mesh converted before
+  fork.43 does not say which parts have an image: the first time, it stays only if nothing moved.
+- **A project without a head** takes its center and size from the curves each time the file is opened. The first Convert after
+  opening can then turn a strand's section a little, or make a flat lock, a wall or now and then a strand face the other way; in the second case
+  the mesh is made again. Later openings change nothing while the curves stay as they are.
 - **A mesh converted before fork.41** does not say which vertex came from where. The first time, it stays only if nothing
   moved; otherwise it is made again.
 

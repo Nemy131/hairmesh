@@ -48,7 +48,7 @@ def _build(P, mesh, T, crown_data, strands=None, ids=None):
     else:
         CV.buildConvMesh(P, mesh, T, None, crown_data); walls = None
     mesh.token = new_token()
-    mesh.srcOrder = sourceOrder(P, mesh, walls); mesh.away = None   # fork.41
+    mesh.srcOrder = sourceOrder(P, mesh, walls, T); mesh.away = None   # fork.41
 
 
 def startConversion(P, T, crown_data=None, reuse=None, replace=True, strands=None):
@@ -108,8 +108,9 @@ def startConversionSteps(P, T, crown_data=None, reuse=None, replace=True, strand
                 CV.fillConvs(P, mesh)                               # (what building it would have done to the groups' conv)
                 # fork.41; fork.43: with strands, the order of the walls is known where they are made (strandmesh.make): the
                 # earlier build's, the same as its signature is. It has none, a mesh of an older version: not known
-                mesh.srcOrder = (sourceOrder(P, mesh) if not mesh.srcStrands else
-                                 {**sourceOrder(P, mesh, ()), 'of': was[0]['of']} if was and was[0] else None)
+                was = (was and was[0]) or {}
+                mesh.srcOrder = ({**sourceOrder(P, mesh, () if mesh.srcStrands else None, T), **{k: was[k] for k in (('of', 'mirror') if mesh.srcStrands else ('mirror',)) if k in was}}
+                                 if was or not mesh.srcStrands else None)
             else:
                 _build(P, mesh, T, crown_data, strands, ids)
             conv['entries'].append(mesh.id)
@@ -151,9 +152,14 @@ def restoreConv(P):
             m.visible = False
 
 
+def _made_ids(m):
+    """fork.16: the source item ids (walls, crowns, patches) recorded on mesh item m"""
+    return (*(m.srcSurfs or ()), *(m.srcCrowns or ()), *(m.srcPatches or ()))
+
+
 def _src_ids(m):
-    """fork.16: all source item ids (walls, crowns, patches; fork.43: strands) recorded on mesh item m"""
-    return (*(m.srcSurfs or ()), *(m.srcCrowns or ()), *(m.srcPatches or ()), *(m.srcStrands or ()))
+    """all of them (fork.43: with the strands)"""
+    return (*_made_ids(m), *(m.srcStrands or ()))
 
 
 def _alive(P, m):
@@ -202,32 +208,59 @@ def sourceLines(P, m):
     return {**(SM.trunks(P, m) if m.srcStrands else {}), **{c.id: c.anchors for c in sourceCurves(P, m)}}
 
 
-def wallOrder(P, surfs, parent):
+def wallOrder(P, surfs, parent, T):
     """the walls of a mesh in the order buildConvMesh joins them (mergeUnits, lockGroups): [id, its curves, the columns of
-    its surfaces]"""
+    its surfaces] and, fork.43, '-' when its rows run from the tip to the root: a wall tied to another lock takes the way of
+    that one (buildRowTables), and turned over as well it has the very faces it had, their vertices from its other end"""
+    def back(s):
+        c = P.items.get(s.a); t = T.get(s.a)
+        if t is None or len(t.rows) < 2 or c is None or len(c.samples) < 2:
+            return False
+        r0, r1, root, tip = t.rows[0], t.rows[-1], c.samples[0].p, c.samples[-1].p   # (the rows can go on past the root, along a trunk)
+        turned = r0.distanceTo(tip) + r1.distanceTo(root) < r0.distanceTo(root) + r1.distanceTo(tip)
+        if len(t.rows) == 2 and (d := CV.surfaceData(P, s, T)) is not None and d.faces:   # (one row of faces: turned over is enough)
+            turned ^= d.faces[0][0] != 0
+        return turned
     columns = lambda s: [max(1, CV.to_int32(CV.nullish(w.p.get('segs'), 0))) for w in CV.wallsOf([s])]   # (its second surface's too)
-    return [[s.id, s.a, s.b, *columns(s)] for u in (CV.mergeUnits(P, surfs, parent) if surfs else ()) for walls in CV.lockGroups(P, u) for s in walls]
+    return [[s.id, s.a, s.b, *columns(s), *(['-'] if back(s) else [])] for u in (CV.mergeUnits(P, surfs, parent) if surfs else ()) for walls in CV.lockGroups(P, u) for s in walls]
 
 
-def sourceOrder(P, m, walls=None):
+def sourceOrder(P, m, walls=None, T=None):
     """fork.41: what decides which vertex of mesh m is which, for its shape alone does not say it: 'of', the sources in
     the order buildConvMesh joins them (a Container and a shared curve change the walls', mergeUnits and lockGroups),
     each with its curves and, a wall, the columns of its surfaces (a closed lock is one grid of them all); 'curves', the anchors of each curve from its root (Reverse turns them round).
-    fork.43: a mesh with strands: `walls`, its walls and those its strands became, as strandmesh.make names them; 'strands',
-    what tells the edges of each apart (strandmesh.record). Without strands: as in fork.41"""
+    `T`: the row tables the mesh is made with. fork.43: a mesh with strands: `walls`, its walls and those its strands became, as strandmesh.make names them; 'strands',
+    what tells the edges of each apart (strandmesh.record). 'mirror', under a Symmetry: which vertices have an image of
+    their own, as [first, end) runs — what lies in the mirror plane has none, so the images say nothing of whose they are.
+    Without either: as in fork.41"""
     src = _sources(P, m)
-    of = list(walls) if m.srcStrands and walls is not None else wallOrder(P, [s for s in src if s.type == 'surface'], m.parent)
+    of = list(walls) if walls is not None else wallOrder(P, [s for s in src if s.type == 'surface'], m.parent, T)
     of += [[s.id, s.part, s.low] for s in src if s.type == 'crown']
     of += [[s.id, *(sd['c'] for sd in s.sides)] for s in src if s.type == 'patch']
     strands = SM.record(P, m) if m.srcStrands else []
-    return {'of': of, 'curves': [[i, [a.id for a in A]] for i, A in sourceLines(P, m).items()], **({'strands': strands} if strands else {})}
+    out = {'of': of, 'curves': [[i, [a.id for a in A]] for i, A in sourceLines(P, m).items()], **({'strands': strands} if strands else {})}
+    if m.symBaked and m.data is not None and m.data.mirrored is not None:
+        out['mirror'] = _runs(m.data.mirrored)
+    return out
+
+
+def _runs(ids):
+    """ascending numbers as [first, end) runs"""
+    out = []
+    for i in ids:
+        if out and out[-1][1] == i:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1])
+    return out
 
 
 def sameSources(a, b):
     """fork.41: whether two mesh items were made from the same sources laid out in the same way (sourceOrder): the
     vertices of each keep their place in the mesh only then (as many of another wall say nothing). None: the same
-    sources, but one was made before fork.41 and does not say how"""
-    if _src_ids(a) != _src_ids(b):
+    sources, but one was made before fork.41 and does not say how (fork.43: or, under a Symmetry, before fork.43). The
+    strands of a mesh are listed as the tree has their curves, which places no vertex: 'of' does"""
+    if _made_ids(a) != _made_ids(b) or set(a.srcStrands or ()) != set(b.srcStrands or ()):
         return False
     if a.srcOrder is None or b.srcOrder is None:
         return None
@@ -236,8 +269,11 @@ def sameSources(a, b):
     def same_way(i):                                                # (by the anchors in both: others may have been added or deleted)
         both = set(x[i]) & set(y[i])
         return len(both) > 1 and [k for k in x[i] if k in both] == [k for k in y[i] if k in both]
-    return (a.srcOrder['of'] == b.srcOrder['of'] and x.keys() == y.keys() and all(same_way(i) for i in x)
-            and SM.sameStrands(a.srcOrder.get('strands') or [], b.srcOrder.get('strands') or []))   # fork.43
+    if not (a.srcOrder['of'] == b.srcOrder['of'] and x.keys() == y.keys() and all(same_way(i) for i in x)
+            and SM.sameStrands(a.srcOrder.get('strands') or [], b.srcOrder.get('strands') or [])):   # fork.43
+        return False
+    images = [m.srcOrder.get('mirror') if m.symBaked else [] for m in (a, b)]   # fork.43
+    return None if None in images else images[0] == images[1]
 
 
 def replacedBy(P, m, entries):

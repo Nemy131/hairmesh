@@ -5,6 +5,7 @@
 "Addendum n" below: the item of the design's addendum the test stands for. HM_BASE: a folder with fork.41's `hairmesh`
 package, for test_no_strand_as_before (skipped without it)."""
 import copy
+import dataclasses
 import hashlib
 import json
 import math
@@ -215,7 +216,8 @@ class Result(unittest.TestCase):
         self.same_as_button(P)
 
     def test_no_strand_as_before(self):
-        """a model without strands: the meshes, signatures and files of fork.41, to the byte"""
+        """a model without strands: the meshes, signatures and files of fork.41, to the byte (but for the images of a
+        Symmetry in the record of its meshes, plain)"""
         base = os.environ.get('HM_BASE')
         if not base:
             self.skipTest('HM_BASE not set')
@@ -705,6 +707,30 @@ class Tree(unittest.TestCase):
         n = next(x for x in P.of_type('mesh') if x is not m)
         self.assertEqual((n.srcStrands, n.token), (m.srcStrands, m.token))
 
+    def test_copy_says_the_same(self):
+        """the copy of a mesh alone keeps how it is laid out and how far it is from its curves, in the file too: converted
+        again, the work on it stays"""
+        P = project(); a = group(P, 'A'); strand(P, a, at(0.0)); wall(P, a, 3.0); m = convert(P)[0]; CONV.confirmConversion(P)
+        m.away = [0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        duplicate.duplicateSelection(P, [m.id], [])
+        n = next(x for x in P.of_type('mesh') if x is not m)
+        for x in (n, IO.load_project_text(IO.project_file_text(P)).items[n.id]):
+            self.assertTrue(x.srcOrder['strands']); self.assertEqual((x.srcOrder, x.away), (m.srcOrder, m.away))
+            self.assertIs(CONV.sameSources(x, m), True)
+
+    def test_the_mesh_moved(self):
+        """a mesh with strands moved out of every group, or to another one: nothing it is made from changed, and it is still
+        built from its strands, in the same order"""
+        for to in (None, 'B', 'late'):                              # ('late': below other strands of the mesh, with one of them)
+            with self.subTest(to):
+                P = project(); a = group(P, 'A'); s = group(P, 'S', a.id, tick=False); b = group(P, 'B', tick=False)
+                late = group(P, 'Late', a.id, tick=False); strand(P, late, at(9.0))
+                strand(P, s, at(0.0)); wall(P, a, 3.0); flat(P, a, at(6.0)); m = convert(P)[0]; was = bits(m.data); order = m.srcOrder
+                grids = Signature.grids(P); sig = CONV.meshSignature(P, m, grids); self.assertIsNotNone(sig)
+                self.move(P, m, {'B': b, 'late': late}.get(to))
+                self.assertEqual(CONV.meshSignature(P, m, grids), sig)
+                CONV.regenConversion(P, ready(P)); self.assertEqual((bits(m.data), m.srcOrder), (was, order))
+
     def test_dragged_out(self):
         """a strand of a pending mesh dragged out of every group stays in it, as a wall does; the next Convert leaves it
         out and shows it again"""
@@ -878,7 +904,9 @@ class Laid(unittest.TestCase):
         def twice(P, t, c, *_): edit.reverseCurves(P, [c]); edit.reverseCurves(P, [c])
         def renamed(P, t, c, *_): t.name = 'Else'
         def lock(P, t, c, f, *_): f.rib['smooth'] = 0.0
-        for fn in (radius, rotation, corner, wider, three, anchor, bend, twice, renamed, lock):
+        def listed(P, t, c, f, xy, subs):                           # (the flat lock before the strand of the same group in the tree: the locks are made first anyway)
+            ch = P.items[f.parent].children; ch.remove(f.id); ch.insert(0, f.id)
+        for fn in (radius, rotation, corner, wider, three, anchor, bend, twice, renamed, lock, listed):
             with self.subTest(fn.__name__):
                 P, _a, subs, xy, t, c, _t2, f = self.model(); was = copy.copy(self.record(P))
                 fn(P, t, c, f, xy, subs)
@@ -911,6 +939,94 @@ class Laid(unittest.TestCase):
                 m = self.record(P)
                 self.assertEqual((m.srcSurfs, m.srcStrands), (was.srcSurfs, was.srcStrands))   # (the ids do not say it)
                 self.assertIs(CONV.sameSources(m, was), False)
+
+    def test_order_of_the_strands(self):
+        """two strands of one group change places in the tree: the same mesh, for they are made in the order of the file; one
+        goes to a sub-group: its walls come first now"""
+        for profile in ('Quad', None):
+            for sub in (False, True):
+                with self.subTest(profile, sub=sub):
+                    P = project(); a = group(P, 'A'); s = group(P, 'S', a.id, tick=False)
+                    c1, c2 = ((strand(P, a, at(x), bend=0)[1] if profile else flat(P, a, at(x))) for x in (0.0, 3.0))
+                    m = convert(P)[0]; was = copy.copy(m); CONV.confirmConversion(P)
+                    if sub:
+                        a.children.remove(c2.id); s.children.append(c2.id); c2.parent = s.id
+                    else:
+                        a.children.remove(c1.id); a.children.insert(a.children.index(c2.id) + 1, c1.id)
+                    P.gen += 1; n = convert(P)[0]
+                    self.assertEqual((n.srcStrands, n.data.faces), (was.srcStrands[::-1], was.data.faces))
+                    self.assertEqual(bits(n.data) == bits(was.data), not sub); self.assertIs(CONV.sameSources(n, was), not sub)
+
+    def test_mirror(self):
+        """what lies in the mirror plane has no image: another part there gives the image to another part"""
+        def strips(P, g, kind, xs):
+            out = []
+            for x in xs:
+                pts = [(x, 2 - 0.5 * i, 0.2) for i in range(4)]
+                if kind == 'flat':
+                    c = flat(P, g, pts); c.rib['view'] = [1.0, 0.0, 0.0]; c.rib['tip'] = 0.0; out.append([c])
+                else:
+                    e = [line(P, g, pts), line(P, g, [(x, y, 0.7) for x, y, _z in pts])]; curves.rebuild_dirty(P); WL.makeSurface(P, *e); out.append(e)
+            return out
+
+        def put(P, cs, x):
+            for c in cs:
+                for a in c.anchors:
+                    a.pos.x = x
+                c.dirty = c.ribDirty = True
+            P.gen += 1
+        for kind in ('flat', 'wall'):
+            for weld in (False, True):
+                with self.subTest(kind, weld=weld):
+                    P = project(); g = group(P, 'A'); g.sym = {'on': True, 'axis': 'x', 'weld': weld}
+                    one, two = strips(P, g, kind, (0.0, -1.0))
+                    P.S.center.x = 0.0; m = convert(P)[0]; was = copy.copy(m); n = len(m.data.pos) // 3
+                    self.assertEqual(m.srcOrder['mirror'], [[n, 2 * n]])
+                    Q = IO.load_project_text(IO.project_file_text(P)); self.assertEqual(Q.items[m.id].srcOrder, m.srcOrder)
+                    CONV.confirmConversion(P)
+                    put(P, two, -1.2); near = convert(P)[0]; self.assertIs(CONV.sameSources(near, was), True)
+                    CONV.cancelConversion(P)
+                    put(P, one, -1.0); put(P, two, 0.0); other = convert(P)[0]
+                    self.assertEqual((other.data.faces, other.srcOrder['of']), (was.data.faces, was.srcOrder['of']))   # (nothing else says it)
+                    self.assertIs(CONV.sameSources(other, was), False)
+                    old = copy.copy(was); old.srcOrder = {k: v for k, v in was.srcOrder.items() if k != 'mirror'}   # (fork.41's)
+                    self.assertIsNone(CONV.sameSources(near, old)); self.assertIsNone(CONV.sameSources(old, near))
+        P = project(); g = group(P, 'A'); strand(P, g, at(1.0)); self.assertNotIn('mirror', convert(P)[0].srcOrder)
+        g.sym = {'on': True, 'axis': 'x'}; P.gen += 1; m = convert(P)[0]
+        self.assertEqual(m.srcOrder['mirror'], [[0, len(m.data.pos) // 2]])
+
+    def test_other_end_first(self):
+        """a wall whose rows take the way of the flat lock that starts at its end, from another group: turned over by a
+        mirrored edit, it has the faces it had, its vertices from the other end"""
+        P = project(0.15); a = group(P, 'A'); b = group(P, 'B'); wd = 0.33
+        pts = [(-0.31, 2 - 1.6 * k / 3, -0.69 + 0.1 * k) for k in range(4)]
+        e = [line(P, a, pts), line(P, a, [(x + wd, y, z) for x, y, z in pts])]; curves.rebuild_dirty(P)
+        WL.makeSurface(P, *e).p['segs'] = 1
+        x, y, z = pts[-1]; x += wd / 2
+        f = flat(P, b, [(x, y, z + 0.1), (x, y - 0.4, z + 0.6), (x + 0.1, y - 1, z + 0.9)], ends=[c.anchors[-1] for c in e])
+        for k, r in zip(f.rib['k'].values(), (0, 3, -30)):          # (turned: the lock ends up the other way about)
+            k['r'] = r
+        line(P, None, [(-4, 2, -2), (4, 0, 2)]); P = IO.load_project_text(IO.project_file_text(P))
+        was = {m.parent: m for m in convert(P)}; CONV.confirmConversion(P)
+        z0 = P.S.center.z
+        for q in {q.id: q for c in P.curves() for q in c.anchors}.values():
+            q.pos.z = 2 * z0 - q.pos.z
+        for c in P.curves():
+            c.dirty = c.ribDirty = True
+        P.gen += 1; P.rev += 1
+        new = {m.parent: m for m in convert(P)}; u, v = was[a.id], new[a.id]
+        self.assertEqual(u.data.faces, v.data.faces)
+        self.assertGreater(max(abs(p.y - q.y) for p, q in zip(u.data.pos, v.data.pos)), 1.0)
+        self.assertIs(CONV.sameSources(v, u), False)
+
+    def test_mirror_reused(self):
+        """a mesh not built again keeps the images it was built with, also when its data was read from a file"""
+        for make in (lambda P, g: strand(P, g, at(1.0)), lambda P, g: wall(P, g, 1.0)):
+            P = project(); g = group(P, 'A'); g.sym = {'on': True, 'axis': 'x'}; make(P, g); m = convert(P)[0]; CONV.confirmConversion(P)
+            for said in (m.srcOrder, {k: v for k, v in m.srcOrder.items() if k != 'mirror'}):
+                got = dataclasses.replace(m.data, mirrored=None), True, m.token, said; T = ready(P)
+                CONV.startConversion(P, T, reuse=lambda _m: got)
+                self.assertEqual(P.items[P.conv['entries'][0]].srcOrder, said)
 
     def test_glued_corners(self):
         """two corners glued along the whole strand are one edge: which two is in the names"""
@@ -1161,6 +1277,24 @@ class Button(unittest.TestCase):
         CONV.setView(P, 'baked'); self.assertFalse(any(x.visible for x in P.surfaces()))
         CONV.cancelConversion(P); self.assertTrue(all(x.visible for x in P.surfaces()))
 
+    def test_hidden_under_the_mesh(self):
+        """the walls of a hidden strand whose mesh is on screen would lie on it: hidden too, and Live / Cancel show them"""
+        for kind in ('tube', 'rib'):
+            for confirmed in (False, True):
+                for view in ('baked', 'live'):
+                    with self.subTest(kind, confirmed=confirmed, view=view):
+                        P = project(); a = group(P, 'A'); t = strand(P, a, at(0.0))[0] if kind == 'tube' else flat(P, a, at(0.0)); convert(P)
+                        if confirmed:
+                            CONV.confirmConversion(P)
+                        CONV.setView(P, view); had = set(P.items); self.press(P, t)
+                        new = [x for x in P.items.values() if x.id not in had and x.type in ('curve', 'surface') and not (x.type == 'curve' and x.junc)]
+                        self.assertEqual(({x.type for x in new}, {x.visible for x in new}, CONV.viewOf(P)), ({'curve', 'surface'}, {view == 'live'}, view))
+                        if not confirmed:
+                            CONV.cancelConversion(P)
+                        else:
+                            CONV.setView(P, 'live')
+                        self.assertEqual({x.visible for x in new}, {True})
+
     def test_after_confirm_then_the_parent(self):
         P = project(); top = group(P, 'Top', tick=False); sub = group(P, 'Sub', top.id); t, _c = strand(P, sub, at(0.0))
         m = convert(P)[0]; CONV.confirmConversion(P)
@@ -1203,6 +1337,8 @@ def plain():
         for m in P.of_type('mesh'):
             print(m.name, hashlib.sha256(json.dumps(bits(m.data)).encode()).hexdigest(), CONV.meshSignature(P, m, {s.id: 1 for s in P.surfaces()}))
             m.token = None
+            if m.srcOrder:
+                m.srcOrder = {k: v for k, v in m.srcOrder.items() if k != 'mirror'}   # (fork.43's: test_mirror)
         print(P.uid, P.gen, P.rev, json.dumps(P.conv), [g.conv for g in P.groups()])
         print(IO.project_file_text(P))
     for sym in (None, {'on': True, 'axis': 'x'}):
