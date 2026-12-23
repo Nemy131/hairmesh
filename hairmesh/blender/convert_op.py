@@ -227,7 +227,7 @@ def _no_pending(P):
 
 
 class HAIRMESH_OT_confirm_conversion(bpy.types.Operator):
-    """Keep the converted meshes: the preview becomes the hair mesh; a mesh of these groups from an earlier conversion is updated in place (its object keeps its name, modifiers, materials and collection; while its vertices and faces stay the same, its UV maps, vertex groups, attributes and shape keys too)"""
+    """Keep the converted meshes: the preview becomes the hair mesh; a mesh of these groups from an earlier conversion is updated in place (its object keeps its name, modifiers, materials and collection; while it comes from the same walls in the same order, no curve reversed, and has the same vertices and faces, its UV maps, vertex groups, attributes and shape keys too; vertices and faces edited by hand go back to the result)"""
     bl_idname = 'hairmesh.confirm_conversion'
     bl_label = 'Confirm HairMesh Conversion'
     bl_options = {'REGISTER', 'UNDO'}
@@ -245,7 +245,7 @@ class HAIRMESH_OT_confirm_conversion(bpy.types.Operator):
         if P is None or not P.conv:
             self.report({'INFO'}, _no_pending(P) or 'No HairMesh project')
             return {'CANCELLED'}
-        pairs = CONV.adoptions(P)                                   # (before Confirm forgets what each pending mesh replaces)
+        pairs = {new: P.items[old] for new, old in CONV.adoptions(P).items()}   # (before Confirm forgets what each pending mesh replaces)
         n = CONV.confirmConversion(P)
         meshes.adopt(context, root, P, pairs)                                   # (lot 1.1d: the user's object of a replaced mesh stays; fork.41: refilled only when it must)
         session.save_project(root, P)

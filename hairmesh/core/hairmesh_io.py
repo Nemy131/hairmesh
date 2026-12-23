@@ -404,7 +404,8 @@ def _item_from_dict(o, proj):
         data = M.MeshData(pos=[_v3(p) for p in d['pos']], faces=[list(f) for f in d['faces']]) if d else None
         return M.MeshItem(**c, data=data, pending=bool(o.get('pending')), srcSurfs=list(o.get('srcSurfs') or []), srcCrowns=list(o.get('srcCrowns') or []),
                           srcPatches=list(o.get('srcPatches') or []), symBaked=bool(o.get('symBaked')),  # fork.16
-                          smoothN=bool(o.get('smoothN')))
+                          smoothN=bool(o.get('smoothN')), srcOrder=_copy(o['srcOrder']) if o.get('srcOrder') else None,
+                          away=list(o['away']) if o.get('away') else None)   # fork.41
     return M.Item(**c)
 
 
@@ -602,6 +603,10 @@ def snapshot(proj, mesh_data=True):
                      pending=it.pending, srcSurfs=list(it.srcSurfs), srcCrowns=list(it.srcCrowns or []), symBaked=bool(it.symBaked))
             if it.srcPatches:                                       # fork.16: omitted when empty so files without patches stay byte-identical
                 o['srcPatches'] = list(it.srcPatches)
+            if it.srcOrder:                                         # fork.41: both omitted when unset, as srcPatches
+                o['srcOrder'] = _copy(it.srcOrder)
+            if it.away:
+                o['away'] = list(it.away)
             if it.smoothN:
                 o['smoothN'] = True                                 # 1.0.2 (1321)
         elif t == 'tube':
