@@ -106,11 +106,12 @@ def startConversionSteps(P, T, crown_data=None, reuse=None, replace=True, strand
             if got is not None:
                 mesh.data, mesh.symBaked, mesh.token, *was = got
                 CV.fillConvs(P, mesh)                               # (what building it would have done to the groups' conv)
-                # fork.41; fork.43: with strands, the order of the walls is known where they are made (strandmesh.make): the
-                # earlier build's, the same as its signature is. It has none, a mesh of an older version: not known
+                # fork.41; fork.43: the order of the walls and the way of their rows are known where they are made (in Q, also
+                # for a mesh of walls alone that a flat lock of another group starts from): the earlier build's, the same as
+                # its signature is. It has none, a mesh of an older version: not known where Q makes it
                 was = (was and was[0]) or {}
-                mesh.srcOrder = ({**sourceOrder(P, mesh, () if mesh.srcStrands else None, T), **{k: was[k] for k in (('of', 'mirror') if mesh.srcStrands else ('mirror',)) if k in was}}
-                                 if was or not mesh.srcStrands else None)
+                mesh.srcOrder = ({**sourceOrder(P, mesh, () if was else None, T), **{k: was[k] for k in ('of', 'mirror') if k in was}}
+                                 if was or not SM.through(P, mesh, ids) else None)
             else:
                 _build(P, mesh, T, crown_data, strands, ids)
             conv['entries'].append(mesh.id)
@@ -212,17 +213,18 @@ def wallOrder(P, surfs, parent, T):
     """the walls of a mesh in the order buildConvMesh joins them (mergeUnits, lockGroups): [id, its curves, the columns of
     its surfaces] and, fork.43, '-' when its rows run from the tip to the root: a wall tied to another lock takes the way of
     that one (buildRowTables), and turned over as well it has the very faces it had, their vertices from its other end"""
-    def back(s):
+    def back(s, walls):
         c = P.items.get(s.a); t = T.get(s.a)
         if t is None or len(t.rows) < 2 or c is None or len(c.samples) < 2:
             return False
         r0, r1, root, tip = t.rows[0], t.rows[-1], c.samples[0].p, c.samples[-1].p   # (the rows can go on past the root, along a trunk)
         turned = r0.distanceTo(tip) + r1.distanceTo(root) < r0.distanceTo(root) + r1.distanceTo(tip)
-        if len(t.rows) == 2 and (d := CV.surfaceData(P, s, T)) is not None and d.faces:   # (one row of faces: turned over is enough)
-            turned ^= d.faces[0][0] != 0
+        if len(t.rows) == 2:                                        # (one row of faces: turned over is enough)
+            g = CV.lockGrid(P, CV.wallsOf(walls), T); d = None if g else CV.surfaceData(P, s, T)
+            turned ^= g.flip if g else d is not None and bool(d.faces) and d.faces[0][0] != 0
         return turned
     columns = lambda s: [max(1, CV.to_int32(CV.nullish(w.p.get('segs'), 0))) for w in CV.wallsOf([s])]   # (its second surface's too)
-    return [[s.id, s.a, s.b, *columns(s), *(['-'] if back(s) else [])] for u in (CV.mergeUnits(P, surfs, parent) if surfs else ()) for walls in CV.lockGroups(P, u) for s in walls]
+    return [[s.id, s.a, s.b, *columns(s), *(['-'] if back(s, walls) else [])] for u in (CV.mergeUnits(P, surfs, parent) if surfs else ()) for walls in CV.lockGroups(P, u) for s in walls]
 
 
 def sourceOrder(P, m, walls=None, T=None):
@@ -386,6 +388,11 @@ def adoptions(P):
         if e is not None:
             out[e.id] = r.id
     return out
+
+
+def keptBack(P):
+    """fork.43: the confirmed meshes that Confirm would keep, as every pending mesh that is to replace them has no face"""
+    return [m for i in (P.conv or {}).get('replaced') or () if (m := P.items.get(i)) is not None and _empties(P, P.conv, m)]
 
 
 def confirmConversion(P):

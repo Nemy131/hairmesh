@@ -82,10 +82,15 @@ def _why_tooltip(context, fn, doc):
     return why or doc
 
 
-def _done_report(n, seconds, stats, outside=0):
+def _kept_text(names):
+    """fork.43: the meshes that stay because the new ones have no faces (Confirm would lose them)"""
+    return f'No faces came out for {", ".join(names)}: the earlier mesh stays' if names else ''
+
+
+def _done_report(n, seconds, stats, outside=0, kept=()):
     reused = stats.get('reused', 0)
     how = f' ({stats.get("built", n)} built, {reused} unchanged)' if reused else ''
-    return f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Conversion)' + (f'. {strands_outside(outside)}' if outside else '')   # fork.43
+    return f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Conversion)' + (f'. {strands_outside(outside)}' if outside else '') + (f'. {_kept_text(kept)}' if kept else '')   # fork.43
 
 
 class HAIRMESH_OT_convert(bpy.types.Operator):
@@ -143,7 +148,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
         meshes.just_built(self.root, P, made)                       # (a crown's mesh has no signature: not rebuilt by the live.update below, 3.8a)
         with slow.part('the preview and the objects (live.update)'):
             live.update(context, self.root)
-        self.report({'INFO'}, _done_report(len(made), time.perf_counter() - self.t0, self.stats, len(SM.outside(P))))
+        self.report({'INFO'}, _done_report(len(made), time.perf_counter() - self.t0, self.stats, len(SM.outside(P)), [m.name for m in CONV.keptBack(P)]))
         return {'FINISHED'}
 
     def execute(self, context):
@@ -256,11 +261,12 @@ class HAIRMESH_OT_confirm_conversion(bpy.types.Operator):
             self.report({'INFO'}, _no_pending(P) or 'No HairMesh project')
             return {'CANCELLED'}
         pairs = {new: P.items[old] for new, old in CONV.adoptions(P).items()}   # (before Confirm forgets what each pending mesh replaces)
+        kept = _kept_text([m.name for m in CONV.keptBack(P)])                   # fork.43
         n = CONV.confirmConversion(P)
         meshes.adopt(context, root, P, pairs)                                   # (lot 1.1d: the user's object of a replaced mesh stays; fork.41: refilled only when it must)
         session.save_project(root, P)
         live.update(context, root)
-        self.report({'INFO'}, f'Conversion confirmed: {n} mesh{"" if n == 1 else "es"}')
+        self.report({'INFO'}, f'Conversion confirmed: {n} mesh{"" if n == 1 else "es"}' + (f'. {kept}' if kept else ''))
         return {'FINISHED'}
 
 

@@ -1018,6 +1018,37 @@ class Laid(unittest.TestCase):
         self.assertEqual(u.data.faces, v.data.faces)
         self.assertGreater(max(abs(p.y - q.y) for p, q in zip(u.data.pos, v.data.pos)), 1.0)
         self.assertIs(CONV.sameSources(v, u), False)
+        self.assertIn('-', u.srcOrder['of'][0] + v.srcOrder['of'][0])
+        CONV.confirmConversion(P); had = {m.parent: m for m in P.of_type('mesh')}   # (converted again with nothing changed: not made again)
+        CONV.startConversion(P, ready(P), reuse=lambda m: (had[m.parent].data, False, had[m.parent].token, had[m.parent].srcOrder))
+        for m in map(P.items.get, P.conv['entries']):
+            self.assertEqual(m.srcOrder, had[m.parent].srcOrder); self.assertIs(CONV.sameSources(m, had[m.parent]), True)
+
+    def test_one_row_of_faces(self):
+        """a lock of one row of faces turned over begins at its other end: the side is its grid's, not a wall's"""
+        said = []
+        for bulge in (0.4, -0.4):
+            P = project(); a = group(P, 'A')
+            line(P, None, [(-4, 2, -2), (4, 0, 2)]); e = [line(P, a, [(x, 1.8, 0.8), (x, 1.3, 0.9)]) for x in (0.5, 0.9)]; curves.rebuild_dirty(P)
+            WL.makeSurface(P, *e).p.update(segs=2, b2on=True, b2segs=2, bulge=bulge)
+            P = IO.load_project_text(IO.project_file_text(P)); said.append(convert(P)[0])
+        u, v = said
+        self.assertEqual(u.data.faces, v.data.faces)
+        self.assertGreater(max(abs(p.y - q.y) for p, q in zip(u.data.pos, v.data.pos)), 0.3)
+        self.assertIs(CONV.sameSources(v, u), False)
+
+    def test_far_curve_of_the_lock(self):
+        """a flat lock on two curves of a closed lock of another group: every curve of that lock places its rows"""
+        P = project(0.25); a = group(P, 'A'); b = group(P, 'B')
+        cs = [line(P, a, [(x, 2 - 0.5 * k, z) for k in range(4)]) for x, z in ((0, 0), (0.6, 0), (0.6, 0.6), (0, 0.6))]; curves.rebuild_dirty(P)
+        for i in range(4):
+            WL.makeSurface(P, cs[i], cs[(i + 1) % 4])
+        f = flat(P, b, [(0.3, 1.0, -0.1), (0.3, 0.5, -0.5), (0.3, 0.0, -0.7)], ends=[cs[0].anchors[2], cs[1].anchors[2]])
+        m = {m.parent: m for m in convert(P)}[b.id]; grids = Signature.grids(P); sig = CONV.meshSignature(P, m, grids)
+        self.assertEqual(SM.roster(P, [m], {f.id}), {f.id})
+        q = cs[2].anchors[1].pos; q.x += 0.2; q.y -= 0.2; cs[2].dirty = True; P.gen += 1
+        self.assertNotEqual(CONV.meshSignature(P, m, Signature.grids(P)), sig)
+        self.assertIn(cs[2].id, SM._reach(P, m, SM.sources(P)))
 
     def test_mirror_reused(self):
         """a mesh not built again keeps the images it was built with, also when its data was read from a file"""

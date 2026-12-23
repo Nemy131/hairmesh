@@ -73,7 +73,8 @@ Press **D** and open the **Conversion** tab.
    the sliders edit.
 3. Click **Convert**. The new meshes appear in orange. This is a preview: change the sliders and it follows. Press
    **Esc** during a long conversion to stop it without changing anything.
-4. Click **Confirm** to keep the meshes, or **Cancel** to drop them.
+4. Click **Confirm** to keep the meshes, or **Cancel** to drop them. When a new mesh has no faces at all, Confirm keeps the
+   earlier one and says so.
 
 A group's own sheet (select the group in the Outliner) has the same sliders under **Conversion — This Group Only**,
 plus **Convert This Group**, **Match Project** for the loop step, and **Container** (sub-groups inside are converted
