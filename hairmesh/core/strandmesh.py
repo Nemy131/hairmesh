@@ -484,7 +484,7 @@ def _curveKey(c):
 def _reach(P, mesh, srcs):
     """{id: curve} of the curves whose locks can shape the mesh once the strands `srcs` are walls: those of its walls,
     crowns, patches and strands, the other curve of every wall on them (all the curves of a lock place its rows), what
-    shares an anchor with them, an attached end, what a flat lock starts from, the locks of an Even Loops item they are
+    shares an anchor with them, the curve an end is attached to (that one alone: not the rest of its lock), what a flat lock starts from, the locks of an Even Loops item they are
     under; with a Proxy Shell in effect, all"""
     from .groups import curvesIn
     from .scene import _evenshell_on, _evenshell_sig
@@ -499,10 +499,11 @@ def _reach(P, mesh, srcs):
         across.setdefault(s.a, []).append(s.b); across.setdefault(s.b, []).append(s.a)
     seen = {}
     stack = []
+    alone = set()                                                   # (reached by an attached end only)
 
-    def add(c):
-        if c is not None and c.type == 'curve' and c.id not in seen:
-            seen[c.id] = c; stack.append(c)
+    def add(c, attached=False):
+        if c is not None and c.type == 'curve' and (c.id not in seen or c.id in alone and not attached):
+            seen[c.id] = c; stack.append(c); (alone.add if attached else alone.discard)(c.id)
     if any(_evenshell_on(_evenshell_sig(k)) for k in P.shells()):   # (a Proxy Shell reaches every lock)
         for c in curves:
             add(c)
@@ -537,13 +538,14 @@ def _reach(P, mesh, srcs):
     while stack:                                                    # what can be welded to them, or shares an Even Loops item with them
         while stack:
             c = stack.pop()
-            for i in across.get(c.id, ()):
+            for i in () if c.id in alone else across.get(c.id, ()):
                 add(byId.get(i))
             for a in c.anchors:
                 for h in onCurve.get(a.id, ()):
-                    add(h)
+                    if h is not c:
+                        add(h)
                 if a.att is not None:
-                    add(byId.get(a.att.c))
+                    add(byId.get(a.att.c), attached=True)
         for c, hosts in ribs:
             if c.id in seen or any(h.id in seen for h in hosts):
                 for h in (c, *hosts):

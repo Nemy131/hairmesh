@@ -436,6 +436,18 @@ def test_no_face_said():
     check('one mesh alone', m('blender.convert_op')._kept_text(['A mesh']) == 'No faces came out for A mesh: the earlier mesh stays')
 
 
+def test_moved_preview():
+    """a preview moved alone, its strand attached to a wall of another group: an edit of that wall's far curve is none of it"""
+    def make(P):
+        line(P, None, [(-14, 8, -8), (14, -6, 8)]); s = wall(P, group(P, 'A'), 0.0)
+        t = strand(P, group(P, 'B'), -1.0, bend=0); P.items[t.src].anchors[0].att = m('core.model').Attachment(c=s.a, t=0.5)
+    build(make); op('convert'); root, P = state(); x = pending(P, 'B').data.pos[0].x
+    move([pending(P, 'B').id], 'grab_anchors', delta=(3.0, 0.0, 0.0)); root, P = state()
+    check('the preview moved', abs(pending(P, 'B').data.pos[0].x - x - 3) < 1e-6)
+    w = P.of_type('surface')[0]; P.items[w.b].anchors[1].pos.z += 0.05; commit(root, P, [w.b]); root, P = state()
+    check('it stays where it was put', abs(pending(P, 'B').data.pos[0].x - x - 3) < 1e-6, pending(P, 'B').data.pos[0].x - x)
+
+
 def test_older_way():
     """a wall of one row of faces converted by fork.41 or fork.42, whose files do not say which way its rows run"""
     seen = 0
@@ -446,10 +458,15 @@ def test_older_way():
             m('core.curves').rebuild_dirty(P); m('core.walls').makeSurface(P, *c).p['segs'] = 1
         build(make); again(); root, P = state(); it = mesh_of(P); obj(root, it).data.uv_layers.new(name='Mine')
         of = it.srcOrder['of'][0]
-        if '-' not in of:
-            continue
-        seen += 1; of.remove('-'); commit(root, P); again(); root, P = state(); it = mesh_of(P)
-        check(f'converted again unchanged: the work stays, the way is known ({x}, {way})', 'Mine' in obj(root, it).data.uv_layers and it.srcOrder['of'][0][-1] == '-', it.srcOrder['of'])
+        mark = of[-1]; seen += mark == '-'; of.remove(mark); commit(root, P); again(); root, P = state(); it = mesh_of(P)
+        check(f'converted again unchanged: the work stays, the way is known ({x}, {way})', 'Mine' in obj(root, it).data.uv_layers and it.srcOrder['of'][0][-1] == mark, it.srcOrder['of'])
+        it.srcOrder['of'][0].remove(mark)                           # (the same file, the wall taken to the other side of the center before)
+        for c in P.curves():
+            if c.parent is not None:
+                for q in c.anchors:
+                    q.pos.x -= 2 * x; q.pos.z -= 2 * z
+        commit(root, P); again(); root, P = state(); it = mesh_of(P)
+        check(f'... moved first: made again, not kept upside down ({x}, {way})', it.srcOrder['of'][0][-1] not in (mark,) and 'Mine' not in obj(root, it).data.uv_layers, it.srcOrder['of'])
     check('some of these walls run from the tip', seen)
 
 
@@ -873,7 +890,7 @@ def main():
         kept = CO._kept_text; CO._kept_text = lambda names: KEPT.append(kept(names)) or KEPT[-1]
         CO._done_report = lambda *a, **k: SAID.append(said(*a, **k)) or SAID[-1]
         for fn, *args in ((test_convert,), (test_nothing,), (test_views,), (test_undo,), (test_reopen, tmp), (test_original_file, tmp), (test_pending_edit,),
-                          (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_no_face_said,), (test_older_way,), (test_keeps_work,), (test_keeps_the_same_part,),
+                          (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_no_face_said,), (test_older_way,), (test_moved_preview,), (test_keeps_work,), (test_keeps_the_same_part,),
                           (test_other_part,), (test_dragged,), (test_reversed,), (test_kept_reopened, tmp), (test_reused_order,), (test_undo_changes_nothing,),
                           (test_the_mesh_moved_out,), (test_button_then, tmp), (test_button_hides,), (test_places_in_the_tree,), (test_mirror_plane,), (test_reopened_frame, tmp), (test_symmetry_container_copy,)):
             try:
