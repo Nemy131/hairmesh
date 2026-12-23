@@ -1,5 +1,69 @@
 # Changelog
 
+## 1.2.0+fork.45 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.44 and were checked only in Blender 5.3.0.
+
+- **Draw a strand in one stroke.** The Draw page has a fourth mode, **Strand**. One drag makes a curve with a Profile
+  modifier, and Extras when the preset has some, as one undo step. Before, it took a Freehand stroke, a profile, **Apply**
+  and then the radius of each part and the tip.
+  - The circle at the cursor is the width of the strand at its widest place. It is the circle of **Lock**, with the same
+    keys. During a stroke only **[** and **]** change it.
+  - The strand is turned to lie on the head along its whole length; an ear or eyelashes on its way do not turn it over.
+    **Distance from Head** counts to its inner side, not to its middle, and each place is lifted by the depth the strand has
+    there, so that it does not sink into the head and a thin root stays close to it. Two heads were measured, with the six
+    built-in presets, against the same strokes drawn in **Freehand** and given the same modifier:
+    - A simple test head, a closed skull shape of 2,560 faces without a face or ears. With six strokes for each preset, none
+      of 9,360 points of the strands were inside it. The Freehand ones had 21 % inside.
+    - A detailed character head with two-sided faces (25,500 pairs of triangles, back to back). With 320 random strokes on
+      its front, sides, back and crown, in five widths, 0.4 % of the points were inside. 292 strands had none; the worst had
+      21 %. The Freehand ones had 16 % inside.
+  - Which side of the head is out is worked out from its shape, not from the normals in the file. So it also works on heads
+    with every face twice, the second time turned, or with a turned shell for an outline. On the character head above it
+    is right for all but 10 of 25,500 triangles, which are in the eyes. The first stroke on that head, and the first one
+    after each undo, takes 0.1 to 0.2 seconds longer for it.
+  - **Smoothing** evens out a shaky stroke, so that the curve gets few anchors and no corners from it. A long, shaky stroke
+    on the test head got 4 anchors; in Freehand it got 31. Freehand and its **Simplify** are as before.
+  - The ends are not joined to the anchors and curves under them, so strands can lie on each other without moving
+    together.
+- **Strand presets.** A preset holds a whole strand: its three profiles, thickness, rotation, tip, Bend Angle, the values
+  set per anchor and the Extras with their paint. Profile presets hold one cross-section, and Copy Modifier lasts for the
+  session and leaves the Extras out.
+  - Six are built in: **Diamond Lock**, **Ridge Lock**, **Bangs**, **Side Lock**, **Twintail** and **Wisp**.
+  - **Save Strand Preset** keeps your own in the add-on preferences, for every file. **Apply Strand Preset** puts one on all
+    selected curves; each strand keeps its width. Both are on the modifier's sheet. Apply is also on
+    the Profile page, and Save on the Draw page.
+  - The rotation in a preset is relative to the head, so the same preset lies flat anywhere on it. After you move a
+    strand's root, apply the preset again to realign it.
+  - The Extras of a strand are replaced only when the preset has some.
+- The project's data is the same as in fork.44. Strands drawn this way open in earlier versions.
+
+Known limitations:
+
+- A file saved with the Draw page on **Strand** shows no Mode in an earlier version. Draw works there as in **Anchors**, and
+  the console shows a warning. Pick another mode before you save, or there.
+- A strand is turned to the head when it is drawn and when a preset is applied, not while you edit it. **Paste Modifier**
+  copies the rotation as it is.
+- **Apply Strand Preset** does not move the curve: on a curve drawn close to the head, a thick preset can reach into it.
+- A preset does not hold a **Strand Curve**, which belongs to its own curve. Applying a preset leaves it in place.
+- The circle is the width without Extras: Curls, Noise and Thickness can make the strand wider.
+- On a detailed head parts of a strand can still go into it (see the numbers above), mostly where the stroke steps onto an
+  ear, over the face, or from one part of the head to another behind it. Raise **Distance from Head**, or move its anchors.
+- Over hair that is already there, a strand follows the hair, but can go under a lock where the hair has a step.
+- A stroke lands only on faces that look towards you, as in Freehand. A head with single faces that look inwards, or some in
+  and some out, cannot be drawn on there: the stroke goes through to the far side. In Blender's Edit Mode, select all and
+  use **Mesh > Normals > Recalculate Outside**, then click the head's button in the Project tab (**Set Head**) again.
+- On a head with a shell for an outline, a stroke is drawn on the skin. Where the shell stands farther off than the strand,
+  the strand lies between the skin and the shell. Raise **Distance from Head**, or set a head without the shell.
+- The stroke shows as a line; the volume appears when you release. Pen pressure does not change the width.
+- With **Symmetry** and **Weld Seam**, a thin strand on the mirror plane can come out of **Convert** with small holes
+  (open, non-manifold edges). The same happens to a curve with a Profile modifier drawn in the other modes, also before this
+  version. Lower the **Weld Distance**, or turn Weld Seam off.
+- Your strand presets are saved with Blender's preferences. Blender does that by itself when you quit; with **Auto-Save
+  Preferences** off, use **Save Preferences** in Blender's Preferences window, or they are gone with the session.
+- A strand keeps the same number of faces around it up to its tip, also where it gets thin.
+- One stroke makes one strand, not a bundle, and Strand sets up no UV maps.
+
 ## 1.2.0+fork.44 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.43 and were checked only in Blender 5.3.0.

@@ -343,6 +343,7 @@ def head_trimesh(P):
             for k in range(1, len(f) - 1):
                 idx.extend((f[0], f[k], f[k + 1]))
         mesh = TriMesh(pos, idx, FrontSide)
+        mesh.corners = [len(f) for f in faces]                      # ours (fork.45): which triangles make a face (pick.head_outward)
     P._memo['head_trimesh'] = (key, mesh)
     return mesh
 

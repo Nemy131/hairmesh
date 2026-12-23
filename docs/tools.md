@@ -219,7 +219,7 @@ The Draw page (HairMesh Menu, Selection tab) sets:
 
 - **New Curves Go To**: the group that gets the next curve, with **Change Group**;
 - **New Anchors**: **Smooth** or **Sharp**;
-- **Mode**: **Anchors**, **Freehand** or **Lock**.
+- **Mode**: **Anchors**, **Freehand**, **Lock** or **Strand** (fork.45).
 
 In Anchors and Freehand, the first and the last point of a curve join what they fall on: over an anchor the end welds
 into it, and over the body of a curve it is attached to that curve, as when you drag an end there. Before you click,
@@ -258,6 +258,47 @@ The page shows **Width** and **Starts**, which says how the next lock starts:
 - **Branch From N Anchors**: with three or more selected, a volume branch.
 
 Its sheets are described under [Flat Lock and Volume Branch](#flat-lock-and-volume-branch).
+
+### Strand mode
+
+*(Fork, 1.2.0+fork.45.)* Drag a stroke. When you release, it becomes a strand with volume: a curve with a Profile
+modifier, and Extras when the preset has some. That is one undo step, and the new curve is selected. During the stroke you
+see its line; the strand appears when you release. **Esc** during a stroke cancels it.
+
+The circle at the cursor is the width of the strand at its widest place, measured at the depth of the middle of the
+stroke. What Extras such as Curls or Thickness add is not counted in it. Between strokes the keys of Lock change it:
+**[** and **]**, **F**, **Ctrl+Shift + left drag** up / down or **Ctrl + right drag**. During a stroke only **[** and **]**
+do, and the width you release with counts. Lock and Strand share the same **Width**.
+
+The page has:
+
+- **Strand Preset**: what the strand looks like (see [Strand presets](#strand-presets)), with icons to save one and to
+  delete one of your own;
+- **Width**: the circle, in pixels;
+- **Project On**: as in Freehand;
+- **Distance from Head**: how far the inner side of the strand sits off the surface. In Freehand it is the curve that sits
+  there; here the curve goes farther out by the depth of the profile, more where the strand is thick and less at a thin root or
+  tip, so that its inner side does not sink into the head;
+- **Smoothing**: evens out a shaky stroke. Higher values smooth more and round off tight turns. The two ends stay where
+  you drew them.
+
+**New Anchors** and **New Curves Go To** count as in the other modes.
+
+The strand is turned so that it lies on the head. The modifier has one rotation each for the start, the middle and the end;
+they are set so that the profile faces away from the surface along the whole strand as well as it can. An ear or eyelashes
+on its way do not turn it over. Where the strand hangs away from the head, it keeps about the turn of the last place before
+it that is close to the head, counted from the root. Without a head, or when the whole strand is far from it, the profile is
+not turned.
+
+The head may have every face twice, the second time turned, or an inverted shell for an outline. With single faces, they
+have to look outwards: a stroke goes through a face that looks away from you and lands on the far side
+([A stroke goes through the head](troubleshooting.md#a-stroke-goes-through-the-head)).
+
+On a head with a face and ears, a part of a strand can still go into the surface, mostly where the stroke steps onto an ear
+or over the edge of a part to another one behind it. Raise **Distance from Head**, or move the anchors there.
+
+The ends of a strand are **not joined** to the anchors and curves under them, also without **Ctrl**. Strands lie on top of
+each other, and a joined end would move with the strand below. To join one, drag its end anchor in Select.
 
 ## Scissors
 
@@ -477,6 +518,8 @@ The sheet of a Profile modifier has:
 - **Auto Radius**: sets the radius from the width of the existing locks (or the curve length);
 - **Copy Modifier** and **Paste Modifier**: the paste puts the copied profile and settings on the selected curves (a
   curve without a modifier gets one). **Paste Modifier** is also on the sheet of a curve while one is copied;
+- **Save Strand Preset** and **Apply Strand Preset** (fork.45): the whole strand as a preset, kept in the add-on
+  preferences ([Strand presets](#strand-presets));
 - **Copy Profile** copies just the Start, Middle and End cross-sections. Select one or more curves or Profile
   modifiers and click **Paste Profile** on the curve or modifier sheet. Each existing modifier keeps its Radius,
   Rotation, Collapse the Tip, Tip Length, Loop Step and Bend Angle. Curves without a modifier use the defaults from **Apply**.
@@ -499,6 +542,42 @@ the value is interpolated again at the anchor's new position. **Copy Modifier** 
 distance along the curve as a fraction of its length. **Convert to Curves & Walls** adds sections where the tilt
 turns, aiming for at most 45° per section. It stops adding sections for tilt at 160 in total, so larger turns
 can remain.
+
+### Strand presets
+
+*(Fork, 1.2.0+fork.45.)* A profile preset is one cross-section. A **strand preset** is a whole strand without its curve:
+
+- the Start, Middle and End profiles, and the thickness and rotation of each;
+- **Collapse the Tip** and **Tip Length**, **Bend Angle**, and **Loop Step** when the strand has its own;
+- the thickness, tilt and Curl Twist set per anchor, by their place along the curve;
+- the Extras (Mask, Thickness, Twist, Noise, Curls) with their paint, their order and their eyes, and which of them each
+  Mask affects.
+
+It does not hold the curve itself, a [Strand Curve](#strand-curve) or the strand's size. Lengths are kept as a share of
+the strand's width, so a preset looks the same on a thin and on a wide strand.
+
+**Built in:** **Diamond Lock**, **Ridge Lock**, **Bangs**, **Side Lock**, **Twintail** and **Wisp**. None of them has Extras.
+They cannot be deleted. A preset of your own may have the name of a built-in one: the menu then marks it with **(User)**.
+
+**Save.** Select a strand (its modifier or its curve; with several, the last one counts) and click **Save Strand Preset**
+on the modifier's sheet, or the save icon on the Draw page in Strand mode. Enter a name. Turn on **Overwrite Existing**
+only when you want to replace a preset with the same name. Your presets are kept in the add-on preferences, not in the
+.blend, so every file can use them. Blender saves its preferences when you quit; with **Auto-Save Preferences** off, use
+**Save Preferences** in the Preferences window. Strands you already made do not change when you overwrite or delete a preset.
+
+**Use.** Pick one on the Draw page and draw, or put it on curves you already have with **Apply Strand Preset**, on the
+modifier's sheet, or on the Profile page when no modifier's sheet is shown. It works on all selected curves in one undo step:
+
+- a curve without a modifier gets one, with the width **Auto Radius** gives;
+- a strand keeps its width, and takes everything else from the preset;
+- its Extras are replaced only when the preset has some. Otherwise they stay as they are;
+- its Strand Curve stays, and so does its own Loop Step when the preset has none;
+- the curve does not move. On a curve drawn close to the head, a thick preset can reach into it.
+
+**Rotation is relative to the head.** A preset remembers how the profile is turned from the surface of the head, not from
+the curve. The same preset therefore lies flat on the top, on the sides and at the back. The turn is worked out when you
+draw or apply. After you move the root of a strand far, it can stand at an angle: apply the preset again and it is
+realigned. **Paste Modifier** works as before and copies the rotation as it is.
 
 ### Bend Angle
 

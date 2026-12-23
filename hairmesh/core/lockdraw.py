@@ -10,13 +10,15 @@ keys to it) ask here. Line numbers refer to reference/hair-modeler.clean.html, 1
   11371); the core reads its half (rib.RIB_R_MIN..RIB_R_MAX = 3..400, 11372)
   Ctrl + RMB drag  right = wider: S.ribR = clamp(r0 + dx, 3, 400) (7731)
   [ / ]  ours: x0.85 / x1.15 as the brush's radius (8018-8019); F: Blender's radial control, as the brush's
-  (the original's Ctrl + wheel, 7901, is not ported: the wheel stays Blender's zoom)"""
+  (the original's Ctrl + wheel, 7901, is not ported: the wheel stays Blender's zoom)
+fork.45: the Strand mode reads the same circle, there the widest place of the strand a stroke makes"""
 from .js import clamp
 from .rib import RIB_R, RIB_R_MAX, RIB_R_MIN
 
 W_MIN = 2 * RIB_R_MIN                                               # 6 px
 W_MAX = 2 * RIB_R_MAX                                               # 800 px
 W_DEFAULT = 2 * RIB_R                                               # 60 px (S.ribR = 30, 5818)
+WIDTH_MODES = ('LOCK', 'STRAND')                                   # fork.45: the Draw modes the width circle lives in
 SNAP = 5                                                            # Ctrl in the radial control: Blender snaps a size to 10 px of diameter
 
 
@@ -77,6 +79,19 @@ def lock_key(t, v, shift, ctrl, alt, oskey=False):
     if t == 'LEFTMOUSE' and ctrl and shift:                         # (fork: 3ds Max's Shift+Ctrl + drag, the brush size)
         return 'max_drag'
     return None
+
+
+def stroke_key(t, v, shift, ctrl, alt, oskey=False):
+    """fork.45: what a key does while a Strand's stroke is drawn: 'smaller' | 'bigger' | None. The rest of lock_key waits
+    for the release: F ends with a click and the drags need the button the stroke holds"""
+    what = lock_key(t, v, shift, ctrl, alt, oskey)
+    return what if what in ('smaller', 'bigger') else None
+
+
+def strand_radius(w, ui, per_px):
+    """fork.45: half the width of a strand in the model's units: the circle of a width `w` (px at 100 %) at the UI scale
+    `ui`, `per_px` model units to a pixel (worldPerPixelAt)"""
+    return half(w) * ui * per_px
 
 
 def leave_to_width(t, v, shift, ctrl, alt, adjusting, oskey=False):

@@ -2715,6 +2715,9 @@ def how_to(context):
     if sub == 'DRAW' and hm.draw_mode == 'LOCK':
         from .ops_draw import LOCK_HELP
         return 'Draw > Lock', LOCK_HELP
+    if sub == 'DRAW' and hm.draw_mode == 'STRAND':                  # fork.45
+        from .ops_draw import STRAND_HELP
+        return 'Draw > Strand', STRAND_HELP
     return label, {'SELECT': SELECT_HELP, 'DRAW': DRAW_HELP}[sub]
 
 

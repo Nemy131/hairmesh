@@ -9,7 +9,8 @@ The Draw page of the D is ours (the original's Draw has no panel, renderToolPane
 how its anchors are born, and its mode: Anchors, the flow above, or Freehand (ours, core/freehand.py): a modal that lives one
 stroke, from the press to the release. It collects points and shows them; the fit, the curve and the walls' preview
 come at the release, in the operator's own undo step, the way a drawing ends. Between strokes no modal runs, so
-navigation, Ctrl+Z and the pies are Blender's and the tool's.
+navigation, Ctrl+Z and the pies are Blender's and the tool's. fork.45: Strand, a Freehand stroke under the Lock's width
+circle; the release makes the curve and the Strand Preset on it, as wide as the circle at its widest.
 
 The geometry is the core's (edit.placePoint over the head kept in the project, with the three.js raycaster port),
 so a click here and the same ray in the original land on the same point. The viewport only supplies the ray."""
@@ -39,7 +40,7 @@ LOCK_HELP = '\n'.join(('Click: a point of the lock\'s middle line; each gets the
                        'three or more start a volume branch through them all. That first click only starts it.',
                        'Enter: finish the lock. Esc: finish, back to Select.',
                        'Select the curve: Profile Smoothing, Tip, the brushes, Convert. Select its anchors: the width and rotation there.'))
-_running: list = [None]                                             # the drawing modal of Anchors / Lock while it runs (brush.py: its own header waits)
+_running: list = [None]                                             # the drawing modal of Anchors / Lock, or of a Strand's stroke, while it runs (brush.py: its own header waits)
 
 
 def draw_running():
@@ -50,6 +51,14 @@ FREEHAND_HELP = '\n'.join(('LMB drag: draw a stroke; each stroke is a curve.',
                            'Select two strokes, then Walls in the pie: a wall between them.',
                            'Esc: back to Select.'))
 STROKE_KEYS = ((('LMB',), 'Release: Finish Stroke'), (('Esc',), 'Cancel Stroke'), (('MMB',), 'Navigate'))
+# fork.45: the Strand mode
+STRAND_HELP = '\n'.join(('LMB drag: draw a stroke from the root to the tip; each stroke is a finished strand with the Strand Preset.',
+                         'The circle at the cursor: the strand at its widest. [ ] also during the stroke, the width at the release counts.',
+                         'Between strokes: F the width. Ctrl + Shift + left drag up / down, or Ctrl + right drag: the same.',
+                         'A strand joins nothing: its ends never weld or attach to the hair under them.',
+                         'Project On: Surface lands on what is nearest, Head on the head alone.',
+                         'Esc during a stroke: cancel it. Esc: back to Select.'))
+STRAND_KEYS = ((('LMB',), 'Release: Finish Strand'), (('[', ']'), 'Width'), (('Esc',), 'Cancel Stroke'), (('MMB',), 'Navigate'))
 TIMES = {'move': [], 'release': []}                                  # seconds, the last ones (tools/sim_c49_freehand_perf.py)
 
 # the cursor's ray, the camera direction and the pivot in the model's space, and the head's visibility, live in
@@ -79,17 +88,19 @@ def simplify_text(hm):
 
 
 class HAIRMESH_OT_draw_curve(bpy.types.Operator):
-    """Draw a hair curve: in Anchors each click places an anchor on the head (or on a plane facing the view), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. An end that falls on a lit anchor welds into it, on a curve's body attaches to it (Ctrl: neither)"""
+    """Draw a hair curve: in Anchors each click places an anchor on the head (or on a plane facing the view), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve; in Strand the release makes a finished strand as wide as the circle. An end that falls on a lit anchor welds into it, on a curve's body attaches to it (Ctrl: neither)"""
     bl_idname = 'hairmesh.draw_curve'
     bl_label = 'Draw HairMesh Curve'
     bl_options = {'REGISTER', 'UNDO'}
 
     points_json: StringProperty(name='Points', description='Non-modal form: a JSON list of [x, y, z] points in the model space (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
-    stroke_json: StringProperty(name='Stroke', description='Non-modal form of a Freehand stroke: a JSON {"pts": [[x, y, z]...], "normals": [[x, y, z] or null...]} on the surface, in the model space (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
+    stroke_json: StringProperty(name='Stroke', description='Non-modal form of a Freehand stroke: a JSON {"pts": [[x, y, z]...], "normals": [[x, y, z] or null...]} on the surface, in the model space; with "mode": "STRAND", "radius": half the width in model units and "preset": its key (else the current one), a stroke of the Strand mode (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     group: IntProperty(name='Group', description='Non-modal form: the group id the curve goes into (-1: the active collection)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
     ends_json: StringProperty(name='Ends', description='Non-modal form: what the first and the last anchor of the curve fall on, a JSON {"first": ["weld", anchor id] or ["attach", curve id] or null, "last": the same} (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     lock_json: StringProperty(name='Lock', description='Non-modal form of the Lock mode: a JSON {"anchors": [ids selected before], "width": px, "pixel": model units per pixel, "view": [x, y, z] the view direction} (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
-    stroke = None                                                   # the Freehand's stroke in course (core/freehand.py); None: Anchors, or no stroke
+    stroke = None                                                   # the Freehand's or the Strand's stroke in course (core/freehand.py); None: Anchors, or no stroke
+    mode = None                                                     # the drawing's mode; None: Freehand
+    given = None                                                    # fork.45: stroke_json's object of a Strand (the non-modal form)
 
     @classmethod
     def poll(cls, context):
@@ -109,6 +120,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         from . import brush
         if brush.over_ui(context, event):
             return {'PASS_THROUGH'}                                 # (the N panel, the toolbar over the view: their own click)
+        if hm.draw_mode == 'STRAND':
+            return self._strand_start(context, event)
         self.mode = hm.draw_mode
         self.lock_anchors = None
         if self.mode == 'LOCK':                                     # (ribDrawOn: the anchors of other curves selected before, in pick order, 6209)
@@ -130,8 +143,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def _diameter(self, context):
-        """the Lock's circle (its width, px at 100 %); None in Anchors: no circle, Blender's own pointer"""
-        if getattr(self, 'mode', None) != 'LOCK':
+        """the Lock's or the Strand's circle (its width, px at 100 %); None in Anchors: no circle, Blender's own pointer"""
+        if getattr(self, 'mode', None) not in LD.WIDTH_MODES:
             return None
         from . import brush
         return brush.props(context).lock_width
@@ -150,6 +163,9 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         if self.mode == 'LOCK':
             from . import brush
             live.header(area, f'HairMesh Draw Lock ({LD.header(brush.props(context).lock_width)})', LOCK_KEYS)
+        elif self.mode == 'STRAND':
+            from . import brush
+            live.header(area, f'HairMesh Strand ({LD.header(brush.props(context).lock_width)})', STRAND_KEYS)
         else:
             live.header(area, 'HairMesh Draw', KEYS)
 
@@ -159,13 +175,18 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         cam, piv = model_cam(self.root, context.region_data)
         return ray, cam, piv
 
+    def _view(self, context):
+        """what worldPerPixelAt reads of this view as it is now"""
+        from . import brush
+        cam_dir, cam_pos, tan_half, ortho = brush.view_frame(self.root, context.region_data)
+        return SimpleNamespace(ortho=ortho, H=context.region.height, cam_pos=cam_pos, cam_dir=cam_dir, tan_half=tan_half)
+
     def _lock(self, context):
         """rib.LockDraw of this click: the anchors selected when the drawing began, the circle's radius (S.ribR in the
         region's pixels) and worldPerPixelAt of this view"""
         from ..core.anchorbrush import worldPerPixelAt
         from . import brush
-        cam_dir, cam_pos, tan_half, ortho = brush.view_frame(self.root, context.region_data)
-        view = SimpleNamespace(ortho=ortho, H=context.region.height, cam_pos=cam_pos, cam_dir=cam_dir, tan_half=tan_half)
+        view = self._view(context)
         scale = self.P.S.scale
         return RB.LockDraw(self.lock_anchors or (), LD.half(brush.props(context).lock_width) * self.ui, lambda p: worldPerPixelAt(view, p, scale))
 
@@ -212,7 +233,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
 
     def modal(self, context, event):
         if self.stroke is not None:
-            return self._stroke_modal(context, event)
+            return self._strand_modal(context, event) if self.mode == 'STRAND' else self._stroke_modal(context, event)
         try:
             ret = self._modal(context, event)
             if _running[0] is self:
@@ -315,6 +336,10 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.min_px = freehand.MIN_PX * context.preferences.system.ui_scale
         self.hits = stroke_hits(hm, self.root, self.P)
         self._sample(context, event)
+        if self.mode == 'STRAND':                                   # (its ends join nothing: a strand laid over another stays its own)
+            self._header(context)
+            context.window_manager.modal_handler_add(self)          # (last: a raise above cancels with no handler left behind)
+            return {'RUNNING_MODAL'}
         self.first = None                                           # what the stroke's first point fell on (end_pick, with no curve yet: a probe there)
         self.first_ctrl = event.ctrl
         pts = self.stroke.pts if self.stroke is not None else []
@@ -345,7 +370,10 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
 
     def _stroke_on(self, context):
         """the sub-tool, the mode's tool or the root gone (a script, another window): the stroke ends with them"""
-        return context.scene.hairmesh.subtool == 'DRAW' and owner.visible(context) and bpy.data.objects.get(self.root_name) is not None
+        hm = context.scene.hairmesh
+        if self.mode == 'STRAND' and hm.draw_mode != 'STRAND':
+            return False
+        return hm.subtool == 'DRAW' and owner.visible(context) and bpy.data.objects.get(self.root_name) is not None
 
     def _stroke_modal(self, context, event):
         t, v = event.type, event.value
@@ -353,6 +381,9 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return self._stroke_drop(context)
         if t in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
             self._sample(context, event)
+            if self.mode == 'STRAND':
+                self._circle_at(context, event)
+                return {'RUNNING_MODAL'}
             pts = self.stroke.pts if self.stroke is not None else None
             if t == 'MOUSEMOVE' and pts:
                 end_hover(context, self.P, pts[len(pts) - 1], None, event.ctrl)   # (where the stroke's end would join, released here)
@@ -368,6 +399,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return {'CANCELLED', 'PASS_THROUGH'}
         if t in NAV_EVENTS:
             return {'PASS_THROUGH'}
+        if self.mode == 'STRAND':
+            self._stroke_width(context, event)
         return {'RUNNING_MODAL'}
 
     def _stroke_clear(self, context):
@@ -379,6 +412,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             context.area.tag_redraw()
         else:
             modal_keys.clear(context)
+        if self.mode == 'STRAND':
+            self._strand_clear(context)
 
     def _stroke_drop(self, context):
         self._stroke_clear(context)
@@ -395,9 +430,11 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         t0 = time.perf_counter()
         hm = context.scene.hairmesh
         try:
+            if getattr(self, 'mode', None) == 'STRAND':
+                return self._strand_made(context, pts, normals, hm, t0)
             return HAIRMESH_OT_draw_curve._stroke_made(self, context, pts, normals, hm, t0)   # (by the class: the tests call it on a stand-in)
         except Exception:                                           # (the stroke's modal has no handler of its own: nothing kept half made)
-            errorlog.record('draw: the Freehand stroke made a curve')
+            errorlog.record(f'draw: the {"Strand" if getattr(self, "mode", None) == "STRAND" else "Freehand"} stroke made a curve')
             if self.root is not None:
                 session.forget_model(self.root.name)               # (the model as its text holds it: no curve, no join)
             self.report({'ERROR'}, 'The stroke made no curve (an error, logged)')
@@ -422,6 +459,110 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         del TIMES['release'][:-50]
         return done
 
+    # ---- fork.45: Strand, a Freehand stroke under the width circle ----
+    def _strand_start(self, context, event):
+        from . import brush
+        if brush.running('LOCK') is None:
+            bpy.ops.hairmesh.brush('INVOKE_DEFAULT', kind='LOCK')
+        self.mode = 'STRAND'
+        self.ui = pick.ui_scale(context)
+        self.root_name = self.root.name
+        try:
+            self.view = self._view(context)                         # (the view of the press: an orbit during the stroke does not change the size)
+            ret = self._stroke_start(context, event)
+        except Exception:
+            return self._strand_failed(context)
+        _running[0] = self
+        pointer.claim('draw')
+        pointer.ask('draw', context, pointer.cursor_for(self._diameter(context)))
+        return ret
+
+    def _strand_failed(self, context):
+        """an error before the release: nothing of the stroke stays, and the user is told"""
+        errorlog.record("draw: the Strand's stroke")
+        self._stroke_clear(context)
+        session.forget_model(self.root_name)
+        self.report({'ERROR'}, 'The stroke made no curve (an error, logged)')
+        return {'CANCELLED'}
+
+    def _strand_modal(self, context, event):
+        """_stroke_modal over the width session: nothing but navigation goes on to it, so a stroke never starts a drag of
+        the width; whatever raises leaves nothing behind"""
+        try:
+            ret = self._stroke_modal(context, event)
+            if _running[0] is self:
+                self._pointer(context, event, ret)
+            return ret
+        except Exception:
+            return self._strand_failed(context)
+
+    def _circle_at(self, context, event):
+        """the width session's circle under the cursor: it gets no move during a stroke"""
+        from . import brush
+        op = brush.running('LOCK')
+        if op is not None and context.region is not None and op.region_ptr == context.region.as_pointer():
+            op.mouse = (event.mouse_region_x, event.mouse_region_y)
+            context.area.tag_redraw()
+
+    def _stroke_width(self, context, event):
+        from . import brush
+        what = LD.stroke_key(event.type, event.value, event.shift, event.ctrl, event.alt, event.oskey)
+        if what is not None:
+            bp = brush.props(context)
+            bp.lock_width = LD.smaller(bp.lock_width) if what == 'smaller' else LD.bigger(bp.lock_width)   # (its update: the header, the circle)
+            select.redraw(context)
+
+    def _strand_clear(self, context):
+        """the stroke over: the pointer, and the header back to the width session"""
+        from . import brush
+        pointer.release('draw')
+        if _running[0] is self:
+            _running[0] = None
+        op = brush.running('LOCK')
+        if op is not None and context.area is not None and context.scene.hairmesh.draw_mode in LD.WIDTH_MODES:
+            op.header(context)
+
+    def _strand_made(self, context, pts, normals, hm, t0):
+        """the curve of the stroke and the Strand Preset on it: the widest place as wide as the circle was over the middle of
+        the stroke, the inner side Distance from Head off the surface"""
+        from ..core import strand_presets as SP
+        from ..core.anchorbrush import worldPerPixelAt
+        from . import brush, ops_strandpreset, prefs
+        P = self.P; d = self.given
+        if d is None:
+            R = LD.strand_radius(brush.props(context).lock_width, self.ui, worldPerPixelAt(self.view, freehand.strokeMiddle(pts), P.S.scale))
+        else:
+            R = float(d['radius'])
+        preset = SP.find(d['preset'], prefs.strand_presets(context)) if d and d.get('preset') else ops_strandpreset.current_preset(context)
+        with slow.part('the stroke made a strand'):
+            nearest = pick.head_outward(P); inner = SP.depthAt(preset)
+            edit.touchGroup(P, self.parent)
+            c = freehand.strandCurve(P, pts, self.parent, f32(hm.strand_smooth), hm.draw_anchors == 'SHARP', freehand.surfaceNormals(P, pts, normals, nearest),
+                                     lambda u: self.lift + R * inner(u), at=SP.fractions(preset))
+            if c is None:
+                session.forget_model(self.root.name)
+                self.report({'INFO'}, 'A curve needs at least 2 points')
+                return {'CANCELLED'}
+            SP.build(P, c, preset, R, nearest)
+            kept = session.snapshot(self.root), hm.sel_curves, hm.sel_anchors
+            try:
+                done = self._done(context, c, (f'Strand: {preset["name"]}',))
+            except Exception:
+                self._strand_undone(context, hm, *kept)
+                raise
+        TIMES['release'].append(time.perf_counter() - t0)
+        del TIMES['release'][:-50]
+        return done
+
+    def _strand_undone(self, context, hm, snap, curves, anchors):
+        """an error after the strand was saved: the stored model and the selection as before it, the live meshes with them"""
+        hm.sel_curves = curves; hm.sel_anchors = anchors
+        try:
+            if session.restore(self.root, snap):
+                live.update(context, self.root)
+        except Exception:
+            errorlog.record('draw: putting the model back')
+
     # ---- non-modal (tests, scripts): the points are given in the model's space ----
     def execute(self, context):
         if not self.points_json and not self.stroke_json:
@@ -434,6 +575,15 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             d = json.loads(self.stroke_json)
             self.parent = self.group if self.group >= 0 else target_group(context, self.P)
             self.lift = self.P.S.scale * (f32(context.scene.hairmesh.draw_distance) / 100)
+            if d.get('mode') == 'STRAND':                           # fork.45
+                if 'radius' not in d:
+                    self.report({'ERROR'}, 'A Strand stroke needs "radius"')
+                    return {'CANCELLED'}
+                from .ops_strandpreset import known
+                if d.get('preset') and not known(context, d['preset']):   # (SP.find would fall back to the default)
+                    self.report({'ERROR'}, f'No strand preset named "{d["preset"]}"')
+                    return {'CANCELLED'}
+                self.mode = 'STRAND'; self.given = d
             return self._stroke_curve(context, [V3(*p) for p in d['pts']], [V3(*n) if n is not None else None for n in d['normals']])
         self.state = edit.DrawState()
         parent = self.group if self.group >= 0 else target_group(context, self.P)
@@ -637,8 +787,8 @@ class HAIRMESH_MT_draw_target(bpy.types.Menu):
 
 def draw_tool_rows(context, P, room):
     """The Draw page of the D (the Selection tab, before the selection): where the next curve goes, with Change Group
-    (dimmed with no group to pick) beside it, and how its anchors are born, as buttons (G6); the mode, and what only Freehand reads when it is on (G4)"""
-    from .tool import APART, GAP, align_fields, buttons, cols_fit, dim, enum, field, fitted, item_need, text, why_or_slot
+    (dimmed with no group to pick) beside it, and how its anchors are born, as buttons (G6); the mode, and what only that mode reads (G4)"""
+    from .tool import APART, GAP, align_fields, buttons, cols, cols_fit, dim, enum, field, fitted, item_need, text, why_or_slot
     gid = target_group(context, P)
     g = P.items.get(gid) if gid is not None else None
     # (G6, G13: every name in one column of names, the modes at the width of their texts; the group a label, Change Group
@@ -646,25 +796,34 @@ def draw_tool_rows(context, P, room):
     where = ('label', g.name if g is not None else '(root level)', 'OUTLINER_COLLECTION')
     change = ('menu', HAIRMESH_MT_draw_target.bl_idname, 'Change Group', 'OUTLINER_COLLECTION', *dim(bool(P.groups())))
     born, mode = enum('draw_anchors'), enum('draw_mode')
-    per = max(item_need(context, born) / 2, item_need(context, mode) / 3)   # (one width for every button of the two rows: Sharp ends where Freehand does — the owner's call on the capture)
+    per = max(item_need(context, born) / 2, item_need(context, mode) / 4)   # (one width for every button of the two rows: Sharp ends where Freehand does — the owner's call on the capture)
     rows = [[fitted(context, 'New Curves Go To', where, APART, (item_need(context, change), [change]))], [GAP],
             [fitted(context, 'New Anchors', born, width=2 * per)],
-            [fitted(context, 'Mode', mode, width=3 * per)]]
-    if context.scene.hairmesh.draw_mode == 'FREEHAND':
+            [fitted(context, 'Mode', mode, width=4 * per)]]
+    if context.scene.hairmesh.draw_mode in ('FREEHAND', 'STRAND'):
         root = session.find_root(context)
         on = root is not None and head_shown(root, P)
         say = None if on else 'Project On needs a head: Project > Set Head.' if P.head is None else 'The head is hidden: its eye in the HairMesh Outliner (O).'
         project = enum('draw_project', '', on)
+        land = [[fitted(context, 'Project On', project, (1.0, [why_or_slot(say)]))],
+                [field('Distance from Head', ('prop', 'draw_distance', ''))]]
+    if context.scene.hairmesh.draw_mode == 'FREEHAND':
         simp = enum('draw_simplify_mode')
-        rows += [[GAP], [fitted(context, 'Project On', project, (1.0, [why_or_slot(say)]))],
-                 [field('Distance from Head', ('prop', 'draw_distance', ''))], [GAP],
+        rows += [[GAP], *land, [GAP],
                  [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))],
                  [field('Anchors', ('prop', 'draw_count', ''))] if context.scene.hairmesh.draw_simplify_mode == 'COUNT'
                  else [field('Tolerance', ('prop', 'draw_simplify', ''))]]
+    elif context.scene.hairmesh.draw_mode == 'STRAND':              # fork.45
+        from .ops_strandpreset import preset_menu_field
+        rows += [[GAP], [preset_menu_field(context)], [field('Width', ('prop', 'lock_width', ''))], [GAP], *land,
+                 [field('Smoothing', ('prop', 'strand_smooth', ''))]]
     elif context.scene.hairmesh.draw_mode == 'LOCK':
         rows += [[GAP], [field('Width', ('prop', 'lock_width', ''))],
                  [field('Starts', ('label', lock_start_text(P, select.current(context)[2]), 'NONE'))]]
     rows = align_fields(rows)
+    if not cols_fit(context, rows[3][0][1], room):                  # (fork.45: four modes are a little wider than the column of controls: they end where it ends)
+        name = ('label', 'Mode:', 'NONE')
+        rows[3] = [cols((item_need(context, name), [name]), (None, []), (4 * per, [mode]))]
     if not cols_fit(context, rows[0][0][1], room):                  # (a long group name: the line as a paragraph, never cut, Change Group under it)
         rows[0:1] = [[text(f'New Curves Go To: {where[1]}', where[2])], [buttons(context, change)]]
     return rows
