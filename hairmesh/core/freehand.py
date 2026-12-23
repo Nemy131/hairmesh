@@ -21,8 +21,9 @@ from math import hypot
 from dataclasses import dataclass, field
 
 from . import edit
+from .curves import sampleCurve
 from .fit import FIT_TOL, fitPolyline
-from .js import js_pow
+from .js import clamp, js_pow
 from .vec3 import Vec3
 
 MIN_PX = 6.0                                                        # the filter, in region pixels at UI scale 1
@@ -191,3 +192,152 @@ def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=N
         if corner or sharp:
             a.smooth = 0
     return edit.finishDrawing(P, state)
+
+
+# ======================= fork.45: Strand, a stroke made one lock =======================
+STRAND_MIN = 64                                                     # points a Strand stroke is redrawn with, at least and (every k-th) at most
+STRAND_MAX = 400
+STRAND_SPAN = 0.3                                                   # Smoothing 1: the reach of the average on each side, in stroke lengths
+STRAND_FIT = 0.5                                                    # the fit loosens no further than Simplify at this value
+STRAND_NEAR = 0.03                                                  # an anchor this near (share of the length) stands for a place asked for
+SURFACE_REACH = 0.15                                                # how far from the head its normals still count, in model sizes
+ON_SURFACE = 1e-4                                                   # this near a point is on the head, in model sizes
+
+
+def strokeAlong(pts):
+    """the length of the stroke up to every point"""
+    along = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        along.append(along[-1] + b.distanceTo(a))
+    return along
+
+
+def strokeMiddle(pts):
+    """the point half way along the stroke"""
+    along = strokeAlong(pts); d = along[-1] / 2
+    for i in range(1, len(pts)):
+        if along[i] >= d and along[i] > along[i - 1]:
+            return pts[i - 1].clone().lerp(pts[i], (d - along[i - 1]) / (along[i] - along[i - 1]))
+    return pts[0].clone()
+
+
+def surfaceNormals(P, pts, normals, nearest):
+    """the normals a Strand is lifted along: within reach of the head the head's own, also over the meshes (which give
+    the way back along the ray) and beside its outline; the others as they are. On the head itself the side the ray came
+    from counts (a card is seen from both sides). `nearest`: pick.head_outward(P)"""
+    out = list(normals) if normals else [None] * len(pts)
+    if nearest is None:
+        return out
+    for i, p in enumerate(pts):
+        h = nearest(p)
+        if h is None:
+            continue
+        d = p.distanceTo(h[0])
+        if d <= SURFACE_REACH * P.S.scale:
+            turned = d <= ON_SURFACE * P.S.scale and out[i] is not None and out[i].dot(h[1]) < 0
+            out[i] = h[1].clone().multiplyScalar(-1 if turned else 1)
+    return out
+
+
+def _averaged(rows, reach):
+    """each row of three numbers averaged over `reach` rows on each side (a Gaussian cut at 2.5 sigma). Past an end the
+    rows go on mirrored through it, so both ends stay where they are"""
+    r = int(reach); n = len(rows)
+    if r < 1:
+        return rows
+    w = [math.exp(-0.5 * (2.5 * j / reach) ** 2) for j in range(r + 1)]
+    total = w[0] + 2 * sum(w[1:])
+    a, b = rows[0], rows[-1]
+    far = [[2 * x - y for x, y in zip(a, rows[i])] for i in range(r, 0, -1)] + rows + [[2 * x - y for x, y in zip(b, rows[n - 1 - i])] for i in range(1, r + 1)]
+    out = [a]
+    for i in range(r + 1, r + n - 1):
+        out.append([(w[0] * far[i][k] + sum(w[j] * (far[i - j][k] + far[i + j][k]) for j in range(1, r + 1))) / total for k in range(3)])
+    out.append(b)
+    return out
+
+
+def smoothStroke(pts, normals, reach):
+    """the points of an even stroke averaged over `reach` points on each side. An average cuts the corner of a round
+    surface and sinks into it: what it lost along the normals is averaged too and given back. (What it gained is kept:
+    where a stroke leaves the head for the air, taking it back pulled the bend into the head)"""
+    r = min(reach, len(pts) - 1)
+    q = _averaged([p.toArray() for p in pts], r)
+    for _pass in range(3 if normals and any(n is not None for n in normals) else 0):
+        lost = []
+        for p, s, n in zip(pts, q, normals):
+            d = 0.0 if n is None else max(0.0, (p.x - s[0]) * n.x + (p.y - s[1]) * n.y + (p.z - s[2]) * n.z)
+            lost.append([d * n.x, d * n.y, d * n.z] if d else [0.0, 0.0, 0.0])
+        q = [[x + y for x, y in zip(s, v)] for s, v in zip(q, _averaged(lost, r))]
+    return [Vec3(*s) for s in q]
+
+
+def _raise(P, c, want, normals, along, keep, on, most):
+    """the fit leaves the curve up to its tolerance under the line wanted (`want`, the points `keep` its anchors), which is
+    more than the lift: the anchors on both sides of a low place go out along their normals until it is there, `most` at
+    the most. The root stays; only the places in `on` count, and no bend whose anchors look elsewhere (they would pass each
+    other)"""
+    left = [most] * len(keep)
+    for _pass in range(4):
+        spans = [[] for _k in keep]
+        for s in sampleCurve(P, c):
+            spans[s.seg].append(s.p)
+        up = [0.0] * len(keep)
+        for k, (a, b) in enumerate(zip(keep, keep[1:])):
+            line = spans[k] + spans[k + 1][:1]; at = strokeAlong(line); i = 0
+            for j in range(a + 1, b):
+                f = (along[j] - along[a]) / (along[b] - along[a]); d = f * at[-1]
+                while i < len(at) - 2 and at[i + 1] < d:
+                    i += 1
+                if not on[j] or at[i + 1] <= at[i] or min(normals[a].dot(normals[j]), normals[b].dot(normals[j])) < 0.5:
+                    continue
+                low = want[j].clone().sub(line[i].clone().lerp(line[i + 1], (d - at[i]) / (at[i + 1] - at[i]))).dot(normals[j])
+                if low <= 0:
+                    continue
+                if k == 0:
+                    up[1] = max(up[1], low / max(f, 0.35))          # (near the root one anchor alone does it: not too far)
+                else:
+                    low /= (1 - f) ** 2 + f * f
+                    up[k] = max(up[k], low * (1 - f)); up[k + 1] = max(up[k + 1], low * f)
+        if max(up) < 1e-3 * along[-1]:
+            break
+        for k, a in enumerate(c.anchors):
+            v = min(up[k], left[k]); left[k] -= v
+            a.pos.addScaledVector(normals[keep[k]], v)
+
+
+def strandCurve(P, pts, parent=None, smoothing=0.5, sharp=False, normals=None, lift=0, at=()):
+    """the stroke as the curve of one strand in `parent`, or None with nothing touched. Unlike strokeCurve no shake of
+    the hand is kept as a corner: the stroke is redrawn evenly and averaged (`smoothing` 0..1: over how much of it), then
+    fitted; every anchor is smooth, or none with `sharp`. `lift`: a length, or a function giving it from the share of the
+    length (0 root .. 1 tip). `at`: shares of the length where an anchor is wanted."""
+    if not pts or not isLine(pts):
+        return None
+    end = pts[-1]
+    pts, normals, k = evenStroke(pts, normals, min(max(len(pts), STRAND_MIN), STRAND_MAX))
+    pts = pts[::k]; pts[-1] = end.clone()
+    normals = normals[::k] if normals else None
+    pts = smoothStroke(pts, normals, clamp(smoothing, 0, 1) * STRAND_SPAN * (len(pts) - 1))
+    along = strokeAlong(pts); tot = along[-1]
+    keep = []; i = 0; tol = simplifyTol(min(smoothing, STRAND_FIT))
+    for p, _corner in fitPolyline(pts, False, tol):
+        while pts[i].x != p.x or pts[i].y != p.y or pts[i].z != p.z:
+            i += 1
+        keep.append(i); i += 1
+    for u in at:
+        if all(abs(along[j] / tot - u) > STRAND_NEAR for j in keep):
+            keep.append(min(range(len(pts)), key=lambda j: abs(along[j] / tot - u)))
+    keep = sorted(set(keep))
+    ns = filledNormals(normals) if normals else None
+    up = [0 if ns is None else lift(a / tot) if callable(lift) else lift for a in along]
+    ways = [smoothNormal(pts, ns, along, j, u * NORMAL_SPAN) if u > 0 else ns and ns[j] for j, u in enumerate(up)]
+    want = [lifted(p, n, u) if u > 0 else p for p, n, u in zip(pts, ways, up)]
+    state = edit.DrawState()
+    for j in keep:                                                  # (the anchors alone go off the surface, as in liftedAnchors)
+        a = edit.addDrawPointAt(P, state, want[j].clone(), parent)
+        if sharp:
+            a.smooth = 0
+    c = edit.finishDrawing(P, state)
+    if c is not None and ns is not None:
+        _raise(P, c, want, ways, along, keep, [n is not None for n in normals], 1.5 * tol * tot)
+        c.dirty = True
+    return c

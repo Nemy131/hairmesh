@@ -13,7 +13,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, Po
 from bpy.types import PropertyGroup
 
 from ..core import curves as CM, modifier as MOD, strandmesh as SM, tube as TB
-from . import deferred, live, owner, prefs, select, session
+from . import deferred, live, ops_strandpreset, owner, prefs, select, session
 from .coords import f32, field_same
 from .props import add_unit_twins, measure
 
@@ -119,6 +119,8 @@ class HairMeshProfileProps(PropertyGroup):
     """The Modifiers tab's state on the Scene: the page shown (S.modTab) and the panel's preset (S.modPreset)"""
     mod_tab: EnumProperty(name='Modifiers', items=MOD_TABS, default='PROFILE')
     mod_preset: EnumProperty(name='Profile', description='The profile Apply sweeps along the selected curves: a built-in preset or a saved one', items=_preset_items, get=_get_preset, set=_set_preset)
+    strand_preset: EnumProperty(name='Strand Preset', description='The strand Draw > Strand makes along a stroke: a built-in preset or a saved one', items=ops_strandpreset.preset_items,
+                                get=ops_strandpreset.get_preset, set=ops_strandpreset.set_preset)   # fork.45:
 
 
 def panel_profile(context):
@@ -559,7 +561,7 @@ def profile_tab_rows(context, room, sheet=False):
     """the Profile tab (modifierPanel 6943-6973): the preset, Edit (the profile editor, 4.6b), Save / Delete preset,
     Apply — in a closed block while a modifier's sheet follows (the D within 18 rows); the tip (APPLY_TIP) is the "?" of
     the D's tab column (item 9 of the lot after 4.8: tool.how_to)"""
-    from .tool import GAP, ICON_BTN, align_fields, block, field
+    from .tool import GAP, ICON_BTN, align_fields, block, buttons, field
     n = len(_targets(context))
     # (item 8 of the lot after 4.8, the owner's request: Edit, Save Preset and Delete Preset as icons on the preset's row,
     # Blender's own preset row — the menu, +, − —, their names in the tooltips and in the list menu. Lot 1.0.2, item 2:
@@ -579,6 +581,7 @@ def profile_tab_rows(context, room, sheet=False):
             [cols((None, []), (max(under, item_need(context, apply_)), [apply_]))]]
     if not sheet:
         rows.append([('label', APPLY_FIRST, 'INFO')])
+        rows += [[GAP], [buttons(context, ops_strandpreset.profile_page_item(context))]]   # fork.45: (with a sheet: on the sheet)
     return align_fields([block('profile_apply', 'Apply a Profile', APPLY_ICON, rows, False)] if sheet else rows)   # (block(): a row)
 
 
@@ -622,6 +625,7 @@ def tube_rows(context, P, t, room):
         ('op', 'hairmesh.copy_modifier', 'Copy Profile', 'COPYDOWN', {'profile_only': True}),
         ('op', 'hairmesh.paste_modifier', 'Paste Profile', 'PASTEDOWN', {'profile_only': True}, {'enabled': PROFILE_CLIP[0] is not None}),
     ], room)
+    rows += ops_strandpreset.sheet_rows(context, P, t, room)        # fork.45:
     return align_fields(rows)
 
 

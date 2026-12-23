@@ -95,6 +95,7 @@ PAINT_KEYS.update({'RIB_EXT': ((('LMB',), 'Extrude'), (('Ctrl',), 'Erase'), (('S
 UNDO.update({'RIB': 'HairMesh Flat Lock Brush'})
 LOCK_KEYS = ((('[', ']'), 'Width'), (('F',), 'Width'), (('Ctrl', 'Shift', 'LMB Drag'), 'Width'), (('Ctrl', 'RMB Drag'), 'Width'))
 LOCK_IDLE_KEYS = ((('LMB',), 'Start a Lock'), *LOCK_KEYS, (('Esc',), 'Back to Select'))
+STRAND_IDLE_KEYS = ((('LMB Drag',), 'Draw a Strand'), *LOCK_KEYS, (('Esc',), 'Back to Select'))   # fork.45
 ADJUST_KEYS.update({'lock_radial': ((('Move',), 'Set the Width'), *RADIAL_KEYS),
                     'lock_drag': ((('Move',), 'Set the Width'), (('RMB',), 'Release: Keep It'), (('Esc',), 'Put It Back')),
                     'lock_max': ((('Move',), 'Up / Down: Set the Width'), *MAX_DRAG_KEYS)})
@@ -142,7 +143,7 @@ class HairMeshBrushProps(PropertyGroup):
                                description='The Anchors Brush and Move (gizmo, G or Select drag) turn and stretch frozen Bezier handles on moved anchors and their neighbours. Turn off to carry each frozen handle with its anchor unchanged')
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
     # brushes (S.ribBrush, 5935: the section painted, Strength for Extrude and Glue, Intensity for Offset)
-    lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
+    lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, or of the next strand at its widest, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
     brush_rib_kind: EnumProperty(name='Paints', items=(('EXT', 'Extrude', 'Push the ribbon out (orange)', 0), ('OFF', 'Offset', 'Move the extruded edges in or out (orange / blue)', 1), ('GLUE', 'Glue', 'Close the top face of the extrusion (green)', 2)), default='EXT')
     brush_rib_strength: FloatProperty(name='Strength', description='Set how much one stroke paints', min=0.05, max=1.0, default=1.0, subtype='FACTOR')
     brush_rib_intensity: FloatProperty(name='Intensity', description='Set how much one stroke paints', min=0.05, max=1.0, default=0.5, subtype='FACTOR')
@@ -173,6 +174,12 @@ def _width_changed(context):
             op.area.tag_redraw()
         except Exception:                                           # (its area may be gone: the session ends at its next event)
             pass
+
+
+def draw_mode_changed(context):
+    """fork.45: the Draw's mode changed: Lock and Strand share the width session, its header says which one it is"""
+    if armed_kind(context.scene.hairmesh) == 'LOCK':
+        _width_changed(context)
 
 
 def _spread_changed(context):
@@ -289,8 +296,8 @@ def _still_on(op, context):
         return False                                                # (the tab stays in the preferences with the D closed: only moving to another tab ends the brush; the anchor brush is its sub-tool, whatever the tab)
     if op.kind == 'RIB' and p is not None and p.menu_tab != 'SELECTION':
         return False                                                # (1.1f: the ribbons' brushes are on the curve's sheet, the Selection tab)
-    if op.kind == 'LOCK' and context.scene.hairmesh.draw_mode != 'LOCK':
-        return False                                                # (1.1f: the width circle lives with the Lock mode)
+    if op.kind == 'LOCK' and context.scene.hairmesh.draw_mode not in LD.WIDTH_MODES:
+        return False                                                # (1.1f: the width circle lives with the Lock mode; fork.45: and Strand)
     if context.mode != 'OBJECT' or not tool.is_active(context) or not owner.visible(context):
         return False                                                # (Tab, another tool, the add-on filtered out: the clicks are Blender's again)
     if context.area is None or context.area.type != 'VIEW_3D':
@@ -418,7 +425,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     bl_options = {'REGISTER'}                                       # (each stroke pushes its own undo step: _end_stroke)
 
     kind: EnumProperty(name='Brush', items=(('WEIGHT', 'Weight', 'The Extras: Mask, Thickness, Twist', 0), ('TIP', 'Density', 'Where a Density works', 1), ('ANCHOR', 'Anchors', 'The anchors under the circle', 2),
-                                            ('RIB', 'Flat Lock', 'The weights of the selected flat locks: Extrude, Offset, Glue', 3), ('LOCK', 'Lock Width', "The Draw's Lock mode: the circle of the next point's width", 4),
+                                            ('RIB', 'Flat Lock', 'The weights of the selected flat locks: Extrude, Offset, Glue', 3), ('LOCK', 'Lock Width', "The Draw's Lock and Strand modes: the circle of the next point's or strand's width", 4),
                                             ('EVEN', 'Even Loops', 'Where an Even Loops works', 5), ('SHELL', 'Proxy Shell', 'The stretch a proxy shell covers', 6)), default='WEIGHT', options={'SKIP_SAVE'})
     weight: EnumProperty(name='Paints', items=[(k, NAMES[k], '', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK', options={'SKIP_SAVE'})
     rib: EnumProperty(name='Section', items=[(k, RIB_NAMES[k], '', i) for i, k in enumerate(RIB_KIND_OF)], default='EXT', options={'SKIP_SAVE'})
@@ -435,7 +442,7 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
 
             return why or f'Paint the {name} weights of the selected flat locks: ' + RIB_HINTS[properties.rib] + '. ' + KEYS_HINT
         if properties.kind == 'LOCK':
-            return 'Show the width of the next point of a flat lock at the cursor: [ ] or F set it, Ctrl+Shift + left drag up / down or Ctrl + right drag too'
+            return 'Show the width of the next point of a flat lock, or of the next strand, at the cursor: [ ] or F set it, Ctrl+Shift + left drag up / down or Ctrl + right drag too'
         if properties.kind == 'ANCHOR':
             return 'Anchors: ' + HINTS['ANCHOR'] + '.\nHandles: ' + HINTS['HANDLES'] + '.\n' + ANCHOR_KEYS_HINT
         if properties.kind == 'TIP':
@@ -552,11 +559,13 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     def header(self, context):
         if self.kind == 'LOCK':
             from . import ops_draw
+            self.draw_mode = context.scene.hairmesh.draw_mode       # fork.45: the mode the header names
             d = ops_draw._running[0]
-            if d is not None and getattr(d, 'mode', None) == 'LOCK':
+            if d is not None and getattr(d, 'mode', None) in LD.WIDTH_MODES:
                 d._header(context, context.area or self.area)       # (while a lock is drawn its own header says the width: the new one at once, an adjust's text replaced)
             elif d is None:
-                live.header(context.area or self.area, f'HairMesh Draw Lock ({LD.header(props(context).lock_width)})', LOCK_IDLE_KEYS)
+                strand = context.scene.hairmesh.draw_mode == 'STRAND'   # fork.45
+                live.header(context.area or self.area, f'HairMesh Draw {"Strand" if strand else "Lock"} ({LD.header(props(context).lock_width)})', STRAND_IDLE_KEYS if strand else LOCK_IDLE_KEYS)
             return
         if self.kind == 'RIB':
             k = props(context).brush_rib_kind
@@ -595,7 +604,10 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
 
     def adjust_header(self, context):
         assert self.adjust is not None                              # (called right after an adjustment starts, or inside one)
-        name = 'Draw Lock' if self.kind == 'LOCK' else 'Handle Brush' if self._header_handles(props(context)) else 'Brush'
+        if self.kind == 'LOCK':
+            name = 'Draw Strand' if context.scene.hairmesh.draw_mode == 'STRAND' else 'Draw Lock'   # fork.45
+        else:
+            name = 'Handle Brush' if self._header_handles(props(context)) else 'Brush'
         live.header(context.area, f'HairMesh {name} ({self.values(context)})', ADJUST_KEYS[self.adjust['what']])
 
     def radius_px(self, context):
@@ -639,6 +651,8 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
             # press: swallowed, that button never got it and stayed in Blender's drag toggle, the pointer passing over the
             # other values set them. Handed on)
             return self._end(context) | {'PASS_THROUGH'}
+        if self.kind == 'LOCK' and self.adjust is None and self.draw_mode != context.scene.hairmesh.draw_mode:
+            self.header(context)                                    # fork.45: (a Ctrl+Z of the Mode calls no update)
         if self.temporary:
             if self.stroke is None and self.adjust is None:
                 what = BR.selectHandleIdle(event.type, event.value, event.shift, event.ctrl, event.alt, event.oskey)
@@ -1479,10 +1493,10 @@ def _arm(ctx):
 
 def armed_kind(hm):
     """the session a sub-tool keeps on by itself: the anchor brush with Brush, the Lock width with the Draw's Lock mode
-    (1.1f: the circle shows as soon as the mode is chosen, 11366), else None"""
+    (1.1f: the circle shows as soon as the mode is chosen, 11366) and Strand (fork.45), else None"""
     if hm.subtool == 'BRUSH':
         return 'ANCHOR'
-    if hm.subtool == 'DRAW' and hm.draw_mode == 'LOCK':
+    if hm.subtool == 'DRAW' and hm.draw_mode in LD.WIDTH_MODES:
         return 'LOCK'
     return None
 

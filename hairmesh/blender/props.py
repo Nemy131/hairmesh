@@ -88,9 +88,12 @@ def _crown_click_changed(self, context):
 
 
 def _draw_mode_changed(self, context):
-    """the Draw's mode changed: the highlight of where an end joins goes (Lock's hover lights nothing); then the redraw"""
+    """the Draw's mode changed: the highlight of where an end joins goes (Lock's hover lights nothing); fork.45: the width
+    circle's header follows between Lock and Strand; then the redraw"""
+    from . import brush
     from .ops_draw import end_clear
     end_clear()
+    brush.draw_mode_changed(context)
     _redraw(self, context)
 
 
@@ -808,11 +811,13 @@ class HairMeshSceneProps(PropertyGroup):
     # ours (the Freehand of the Draw page): ops_draw, core/freehand.py
     draw_mode: EnumProperty(name='Mode', description='Set how the Draw sub-tool makes a curve', items=(
         ('ANCHORS', 'Anchors', 'Place the anchors one click at a time', 0), ('FREEHAND', 'Freehand', 'Drag a stroke: it becomes one curve when the button is released', 1),
-        ('LOCK', 'Lock', 'Draw a flat lock: the curve is its middle line, the circle at the cursor its width', 2)), default='ANCHORS', update=_draw_mode_changed)   # (1.0.2: S.drawMode 'lock', 11364; the redraw arms the width circle: brush._arm)
+        ('LOCK', 'Lock', 'Draw a flat lock: the curve is its middle line, the circle at the cursor its width', 2),
+        ('STRAND', 'Strand', 'Drag a stroke: it becomes a finished strand, a curve with the Strand Preset on it, as wide as the circle at the cursor', 3)), default='ANCHORS', update=_draw_mode_changed)   # (1.0.2: S.drawMode 'lock', 11364; the redraw arms the width circle: brush._arm)
     draw_project: EnumProperty(name='Project On', description='Set what a stroke lands on', items=(
         ('SURFACE', 'Surface', 'Land on what is nearest to the camera, the head or a mesh: add a layer over the hair', 0), ('HEAD', 'Head', 'Land on the head alone, through the meshes over it: draw close to the skull', 1)), default='SURFACE')
     draw_distance: FloatProperty(name='Distance from Head', description='Lift the finished curve off the surface it was drawn on, as a share of the model size (0: on the surface). The default is what a click of Anchors lifts', min=0.0, soft_max=10.0, max=100.0, default=1.2, precision=2, subtype='PERCENTAGE')
     draw_simplify: FloatProperty(name='Simplify', description='Follow the stroke with fewer anchors, for a smoother curve (0: the closest fit)', min=0.0, max=1.0, default=0.0, subtype='FACTOR')
+    strand_smooth: FloatProperty(name='Smoothing', description='Smooth out the shake of the hand in a Strand stroke and follow it with fewer anchors (0: the closest)', min=0.0, max=1.0, default=0.5, subtype='FACTOR')   # fork.45
     # lot 1.4b, item 6 (the owner's request of 23/11): how many anchors a stroke makes, as Blender's Resample Curve asks
     draw_simplify_mode: EnumProperty(name='Simplify', description='Set how a stroke picks its anchors', items=(
         ('TOLERANCE', 'By Tolerance', 'Place anchors where the stroke bends, more of them where it bends more (Simplify sets how closely they follow it)', 0),
