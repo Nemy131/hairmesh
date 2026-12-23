@@ -55,7 +55,7 @@ Known limitations:
 - While a conversion is pending, an edit of a strand takes longer than one of a wall: about 1 s in a group of 3 strands and
   2 to 3 s in one of 40. Confirm first, or use smaller groups.
 - In rare cases a mesh with very short or overlapping walls or strands keeps its UV maps with some vertices in the wrong
-  place after an edit. In a test of 2,871 random models this was 6 of 15,911 kept meshes.
+  place after an edit. In a test of 2,986 random models this was 11 of 16,856 kept meshes.
 - A file saved by fork.41 or fork.42: the first time you convert again, a mesh with a wall of one row of faces stays only if
   nothing moved.
 - After **Shift+D** on a converted mesh, edits of the copy are not counted as changed until you convert it again, as with
