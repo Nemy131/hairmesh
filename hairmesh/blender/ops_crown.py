@@ -418,7 +418,7 @@ class HAIRMESH_OT_crown_select(bpy.types.Operator):
 
 
 class HAIRMESH_OT_crown_symmetric(bpy.types.Operator):
-    """Make the crown symmetric: this half is copied onto the other across the head's center (X); then moving an anchor on either side moves its pair"""
+    """Make the crown symmetric: this half is copied onto the other across the head's center (X), or across the crown's own middle once it was moved, turned or scaled as a whole while symmetric; then moving an anchor on either side moves its pair"""
     bl_idname = 'hairmesh.crown_symmetric'
     bl_label = 'Make the Crown Symmetric'
     bl_options = {'REGISTER', 'UNDO'}
@@ -455,9 +455,12 @@ class HAIRMESH_OT_crown_sym_ask(bpy.types.Operator):
     @classmethod
     def description(cls, context, properties):
         if properties.again:
-            return 'Copy one half onto the other again (e.g. after adding crown curves on one side)'
+            return ("Copy one half onto the other again (e.g. after adding crown curves on one side). A crown almost at the head's "
+                    "center goes back to it exactly")               # fork.44
         return ("Mirror one half of the crown onto the other across the head's center (X); then moving an anchor on either side "
-                "moves its pair, the parting line stays in the middle. On already: symmetry off")
+                "moves its pair, the parting line stays in the middle. Moved, turned or scaled as a whole while symmetric, the crown "
+                "takes its mirror plane along; moved with the symmetry off, it mirrors across the head's center again. "
+                "On already: symmetry off")                         # fork.44
 
     def invoke(self, context, event):
         _root, P, sel = select.current(context)
@@ -622,8 +625,9 @@ def crown_rows(context, P, k, room):
             [GAP], [buttons(context, ('op', 'hairmesh.crown_add_curve', '+ Crown Curve', 'ADD', {}))]]
     sym = [('op', 'hairmesh.crown_sym_ask', 'Symmetric', 'MOD_MIRROR', {}, {'depress': on})]
     if on:
+        plane = f'plane X = {P.S.center.x:.2f}' if CT.ownPlane(k) is None else "the crown's own mirror plane (not the head's center)"   # fork.44
         sym += [('op', 'hairmesh.crown_sym_ask', 'Mirror Again', 'MOD_MIRROR', {'again': True}),
-                why_item(f'Symmetric: {CT.sym_text(sy["master"])}, plane X = {P.S.center.x:.2f}. Crown curves added later are not mirrored: Mirror Again.')]
+                why_item(f'Symmetric: {CT.sym_text(sy["master"])}, {plane}. Crown curves added later are not mirrored: Mirror Again.')]
     rows.append([buttons(context, *sym)])
     return align_fields(rows)
 

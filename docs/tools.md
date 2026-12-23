@@ -325,6 +325,18 @@ attached to a connector go with it. A point of the lower connector whose pair ro
 pair; the status bar says so.
 With the symmetry on, the button is **Symmetry Off** in the pie, and **Mirror Again** (in the sheet) copies one half onto
 the other once more, for curves you added on one side.
+(fork.44:) Move, turn or scale the whole crown and it stays connected: its mirror plane goes with it, and both sides go
+on following each other across that plane. To do so, select its group (or the crown) and use **G**, **R**, **S** or the
+gizmo. The [Brush](#brush) is not for this: in a perspective view it moves near and far anchors by different amounts, so
+the middle of the crown stays where it is and only the two sides move. The sheet says when the crown has its own plane;
+back in its first place it mirrors across the head's center again. A turned crown scaled along one axis only is not
+symmetric any more: its middle is pulled onto the plane it had. A crown moved while its symmetry is off mirrors across
+the head's center when you turn **Symmetric** on.
+To put a moved crown back exactly on the head's center: when it is almost there (its plane is no farther off than 0.1% of
+the lower connector's length), press **Mirror Again**. When it is farther, turn **Symmetry Off**, move and turn the crown
+until its parting line is about in the middle of the head, and turn **Symmetric** on. That move must take the parting
+line off its old plane by at least 1% of the lower connector's length; for a crown nearer than that, move it aside first,
+before you turn the symmetry off.
 
 ## Brush
 
