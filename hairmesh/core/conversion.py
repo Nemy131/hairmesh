@@ -213,23 +213,24 @@ def sourceLines(P, m):
 def wallOrder(P, surfs, parent, T):
     """the walls of a mesh in the order buildConvMesh joins them (mergeUnits, lockGroups): [id, its curves, the columns of
     its surfaces] and, fork.43, '-' when its rows run from the tip to the root: a wall tied to another lock takes the way of
-    that one (buildRowTables), and turned over as well it has the very faces it had, their vertices from its other end"""
-    def back(s, grid):
+    that one (buildRowTables), and turned over as well it has the very faces it had, their vertices from its other end.
+    '+': one row of faces, from the root (said, as any such wall of fork.41 and 42, which wrote no mark, may be either)"""
+    def way(s, grid):
         c = P.items.get(s.a); t = T.get(s.a)
         if t is None or len(t.rows) < 2 or c is None or len(c.samples) < 2:
-            return False
+            return []
         r0, r1, root, tip = t.rows[0], t.rows[-1], c.samples[0].p, c.samples[-1].p   # (the rows can go on past the root, along a trunk)
         turned = r0.distanceTo(tip) + r1.distanceTo(root) < r0.distanceTo(root) + r1.distanceTo(tip)
         if len(t.rows) == 2:                                        # (one row of faces: turned over is enough)
             g = grid(); d = None if g else CV.surfaceData(P, s, T)
             turned ^= g.flip if g else d is not None and bool(d.faces) and d.faces[0][0] != 0
-        return turned
+        return ['-'] if turned else ['+'] if len(t.rows) == 2 else []
     columns = lambda s: [max(1, CV.to_int32(CV.nullish(w.p.get('segs'), 0))) for w in CV.wallsOf([s])]   # (its second surface's too)
     out = []
     for u in CV.mergeUnits(P, surfs, parent) if surfs else ():
         for walls in CV.lockGroups(P, u):
             grid = functools.cache(lambda walls=walls: CV.lockGrid(P, CV.wallsOf(walls), T))   # (once for a lock, and only when it is asked)
-            out += [[s.id, s.a, s.b, *columns(s), *(['-'] if back(s, grid) else [])] for s in walls]
+            out += [[s.id, s.a, s.b, *columns(s), *way(s, grid)] for s in walls]
     return out
 
 
@@ -267,7 +268,7 @@ def sameSources(a, b):
     """fork.41: whether two mesh items were made from the same sources laid out in the same way (sourceOrder): the
     vertices of each keep their place in the mesh only then (as many of another wall say nothing). None: the same
     sources, but one was made before fork.41 and does not say how (fork.43: or, under a Symmetry, before fork.43; or the
-    rows of a wall run the other way in one, wallOrder's '-', which fork.41 and 42 did not write). The
+    rows of a wall run the other way in one, or fork.41 or 42 did not say which: wallOrder's '-' and '+'). The
     strands of a mesh are listed as the tree has their curves, which places no vertex: 'of' does"""
     if _made_ids(a) != _made_ids(b) or set(a.srcStrands or ()) != set(b.srcStrands or ()):
         return False
@@ -278,7 +279,7 @@ def sameSources(a, b):
     def same_way(i):                                                # (by the anchors in both: others may have been added or deleted)
         both = set(x[i]) & set(y[i])
         return len(both) > 1 and [k for k in x[i] if k in both] == [k for k in y[i] if k in both]
-    ways = [[[v for v in r if v != '-'] for r in m.srcOrder['of']] for m in (a, b)]   # fork.43
+    ways = [[[v for v in r if v not in ('-', '+')] for r in m.srcOrder['of']] for m in (a, b)]   # fork.43
     if not (ways[0] == ways[1] and x.keys() == y.keys() and all(same_way(i) for i in x)
             and SM.sameStrands(a.srcOrder.get('strands') or [], b.srcOrder.get('strands') or [])):   # fork.43
         return False

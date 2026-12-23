@@ -1043,6 +1043,8 @@ class Laid(unittest.TestCase):
         old = copy.deepcopy(u if '-' in u.srcOrder['of'][0] else v)   # (fork.41 and 42 wrote no mark: only what did not move is safe)
         new = copy.deepcopy(old); old.srcOrder['of'][0].remove('-')
         self.assertIsNone(CONV.sameSources(new, old)); self.assertIs(CONV.sameSources(new, new), True)
+        root = v if new.srcOrder['of'] == u.srcOrder['of'] else u; self.assertIn('+', root.srcOrder['of'][0])
+        self.assertIsNone(CONV.sameSources(root, old))              # (nor what says nothing and is turned to the usual way)
         new.srcOrder['of'][0][3] += 1; self.assertIs(CONV.sameSources(new, old), False)
 
     def test_far_curve_of_the_lock(self):
@@ -1057,6 +1059,15 @@ class Laid(unittest.TestCase):
         q = cs[2].anchors[1].pos; q.x += 0.2; q.y -= 0.2; cs[2].dirty = True; P.gen += 1
         self.assertNotEqual(CONV.meshSignature(P, m, Signature.grids(P)), sig)
         self.assertIn(cs[2].id, SM._reach(P, m, SM.sources(P)))
+
+    def test_attached_end(self):
+        """a strand whose end is attached to a wall of another group reads that curve, not the far one of the wall"""
+        P = project(0.25); a = group(P, 'A'); b = group(P, 'B'); wall(P, a, 1.0); s = P.surfaces()[0]; t, c = strand(P, b, at(0.0), bend=0)
+        c.anchors[0].att = Attachment(c=s.a, t=0.5); c.dirty = True
+        m = {m.parent: m for m in convert(P)}[b.id]; r = SM._reach(P, m, SM.sources(P))
+        self.assertIn(s.a, r); self.assertNotIn(s.b, r)
+        P.items[s.b].anchors[0] = P.items[s.a].anchors[0]    # (the far one shares an anchor with it: reached)
+        self.assertIn(s.b, SM._reach(P, m, SM.sources(P)))
 
     def test_mirror_reused(self):
         """a mesh not built again keeps the images it was built with, also when its data was read from a file"""
