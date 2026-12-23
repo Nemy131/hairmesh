@@ -284,6 +284,21 @@ def _migrate(proj, P, name, wrap, fit):
                 p['only'] = [imap[x] for x in only if imap.get(x) is not None] if isinstance(only, list) else imap.get(only)
         if t == 'crown':
             o['part'] = R(o.get('part')); o['low'] = R(o.get('low'))
+            p = o.get('p')
+            if isinstance(p, dict) and isinstance(p.get('sym'), dict):
+                # fork.44: the pairs and the middle anchors under their new ids (an anchor that did not come in: out),
+                # and the crown's own mirror plane where the anchors go
+                from .crowntool import ownPlane, planeDist
+                sy = dict(p['sym'])
+                came = lambda i: isinstance(i, (int, float, str)) and i in amap
+                if 'pairs' in sy:
+                    sy['pairs'] = [[amap[i] for i in pr] for pr in sy['pairs'] if isinstance(pr, list) and len(pr) == 2 and all(map(came, pr))] if isinstance(sy['pairs'], list) else []
+                if 'mid' in sy:
+                    sy['mid'] = [amap[i] for i in sy['mid'] if came(i)] if isinstance(sy['mid'], list) else []
+                own = ownPlane(SimpleNamespace(p=p)) if fit else None
+                if own is not None:
+                    sy['plane'] = [*own[:3], planeDist((*own[:3], 0.0), fit['to']) - planeDist(own, fit['from']) * k]
+                o['p'] = {**p, 'sym': sy}
         if t == 'patch':                                            # fork.13: its sides' curves and corner anchors (anchors of those curves)
             o['sides'] = [{**sd, 'c': R(sd['c']), 'a0': RA(sd['a0']), 'a1': RA(sd['a1'])} for sd in o['sides']]
             if (fit and isinstance(o.get('orient'), list) and len(o['orient']) == 3
@@ -334,6 +349,10 @@ def _commit(proj, name, fit, keep, byId, top, tops, new, anchors, made_anchors, 
             proj.S = frame
         from .hairmesh_io import pinOrient                          # fork.24: a patch brought in keeps the centre it gets now
         pinOrient(proj, made_items)
+    from .crowntool import keepMiddle                               # fork.44
+    for it in made_items:
+        if it.type == 'crown':
+            keepMiddle(proj, it)
     # curves().forEach(c => c.dirty = true); S.surfDirty = true — restore made every curve anew. Here the curves already in
     # the project keep their samples: nothing they are sampled from changed (no anchor of theirs is shared with the hair
     # that came in: curves.sampleKey, which would keep the very same lists, costs 0.1-0.2 s over the example); the

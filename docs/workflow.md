@@ -209,7 +209,8 @@ G, R, S or the gizmo. Without a guide selected, the page shows **Settings for Ne
 A crown builds the hair around the whorl and the parting. Press **5** for the Crown sub-tool.
 
 1. Click on the head where the whorl should be. Or click **Create Crown** to fit one on the top of the head.
-2. **Symmetric (New Crowns)** makes new crowns mirror across the head's center.
+2. **Symmetric (New Crowns)** makes new crowns mirror across the head's center. When you move, turn or scale the
+   whole crown later, its mirror plane goes with it (since fork.44).
 3. Drag the end of a lock curve onto a connector. All connectors show while you drag, with a green dot where the anchor
    would attach. Release to open the Attach pie.
 4. **Ctrl+drag** slides an attached anchor along its connector; **Ctrl+click** detaches it.
