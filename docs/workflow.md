@@ -95,12 +95,26 @@ depends on the result (since fork.41):
 - **The same mesh:** nothing is touched. UV maps, vertex groups, attributes, the material slots of the faces, shading
   and shape keys stay.
 - **The same vertices and faces, moved:** only the positions are updated and the rest stays. Shape keys follow: the
-  Basis takes the new positions and the other keys keep their difference from it. When the whole mesh was moved,
-  rotated or scaled as one, the keys turn and scale with it.
+  Basis takes the new positions and the other keys keep their difference from it. When all the curves were rotated or
+  scaled as one, the keys usually turn and scale with them. In a symmetric group turned across its mirror plane, even by
+  a small angle, this is right only for the half the curves make: the keys of the mirrored half come out wrong. Free custom normals turn too, or are removed when
+  the mesh changed shape.
 - **Different vertices or faces:** the mesh is made again. UV maps, vertex group weights, attributes, the material slots
   of the faces, manual shading, seams and shape keys are lost.
+- **Different walls, crowns or patches, or another order of them** in the Outliner: the mesh is made again too, even with
+  as many vertices and faces as before, because each vertex may now belong to another wall. Switching
+  a group's **Container** does the same when it changes that order, and so does reversing a curve or changing the
+  **Width Segments** of a wall.
+- **A mesh converted before fork.41** does not say which vertex came from where. The first time, it stays only if nothing
+  moved; otherwise it is made again.
 
-Vertices or faces you edited by hand go back to the converted result.
+**Confirm** takes vertices or faces you edited by hand back to the converted result.
+
+Moving a confirmed mesh with the gizmo, **G**, **R** or **S**, alone or with its group, keeps all your work, edits by hand
+included: the vertices, the shape keys and the custom normals move together. If you moved the mesh alone, **Convert** and
+**Confirm** put it back on its curves, and the shape keys with it, even if you edited the curves too. A preview you moved
+alone is confirmed where you left it and goes back at the next **Convert**. A mesh turned in another way, with Edit Mode or
+Object > Apply, goes back too, but its shape keys keep the direction that edit gave them.
 
 ## Groups and the Outliner
 
