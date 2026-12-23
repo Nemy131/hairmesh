@@ -14,6 +14,8 @@ import time
 import traceback
 
 import bpy
+import numpy as np
+from mathutils import Matrix
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.environ.get('HM_SRC') or os.path.join(os.path.dirname(HERE), 'hairmesh')
@@ -430,6 +432,252 @@ def test_keeps_work():
     check('its strand a little thicker, the same faces: the UV map stays', me.uv_layers.get('UVMap') is not None and len(me.polygons) == len(mesh_of(P).data.faces))
 
 
+# ---- fork.41's rule for the meshes with strands: what is on the mesh stays only while each vertex is still the same one ----
+
+def again():
+    op('convert'); op('confirm_conversion')
+
+
+def coords(points):
+    return np.array([p.co[:] for p in points], np.float64)
+
+
+def basis(ob):
+    ks = ob.data.shape_keys
+    return coords(ks.reference_key.data if ks else ob.data.vertices)
+
+
+def place(ob):
+    """a user's work that says where each vertex was: a UV map, weights, a shape key 'Wave' with offsets in every direction"""
+    co = basis(ob); me = ob.data
+    uv = me.uv_layers.new(name='Place')
+    for d, l in zip(uv.data, me.loops):
+        d.uv = co[l.vertex_index][[0, 2]] / 20 + 0.5
+    vg = ob.vertex_groups.new(name='Place')
+    for i, p in enumerate(co):
+        vg.add([i], p[1] / 20 + 0.5, 'REPLACE')
+    ob.shape_key_add(name='Basis'); k = ob.shape_key_add(name='Wave')
+    for i, d in enumerate(k.data):
+        d.co.x += 0.1; d.co.y += 0.03; d.co.z += 0.05 * (i % 3)
+    return co, wave(ob)
+
+
+def wave(ob):
+    ks = ob.data.shape_keys
+    return coords(ks.key_blocks['Wave'].data) - coords(ks.reference_key.data) if ks else None
+
+
+def off_place(ob, back=lambda co: co):
+    """how far the UV map and the weights are from where `place` put them, seen from the mesh now taken `back`; None: the mesh was
+    made again"""
+    me = ob.data
+    uv = me.uv_layers.get('Place')
+    if uv is None or me.shape_keys is None:
+        return None
+    co = back(basis(ob))
+    return 20 * max(max(np.abs(np.array(d.uv) - co[l.vertex_index][[0, 2]] / 20 - 0.5).max() for d, l in zip(uv.data, me.loops)),
+                    max(abs(v.groups[0].weight - co[v.index][1] / 20 - 0.5) for v in me.vertices))
+
+
+def on_model(root, P, ob):
+    to = m('blender.coords').to_blender
+    want = np.array([to(p)[:] for p in mesh_of(P).data.pos], np.float32).astype(np.float64)
+    return want.shape == basis(ob).shape and np.array_equal(basis(ob), want) and np.array_equal(coords(ob.data.vertices), want)
+
+
+def pair(kind='strand'):
+    """a group 'A' converted and confirmed, its mesh with `place`: 'strand', two strands on either side of the project's axis;
+    'laid', a wall in 'A', a strand in its sub-group 'S', one more in 'A' of the same shape; 'locks', the same with free flat
+    locks; 'flat', a wall and a flat
+    lock that starts from it; 'wall', two walls"""
+    def arch(x, z=0.0):
+        return [(x, 2.0 - 0.5 * i, z + 0.1 * (i - 1.5) ** 2) for i in range(4)]
+
+    def tube(P, g, pts, name):
+        c = line(P, g, pts); c.name = f'{name} curve'; m('core.curves').rebuild_dirty(P)
+        t = m('core.tube').newTube(P, c, m('core.tube').builtinProfile('Quad')); t.name = name
+        t.p = {**t.p, 'r0': 0.12, 'r1': 0.12, 'r2': 0.12, 'rRef': 0.12, 'bend': 0, 'collapse': False}
+        return t
+
+    def model(P):
+        a = group(P, 'A')
+        if kind == 'strand':
+            tube(P, a, arch(1.5), 'T1'); tube(P, a, [(-x, y, -z) for x, y, z in arch(1.5)], 'T2')
+        elif kind == 'laid':
+            wall(P, a, 0.0); s = group(P, 'S', a.id, tick=False); tube(P, s, arch(2.0), 'T1'); tube(P, a, arch(4.0), 'T2')
+        elif kind == 'locks':
+            wall(P, a, 0.0); s = group(P, 'S', a.id, tick=False)
+            for g, x in ((s, 2.0), (a, 4.0)):
+                flat(P, g, x)
+        else:
+            e = [line(P, a, arch(x)) for x in (0.0, 0.6)]; m('core.curves').rebuild_dirty(P); m('core.walls').makeSurface(P, *e)
+            if kind == 'flat':
+                f = line(P, a, [(0.3, 1.0, 0.025), (0.3, 0.7, 0.6), (0.3, 0.2, 1.0)]); f.name = 'Lock'
+                f.rib = {'k': {str(k.id): {'w': 0.2, 'r': 0} for k in f.anchors}, 'smooth': 0.4, 'tip': 0.0, 'view': [0.0, 0.0, 1.0], 'ends': [c.anchors[2].id for c in e]}
+                f.ribDirty = True
+            else:
+                m('core.walls').makeSurface(P, *(line(P, a, arch(x)) for x in (2.0, 2.6)))
+        if kind != 'strand':
+            line(P, None, arch(3.0, -12.0))                         # (the project's axis well behind the walls: they stay on the same side of it)
+        P.S = m('core.hairmesh_io').load_project_text(m('core.hairmesh_io').project_file_text(P)).S   # (as a file read again has it)
+    root, P = build(model); again(); root, P = state()
+    return place(obj(root, mesh_of(P)))
+
+
+def spin(degrees, axis='Z'):
+    return 'rotate_anchors', {'axis': axis, 'value': degrees}, np.array(Matrix.Rotation(np.radians(degrees), 3, axis))
+
+
+def move(ids, name, **how):
+    pick(ids); op(name, **how)
+
+
+def result():
+    root, P = state()
+    return root, P, obj(root, mesh_of(P))
+
+
+def kept(name, back=lambda co: co, tol=1e-4, want=None, turned=1e-4):
+    root, P, ob = result(); off = off_place(ob, back); w = wave(ob)
+    err = None if want is None or w is None else np.abs(w - want).max()
+    return check(name, off is not None and off < tol and on_model(root, P, ob) and (want is None or err is not None and err < turned), f'off {off}, keys {err}')
+
+
+def made_again(name, was):
+    """as many vertices, and nothing of the old work: it would be on other parts"""
+    root, P, ob = result()
+    check(name, off_place(ob) is None and not ob.data.uv_layers and len(ob.data.vertices) == len(was) and on_model(root, P, ob), f'{len(was)} -> {len(ob.data.vertices)}, off {off_place(ob)}')
+
+
+def test_keeps_the_same_part():
+    """(a) an anchor of a source curve moved a little: everything stays, on the faces it was put on"""
+    for kind, which in (('strand', 'T1 curve'), ('laid', 'T1 curve'), ('laid', 'T2 curve'), ('flat', 'Lock')):
+        _co, w = pair(kind); root, P = state()
+        named(P, which).anchors[2].pos.x += 0.02; commit(root, P); again()
+        kept(f'the same part, {kind}, {which}: an anchor moved', tol=0.06, want=w)
+        again()
+        kept(f'the same part, {kind}, {which}: once more', tol=0.06, want=w)
+
+
+def test_other_part():
+    """(b) the strands or the points of a profile laid out in another order, as many vertices: made again"""
+    def container(P): named(P, 'A').labels = {'container': True}    # (the wall, T1, T2 -> the wall and T2, then T1)
+    def next_corner(P): t = named(P, 'T1').profile; t.append(t.pop(0))
+    def replaced(P): t = named(P, 'T1').profile; t.pop(1); t.insert(2, [0.3, 0.6])
+    def another(P): named(P, 'T1').profile[:] = m('core.tube').builtinProfile('Diamond')
+    for fn in (container, next_corner, replaced, another):
+        for edited in (False, True):
+            co, _w = pair('laid'); root, P = state(); ids = list(mesh_of(P).srcSurfs), list(mesh_of(P).srcStrands)
+            fn(P); P.gen += 1; named(P, 'T1').dirty = True
+            if edited:
+                named(P, 'T2 curve').anchors[2].pos.x += 0.02
+            commit(root, P); again(); _r, P = state()
+            made_again(f'another part, {fn.__name__}{", a curve edited" if edited else ""}', co)
+            check(f'another part, {fn.__name__}: the ids do not say it', (list(mesh_of(P).srcSurfs), list(mesh_of(P).srcStrands)) == ids)
+    for edited in (False, True):                                    # (open strips: nothing but the order of the walls tells the two locks apart)
+        co, _w = pair('locks'); root, P = state(); ids = list(mesh_of(P).srcStrands); faces = mesh_of(P).data.faces
+        container(P); P.gen += 1
+        if edited:
+            named(P, 'Flat 2.0').anchors[2].pos.x += 0.02
+        commit(root, P); again(); _r, P = state()
+        made_again(f'another part, two flat locks, container{", a curve edited" if edited else ""}', co)
+        check('another part, two flat locks: neither the ids nor the faces say it', mesh_of(P).srcStrands == ids and mesh_of(P).data.faces == faces)
+    co, w = pair('laid'); root, P = state(); t = named(P, 'T1'); t.profile[0][0] -= 0.1; t.dirty = True; commit(root, P); again()
+    kept('a point of the profile moved: the same part', tol=0.03, want=w)
+
+
+def test_dragged():
+    """(c) a confirmed group dragged, then converted again: as with walls"""
+    lone = lambda P: [mesh_of(P).id]
+    curves = lambda P: [c.id for c in P.curves() if c.parent is not None]
+    whole = lambda P: [named(P, 'A').id]
+    for kind in ('strand', 'flat', 'wall'):
+        co, w = pair(kind); _r, P = state()
+        move(whole(P), 'grab_anchors', delta=(0.0, 0.4, 0.0)); again()
+        kept(f'dragged, {kind}: the group moved', lambda c: c - (0, 0, 0.4), want=w)
+        name, how, true = spin(90 if kind == 'strand' else 20)
+        for what, ids in (('group', whole), ('curves', curves)):
+            co, w = pair(kind); _r, P = state(); mid = (co.max(0) + co.min(0)) / 2
+            move(ids(P), name, **how); again(); _root, P, ob = result()
+            # (a flat lock keeps its own side to the view: its width does not turn. The curves have another centre than the mesh)
+            kept(f'dragged, {kind}: the {what} turned', lambda c: (c - mid) @ true + mid, tol=0.1 if kind == 'flat' else 5e-3, want=w @ true.T)
+        for steps in ((spin(90),), (spin(40, 'X'),)):
+            co, w = pair(kind); _r, P = state()
+            for name, how, _true in steps:
+                move(lone(P), name, **how)
+            moved = np.abs(basis(result()[2]) - co).max(); again()
+            kept(f'dragged, {kind}: the mesh alone turned {steps[0][1]}, back on its curves', want=w)
+            check(f'dragged, {kind}: it had gone', moved > 0.1, moved)
+        # one curve alone is an edit: the keys keep their direction, the rest stays with its part
+        co, w = pair(kind); _r, P = state()
+        c = named(P, 'Lock') if kind == 'flat' else P.curves()[0]
+        move([c.id], *spin(4)[:1], **spin(4)[1])
+        check(f'dragged, {kind}: one curve alone, the mesh is not away', mesh_of(state()[1]).away is None)
+        again(); _root, P, ob = result()
+        check(f'dragged, {kind}: one curve alone turned a little', off_place(ob) is not None and off_place(ob) < 0.2 and np.abs(wave(ob) - w).max() < 1e-4, f'{off_place(ob)}')
+
+
+def test_reversed():
+    """(d) a source curve reversed: every vertex is at the other end"""
+    for kind, which in (('strand', 'T1 curve'), ('laid', 'T2 curve')):
+        for moved in (False, True):
+            co, _w = pair(kind); root, P = state(); c = named(P, which); n = len(co)
+            pick([c.id]); op('reverse_curves'); root, P = state()
+            if moved:
+                named(P, which).anchors[1].pos.x += 0.02; commit(root, P)
+            again()
+            made_again(f'reversed, {kind}{", an anchor moved" if moved else ""}', co)
+    co, w = pair(); _r, P = state()
+    for _i in range(2):
+        pick([named(state()[1], 'T1 curve').id]); op('reverse_curves')
+    again()
+    kept('reversed twice: the same part', want=w)
+    co, _w = pair('flat'); _r, P = state(); up = P.items[mesh_of(P).srcSurfs[0]]
+    pick([up.a, up.b]); op('reverse_curves'); again()
+    _root, P, ob = result()
+    check('reversed, the wall a flat lock starts from: made again', off_place(ob) is None)
+
+
+def test_kept_reopened(tmp):
+    """(e) the same answers after the file was saved and opened again"""
+    def reopened(name):
+        root, P = reopen(os.path.join(tmp, f'{name}.blend')); m('blender.meshes')._recent.clear()
+        return root, P
+    co, w = pair('laid'); reopened('same'); again()
+    kept('reopened: the same', want=w)
+    co, w = pair('laid'); root, P = reopened('moved'); named(P, 'T1 curve').anchors[2].pos.x += 0.02; commit(root, P); again()
+    kept('reopened: an anchor moved', tol=0.06, want=w)
+    co, w = pair('laid'); root, P = reopened('corner'); t = named(P, 'T1'); t.profile.append(t.profile.pop(0)); t.dirty = True; commit(root, P); again()
+    made_again('reopened: the points of a profile turned', co)
+    co, w = pair('laid'); root, P = reopened('reversed'); pick([named(P, 'T1 curve').id]); op('reverse_curves'); again()
+    made_again('reopened: a curve reversed', co)
+    co, w = pair(); _r, P = state(); mid = (co.max(0) + co.min(0)) / 2; name, how, true = spin(90)
+    move([named(P, 'A').id], name, **how); reopened('turned'); again()
+    kept('reopened: the group turned before', lambda c: (c - mid) @ true + mid, tol=1e-3, want=w @ true.T)
+
+
+def test_reused_order():
+    """Convert that takes a mesh it already built says how it is laid out too, with no copy of the model"""
+    pair('laid'); root, P = state(); was = mesh_of(P).srcOrder; stats = m('blender.meshes')._strands[root.name].stats; n = stats['copies']
+    op('convert'); _r, P = state()
+    check('not built again: its order is there, no copy made', pending(P).srcOrder == was and was['strands'] and stats['copies'] == n, stats)
+    op('cancel_conversion'); op('convert'); _r, P = state()
+    check('after Cancel too', pending(P).srcOrder == was and stats['copies'] == n, stats)
+
+
+def test_undo_changes_nothing():
+    """a curve and a modifier made here, converted, confirmed; another curve moved and Ctrl+Z: nothing is out of date"""
+    def make(P):
+        line(P, group(P, 'A'), at(0.0)).name = 'S'; line(P, group(P, 'Other', tick=False), at(9.0)).name = 'X'
+    build(make); pick([named(state()[1], 'S').id]); op('apply_modifier')
+    bpy.ops.ed.undo_push(message='Modifier'); again(); bpy.ops.ed.undo_push(message='Confirm')
+    old = m('blender.meshes').out_of_date
+    root, P = state(); check('undo: up to date before', not old(root, P))
+    c = named(P, 'X'); c.anchors[1].pos.x += 0.2; commit(root, P, [c.id]); bpy.ops.ed.undo_push(message='Another curve')
+    bpy.ops.ed.undo(); root, P = state()
+    check('undo of an edit elsewhere: no mesh out of date', P.of_type('mesh') and not old(root, P), [x.name for x in old(root, P)])
+
+
 def test_symmetry_container_copy():
     for weld in (False, True):
         def make(P):
@@ -477,7 +725,8 @@ def main():
         CO = m('blender.convert_op'); said = CO._done_report
         CO._done_report = lambda *a, **k: SAID.append(said(*a, **k)) or SAID[-1]
         for fn, *args in ((test_convert,), (test_nothing,), (test_views,), (test_undo,), (test_reopen, tmp), (test_original_file, tmp), (test_pending_edit,),
-                          (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_keeps_work,), (test_symmetry_container_copy,)):
+                          (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_keeps_work,), (test_keeps_the_same_part,),
+                          (test_other_part,), (test_dragged,), (test_reversed,), (test_kept_reopened, tmp), (test_reused_order,), (test_undo_changes_nothing,), (test_symmetry_container_copy,)):
             try:
                 fn(*args)
             except Exception:

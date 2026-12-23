@@ -18,6 +18,9 @@ These changes build on fork.41 and were checked only in Blender 5.3.0.
   - A strand of a group that is not converted changes no mesh.
   - **Shift+D** on a converted group: the copy's mesh goes with the copied strands.
   - A strand you drag out of the converted groups is left out by the next Convert, and shown again on Confirm.
+  - **Your work on the mesh stays** as with walls (fork.41): after an anchor or a setting of a strand is changed, or the
+    group moved, while the vertices and faces are the same ones. Reversing a strand's curve, another order of the strands,
+    another profile, or a point of the profile added or deleted makes the mesh again.
 - **Apply Symmetry** makes the mirror of a flat lock, a volume branch or an extruded lock a lock too. Before, the mirror
   was a plain curve, and Convert made nothing of it.
 - **Convert to Curves & Walls** by its own button works as before. A converted mesh made from the strand goes on with
@@ -37,7 +40,10 @@ Known limitations:
   strands a mesh was made from: a mesh still pending there loses its strands at the next edit. In a confirmed mesh only
   the list is lost: click **Live** to show the strands again, and **Convert** makes the mesh anew.
 - Converting again after you move, turn or scale a strand can place its loops a little differently, so the mesh is not
-  exactly the old one moved.
+  exactly the old one moved. Shape keys keep the direction the turn gave them, also where a strand's profile or a free
+  flat lock did not turn with its curve.
+- After **Shift+D** on a converted mesh, edits of the copy are not counted as changed until you convert it again, as with
+  walls.
 - With **Symmetry** and **Weld Seam**, a strand on the mirror plane that is thinner than the **Weld Distance** is flattened
   onto the plane, as it was after **Convert to Curves & Walls**. Lower the Weld Distance, or turn Weld Seam off.
 
@@ -51,11 +57,22 @@ These changes build on fork.40 and were checked only in Blender 5.3.0.
   - **The same mesh:** left alone. UV maps, vertex groups, attributes, the material slots of the faces, manual shading
     and shape keys stay.
   - **The same vertices and faces, moved:** only the positions are updated. Everything else stays. Shape keys follow:
-    the Basis takes the new positions and the other keys keep their difference from it, turned and scaled with the mesh
-    when it moved as one.
+    the Basis takes the new positions and the other keys keep their difference from it, turned and scaled when all the
+    curves were turned or scaled as one. When the mesh or its preview was moved without the curves since the last Convert,
+    the keys go back to the curves with it, also when a curve was edited in between. Free custom normals turn too, or give
+    way to automatic ones when the mesh changed shape.
+    In a symmetric group turned across its mirror plane, by any angle, the keys of the mirrored half stay as they were
+    turned by the move and are wrong after the next Confirm.
+  - **Other walls, crowns or patches, another order of them, a Container switched, a curve reversed or Width Segments
+    moved from one wall to another:** the mesh is made again even with as many vertices and faces, as they belong to other parts now. To see this, each converted mesh now
+    says in the project how its walls and curves were laid out. A mesh converted by an earlier version does not: at the
+    first Convert and Confirm it stays only if nothing moved.
   - **Different vertices or faces**, edits by hand included: the mesh is made again from the result, as before.
-- **Moving a confirmed mesh** with the gizmo, **G**, **R** or **S** follows the same rule. Before, its UV maps and vertex groups
-  were lost, and shape keys held the mesh at its old place.
+- **Moving a confirmed mesh** with the gizmo, **G**, **R** or **S**, alone or with its group, moves everything on it:
+  UV maps, vertex groups, shape keys and custom normals stay, and so do vertices, edges and faces edited by hand. Before,
+  all of it was lost, and shape keys held the mesh at its old place.
+- **A mesh linked from a library** on a converted object is made local before it is written. Before, it was not updated, or
+  Blender crashed.
 - **Confirm while the mesh is in Edit Mode** now puts the new result into it when its vertices or faces changed. Before,
   the old shape came back on leaving Edit Mode.
 

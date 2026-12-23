@@ -94,7 +94,12 @@ in the project. You do not need **Convert to Curves & Walls** first; the mesh is
 - A strand you drag out of the converted groups stays in the mesh until the next **Convert**, which leaves it out;
   **Confirm** shows it again.
 - If something else uses the strand's curve (a wall, a patch, a crown, another strand), both are converted.
-- After you move, turn or scale a strand, its loops can sit a little differently in the new mesh.
+- After you move, turn or scale a strand, its loops can sit a little differently in the new mesh. A strand's profile keeps
+  facing away from the project's axis and a free flat lock keeps its side, so after a turn that they do not follow, shape
+  keys keep the direction the turn gave them.
+- **Shift+D** on a converted mesh: edits of the copy are not counted as changed until you convert it again, as with walls.
+- **Apply Symmetry** on a flat lock or volume branch that starts from a wall outside the symmetric group: when that wall has
+  no mirror, the mirrored lock is a free one, without the common trunk.
 - **Confirm** or **Cancel** before you save a file for an earlier version or for the original app: a mesh still pending
   loses its strands there at the next edit.
 
@@ -116,12 +121,30 @@ depends on the result (since fork.41):
 - **The same mesh:** nothing is touched. UV maps, vertex groups, attributes, the material slots of the faces, shading
   and shape keys stay.
 - **The same vertices and faces, moved:** only the positions are updated and the rest stays. Shape keys follow: the
-  Basis takes the new positions and the other keys keep their difference from it. When the whole mesh was moved,
-  rotated or scaled as one, the keys turn and scale with it.
+  Basis takes the new positions and the other keys keep their difference from it. When all the curves were rotated or
+  scaled as one, the keys usually turn and scale with them. In a symmetric group turned across its mirror plane, even by
+  a small angle, this is right only for the half the curves make: the keys of the mirrored half come out wrong. Free custom normals turn too, or are removed when
+  the mesh changed shape.
 - **Different vertices or faces:** the mesh is made again. UV maps, vertex group weights, attributes, the material slots
   of the faces, manual shading, seams and shape keys are lost.
+- **Different walls, crowns or patches, or another order of them** in the Outliner: the mesh is made again too, even with
+  as many vertices and faces as before, because each vertex may now belong to another wall. Switching
+  a group's **Container** does the same when it changes that order, and so does reversing a curve or changing the
+  **Width Segments** of a wall.
+- **Strands** (since fork.43) follow the same rule: reversing a strand's curve, another order of the strands, another
+  profile, or a point of the profile added or deleted makes the mesh again. Moving a point of the profile keeps your work,
+  unless the point comes nearer to where another one was. So does moving an anchor. **Convert to Curves & Walls** on a
+  strand makes the mesh again at the next Convert.
+- **A mesh converted before fork.41** does not say which vertex came from where. The first time, it stays only if nothing
+  moved; otherwise it is made again.
 
-Vertices or faces you edited by hand go back to the converted result.
+**Confirm** takes vertices or faces you edited by hand back to the converted result.
+
+Moving a confirmed mesh with the gizmo, **G**, **R** or **S**, alone or with its group, keeps all your work, edits by hand
+included: the vertices, the shape keys and the custom normals move together. If you moved the mesh alone, **Convert** and
+**Confirm** put it back on its curves, and the shape keys with it, even if you edited the curves too. A preview you moved
+alone is confirmed where you left it and goes back at the next **Convert**. A mesh turned in another way, with Edit Mode or
+Object > Apply, goes back too, but its shape keys keep the direction that edit gave them.
 
 ## Groups and the Outliner
 

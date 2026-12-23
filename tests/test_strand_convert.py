@@ -356,6 +356,38 @@ class Shared(unittest.TestCase):
         self.assertEqual(roots, {c.anchors[0].id, d.anchors[0].id})  # (the common trunks)
         self.assertIn(c.id, b.Q.items)
 
+    def test_shapes_settled(self):
+        """a flat lock from a wall, its own curve used by a guide, a wall, a curve on its anchor: the curves it shares
+        anchors with take their new shape, whether a strand that has nothing to do with them is there or not"""
+        for held in ('nothing', 'guide', 'wall', 'curve'):
+            for attached in (False, True):
+                with self.subTest(held, attached=attached):
+                    got = []
+                    for far in (False, True):
+                        P = project(0.15); g = group(P, 'A')
+                        a = line(P, g, [(0, 2, 0), (.1, 1.4, .1), (0, .8, .2), (.1, .2, .3)]); b = line(P, g, [(.5, 2, 0), (.6, 1.4, .1), (.5, .8, .2), (.6, .2, .3)])
+                        curves.rebuild_dirty(P); WL.makeSurface(P, a, b)
+                        f = flat(P, g, [(.35, 1.4, .1), (.45, 1.1, .5), (.55, .6, .7)], ends=[a.anchors[1], b.anchors[1]])
+                        ready(P)
+                        if held == 'guide':
+                            duplicate.makeGuide(P, None, [{'c': a.id, 't': 0.8}, {'c': f.id, 't': 0.6}])
+                        elif held == 'wall':
+                            WL.makeSurface(P, f, line(P, g, [(1.2, 1.4, .1), (1.3, 1.1, .5), (1.4, .6, .7)]))
+                        elif held == 'curve':
+                            line(P, g, [f.anchors[2], (1., .3, .9), (1.2, 0, 1.)])
+                        if attached:
+                            _s, p, _q = wall(P, g, -1.5); ready(P); p.anchors[0].att = Attachment(c=a.id, t=0.4); attach.updateAttachments(P)
+                        if far:
+                            strand(P, g, [(9, 2, 0), (9.1, 1.3, .1), (9, .6, .2)], bend=0)
+                        for c in P.curves():
+                            c.dirty = True
+                        P.gen += 1
+                        d = convert(P)[0].data
+                        pos, faces = bits(d); near = {i for i, p in enumerate(d.pos) if p.x < 6}
+                        order = {i: n for n, i in enumerate(sorted(near))}
+                        got.append(([pos[i] for i in sorted(near)], [[order[i] for i in q] for q in faces if near.issuperset(q)]))
+                    self.assertTrue(got[0][1]); self.assertEqual(got[0], got[1])
+
     def test_unused_curves_go(self):
         P, _top, _sub, _s, t, f, _v, out = mixed()
         b = SM.StrandBuilder(); b.build(P)
@@ -568,6 +600,18 @@ class Signature(unittest.TestCase):
         edit.deleteItem(P, m.srcStrands[0]); ready(P)
         self.assertIsNone(SM.strandSignature(P, m)[0][0])
         self.assertIsNotNone(CONV.meshSignature(P, m, self.grids(P)))
+
+    def test_read_again(self):
+        """a model made here, its defaults and all, and its text read again (an undo): the same signature, to the letter"""
+        for make in (busy, mixed):
+            with self.subTest(make.__name__):
+                P = make()[0]; P.S = clone(P).S                     # (the head's place is worked out when a file is read)
+                for c in P.curves():
+                    c.dirty = True
+                m = convert(P)[0]; grids = self.grids(P); s = CONV.meshSignature(P, m, grids)
+                Q = clone(P)
+                self.assertTrue(any(type(c.bend) is int for c in P.curves()) and m.srcStrands)
+                self.assertEqual(CONV.meshSignature(Q, Q.items[m.id], grids), s)
 
     def test_unknown_only_on_an_exception(self):
         P, *_ = mixed(); m = convert(P)[0]
@@ -785,6 +829,130 @@ class Partners(unittest.TestCase):
                 self.assertEqual(bits(n.data), was)
 
 
+class Laid(unittest.TestCase):
+    """fork.41's record of how a mesh is laid out, for its strands (conversion.sourceOrder, strandmesh.record)"""
+    def model(self, first=0):
+        """a wall, two strands in sub-groups and a flat lock that starts from the wall; `first`: the ids start later"""
+        P = project(); P.uid += first; a = group(P, 'A'); s1 = group(P, 'S1', a.id, tick=False); s2 = group(P, 'S2', a.id, tick=False)
+        _s, x, y = wall(P, s2, 0.0); t, c = strand(P, s1, at(3.0), bend=0); t2, _c2 = strand(P, a, at(5.0), profile='Triangle')
+        mid = x.anchors[2].pos.clone().add(y.anchors[2].pos).multiplyScalar(0.5)
+        f = flat(P, a, [mid.toArray(), (0.3, 0.3, 1.0), (0.3, -0.4, 1.4)], ends=[x.anchors[2], y.anchors[2]])
+        ready(P)
+        return P, a, (s1, s2), (x, y), t, c, t2, f
+
+    @staticmethod
+    def record(P):
+        CONV.cancelConversion(P)
+        return convert(P)[0]
+
+    def test_names(self):
+        P, a, _s, (x, y), t, c, t2, f = self.model(); m = self.record(P); o = m.srcOrder
+        self.assertEqual([r[0] for r in o['of']], [t.id] * 4 + [m.srcSurfs[0], f.id] + [t2.id] * 3)
+        self.assertEqual(o['of'][0], [t.id, f'{t.id}.0', f'{t.id}.1', 1]); self.assertEqual(o['of'][5], [f.id, f'{f.id}.0', f'{f.id}.1', 1])
+        self.assertEqual(o['strands'], [[t.id, c.id, [t.profile]], [t2.id, t2.src, [t2.profile]], [f.id, f.id, [x.anchors[2].id, y.anchors[2].id]]])
+        self.assertEqual({i for i, _a in o['curves']}, {x.id, y.id, c.id, t2.src, f.id})
+        P.uid += 5000; self.record(P)                               # (what else the project was given since)
+        line(P, a, at(20.0)); n = self.record(P)
+        self.assertEqual(n.srcOrder, o); self.assertTrue(CONV.sameSources(n, m))
+        text = IO.project_file_text(P); Q = IO.load_project_text(text)
+        self.assertEqual(Q.items[n.id].srcOrder, o); self.assertEqual(IO.project_file_text(Q), text)
+
+    def test_without_strands(self):
+        """a mesh with no strand of its own says what fork.41 wrote, the one a flat lock starts from too"""
+        P = project(); a = group(P, 'A'); b = group(P, 'B'); s, x, y = wall(P, a, 0.0)
+        mid = x.anchors[1].pos.clone().add(y.anchors[1].pos).multiplyScalar(0.5)
+        f = flat(P, b, [mid.toArray(), (0.3, 0.3, 1.0), (0.3, -0.4, 1.4)], ends=[x.anchors[1], y.anchors[1]])
+        ms = {m.parent: m for m in convert(P)}
+        whole = lambda c: [c.id, [k.id for k in c.anchors]]
+        self.assertEqual(ms[a.id].srcOrder, {'of': [[s.id, x.id, y.id, 1]], 'curves': [whole(x), whole(y)]})
+        self.assertEqual({i: k for i, k in ms[b.id].srcOrder['curves']}, {f.id: whole(f)[1], x.id: whole(x)[1][:2], y.id: whole(y)[1][:2]})   # (the trunks)
+
+    def test_same(self):
+        def radius(P, t, c, *_): t.p['r0'] *= 1.3
+        def rotation(P, t, c, *_): t.p['rot0'] = 90
+        def corner(P, t, c, *_): t.profile[2][0] += 0.4
+        def wider(P, t, c, *_): t.profile[:] = [[q[0] * 1.3, q[1] * 1.3] for q in t.profile]
+        def three(P, t, c, *_): tube.ownProfs(t)[2][:] = [[q[0] * 0.5, q[1] * 0.5] for q in t.profile]
+        def anchor(P, t, c, *_): c.anchors.insert(2, edit.newAnchor(P, c.anchors[1].pos.clone().lerp(c.anchors[2].pos, 0.5)))
+        def bend(P, t, c, *_): c.anchors[1].pos.x += 0.1
+        def twice(P, t, c, *_): edit.reverseCurves(P, [c]); edit.reverseCurves(P, [c])
+        def renamed(P, t, c, *_): t.name = 'Else'
+        def lock(P, t, c, f, *_): f.rib['smooth'] = 0.0
+        for fn in (radius, rotation, corner, wider, three, anchor, bend, twice, renamed, lock):
+            with self.subTest(fn.__name__):
+                P, _a, subs, xy, t, c, _t2, f = self.model(); was = copy.copy(self.record(P))
+                fn(P, t, c, f, xy, subs)
+                for k in P.curves():
+                    k.dirty = True
+                P.gen += 1
+                self.assertIs(CONV.sameSources(self.record(P), was), True)
+
+    def test_other(self):
+        """as many vertices and the same faces may come out, of other parts: not the same"""
+        def replaced(P, t, *_): pts = t.profile; pts.pop(1); pts.insert(2, [0.2, 0.5])   # (a point deleted, another added)
+        def next_corner(P, t, *_): t.profile[:] = t.profile[1:] + t.profile[:1]
+        def turned_round(P, t, *_): t.profile[:] = t.profile[::-1]
+        def another(P, t, *_): t.profile[:] = tube.builtinProfile('Diamond')
+        def reverse(P, t, c, *_): edit.reverseCurves(P, [c])
+        def reverse_lock(P, t, c, f, *_): edit.reverseCurves(P, [f])
+        def trunk(P, t, c, f, xy, _s): edit.reverseCurves(P, [xy[0]])
+        def ends(P, t, c, f, *_): f.rib['ends'].reverse()
+        def order(P, t, c, f, xy, subs):
+            ch = P.items[subs[0].parent].children; ch.remove(subs[0].id); ch.insert(ch.index(subs[1].id) + 1, subs[0].id)
+        def container(P, t, c, f, xy, subs): subs[1].labels = {'container': True}
+        def source(P, t, c, *_): t.src = line(P, P.items[c.parent], at(3.0)).id
+        for fn in (replaced, next_corner, turned_round, another, reverse, reverse_lock, trunk, ends, order, container, source):
+            with self.subTest(fn.__name__):
+                P, _a, subs, xy, t, c, _t2, f = self.model(); was = copy.copy(self.record(P))
+                fn(P, t, c, f, xy, subs)
+                for k in P.curves():
+                    k.dirty = True; k.ribDirty = True
+                P.gen += 1
+                m = self.record(P)
+                self.assertEqual((m.srcSurfs, m.srcStrands), (was.srcSurfs, was.srcStrands))   # (the ids do not say it)
+                self.assertIs(CONV.sameSources(m, was), False)
+
+    def test_glued_corners(self):
+        """two corners glued along the whole strand are one edge: which two is in the names"""
+        got = []
+        for i, j in ((0, 1), (2, 3)):
+            P = project(); t, _c = strand(P, group(P, 'A'), at(0.0), bend=0); t.profile[j] = list(t.profile[i])
+            got.append([r[1:3] for r in convert(P)[0].srcOrder['of']])
+        self.assertEqual(len(got[0]), len(got[1])); self.assertNotEqual(got[0], got[1])
+
+    def test_reused(self):
+        """a mesh not built again keeps the order it was built with, and no copy of the project is made for it"""
+        P, *_ = self.model(); m = convert(P)[0]; got = m.data, m.symBaked, m.token, m.srcOrder; CONV.confirmConversion(P)
+        T = ready(P)
+        for was, want in ((got, m.srcOrder), ((*got[:3], None), None), (got[:3], None)):
+            b = SM.StrandBuilder()
+            CONV.startConversion(P, T, reuse=lambda _m: was, strands=b)
+            n = P.items[P.conv['entries'][0]]
+            self.assertEqual((n.srcOrder, b.stats['copies']), (want, 0)); self.assertIs(n.data, m.data)
+
+    def test_away(self):
+        """a drag tells a mesh from its curves as it does once the strands are walls"""
+        from hairmesh.core.mat4 import Quat
+        for lock_alone in (False, True):
+            for what in ('mesh', 'curves', 'one', *(() if lock_alone else ('group',))):   # (a lock dragged alone leaves its trunk; made walls, it takes it along)
+                got = []
+                for walls_ in (False, True):
+                    P = project(); a = group(P, 'A'); b = group(P, 'B') if lock_alone else a; _s, x, y = wall(P, a, 0.0)
+                    mid = x.anchors[2].pos.clone().add(y.anchors[2].pos).multiplyScalar(0.5)
+                    f = flat(P, b, [mid.toArray(), (0.3, 0.3, 1.0), (0.3, -0.4, 1.4)], ends=[x.anchors[2], y.anchors[2]])
+                    ready(P)
+                    if walls_:
+                        rib.ribConvert(P, f)
+                    m = next(m for m in convert(P) if m.parent == b.id); CONV.confirmConversion(P)
+                    cs = [c.id for c in CONV.sourceCurves(P, m)] if walls_ or not lock_alone else [f.id, x.id, y.id]
+                    ids = {'group': [b.id], 'mesh': [m.id], 'curves': cs, 'one': cs[:1]}[what]
+                    st = edit.startGizmo(P, edit.gizmoTargets(P, ids), 'rotate')
+                    edit.bakeMeshes(P, st, edit.gizmoMatrix(st, st.pos, Quat().setFromAxisAngle(V3(0, 1, 0), 0.5), V3(1, 1, 1)))
+                    got.append(m.away and [round(v, 9) + 0.0 for v in m.away])
+                with self.subTest(what, lock_alone=lock_alone):
+                    self.assertEqual(got[0], got[1]); self.assertEqual(got[0] is None, what in ('group', 'one'))
+
+
 class Panel(unittest.TestCase):
     """what the Conversion panel says of a setting against what it does to the mesh"""
     @staticmethod
@@ -828,7 +996,7 @@ class Panel(unittest.TestCase):
         t2, _c = strand(P, s, at(9.0)); wall(P, s, 11.0); late = group(P, 'Late', a.id, tick=False); wall(P, late, 13.0); wall(P, a, 15.0)
         ready(P)
         b = SM.StrandBuilder(); b.build(P)
-        by = {i: SM.curveOf(P, P.items[k]).id for k, (_e, ws) in b.made.items() for i in ws}
+        by = {i: SM.curveOf(P, P.items[k]).id for k, (_e, ws, _k) in b.made.items() for i in ws}
         real = list(dict.fromkeys(by.get(x.id, x.id) for x in CV.collect(b.Q, a.id, {a.id}, ['surface'])))
         self.assertEqual([x.id for x in E._meshes(P)[0][1]], real)
         self.assertEqual(len(real), 8); self.assertTrue({t.id, f.id, own.id, t2.id} <= set(b.made))
