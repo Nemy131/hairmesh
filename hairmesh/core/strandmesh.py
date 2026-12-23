@@ -161,6 +161,13 @@ def inOrder(P, gid, checked, srcs):
     return out
 
 
+def inTree(P, types):
+    """the items of the given types in the tree's order, as Convert collects them, of all groups: a mesh, its walls and its
+    strands can each have been moved elsewhere since, the mesh out of every group"""
+    from .convert import collect
+    return [x for i in P.roots for x in (collect(P, i, (), types) if P.items[i].type == 'group' else [P.items[i]] if P.items[i].type in types else ())]
+
+
 def shownWith(P, mesh):
     """the items the view hides and shows for a mesh's strands: each modifier with its source curve, a flat lock's
     curve — wherever they live now. Never an Extra: its eye switches it off, for the conversion too"""
@@ -176,9 +183,9 @@ def shownWith(P, mesh):
 def relinked(P, c, fn):
     """Convert to Curves & Walls by its own button, fn() (its result is returned): every converted mesh made from a
     strand of curve c names the walls it became instead, so a pending mesh, Live / Baked and the next Convert go on with
-    them"""
+    them. Of hidden strands whose mesh is on screen, the walls and curves come hidden too: they would lie on the mesh"""
     before = set(P.items)
-    ids = [it.id for it in P.items.values() if isStrand(it) and curveOf(P, it) is c]
+    ids = {it.id: it.visible for it in P.items.values() if isStrand(it) and curveOf(P, it) is c}
     got = fn()
     gone = {i for i in ids if i not in P.items}
     if gone:
@@ -186,10 +193,17 @@ def relinked(P, c, fn):
         walls = [i for i in new if P.items[i].type == 'surface']
         if P.conv and gone.intersection(P.conv.get('hidden') or ()):
             P.conv['hidden'] = [*P.conv['hidden'], *new]            # (Cancel shows them again, Baked or not)
+        over = []
         for m in P.of_type('mesh'):
             if gone.intersection(m.srcStrands or ()):
                 m.srcStrands = [i for i in m.srcStrands if i not in gone]
                 m.srcSurfs = [*(m.srcSurfs or ()), *(w for w in walls if w not in (m.srcSurfs or ()))]
+                over.append(m)
+        if not any(ids[i] for i in gone):
+            from .conversion import meshes, meshSources
+            owners = {m.parent for m in meshes(P)}
+            for h in [h for m in over if m.visible for h in meshSources(P, m, owners) if h.id not in before]:   # (what Baked hides, so Live shows them)
+                h.visible = False
     return got
 
 
@@ -350,22 +364,19 @@ class StrandBuilder:
         names that an edit of anything else leaves as they are (the ids Q gives do not: they count the anchors too): a
         wall of a strand is the strand's id, its edges '<strand id>.<profile corner>'"""
         from .conversion import wallOrder
-        from .convert import buildConvMesh, collect
+        from .convert import buildConvMesh
         self.build(P, roster(P, [mesh], partners(P, mesh)) if ids is None else ids)
         Q = self.Q
         want = {i for i in mesh.srcSurfs or () if i in Q.items}
         for i in mesh.srcStrands or ():
             want.update(w for w in self.made.get(i, NONE)[1] if w in Q.items)
-        walls = [s.id for s in collect(Q, mesh.parent, (), ['surface']) if s.id in want]   # (the tree's order, as Convert collects them)
-        have = set(walls)
-        walls += [i for i in mesh.srcSurfs or () if i in want and i not in have]   # (moved out of the group since)
-        walls += [w for i in mesh.srcStrands or () for w in self.made.get(i, NONE)[1] if w in want and w not in have]
+        walls = [s.id for s in inTree(Q, ['surface']) if s.id in want]
         qm = dataclasses.replace(mesh, data=None, srcSurfs=walls, srcCrowns=list(mesh.srcCrowns or ()), srcPatches=list(mesh.srcPatches or ()))
         buildConvMesh(Q, qm, self.T, dbg, crown_data)
         name = {}
         for i, (es, ws, corners) in self.made.items():
             name.update((w, i) for w in ws); name.update((e, f'{i}.{k}') for e, k in zip(es, corners))
-        order = [[*(name.get(x, x) for x in row[:3]), *row[3:]] for row in wallOrder(Q, [Q.items[i] for i in walls], qm.parent)]
+        order = [[*(name.get(x, x) for x in row[:3]), *row[3:]] for row in wallOrder(Q, [Q.items[i] for i in walls], qm.parent, self.T)]
         return qm.data, qm.symBaked, order
 
 
@@ -422,6 +433,7 @@ def sameStrands(a, b):
     """whether two records name the same edges. A profile may have changed shape: each point must still be nearer to its
     own old place than to the old place of another one. A point deleted and another added, the points turned round or
     another profile put in its place move the names along; so does an edit that cannot be told from them"""
+    a, b = (sorted(r, key=lambda x: x[0]) for r in (a, b))          # (each by its strand: the order of the list places nothing)
     if [x[:2] for x in a] != [y[:2] for y in b]:
         return False
     for (*_x, u), (*_y, v) in zip(a, b):
@@ -545,7 +557,6 @@ def strandSignature(P, mesh, ids=None):
     none, a Tip of another group). A strand of the mesh that is gone counts as a None in its place: the mesh is out of
     date then."""
     from . import rowhist
-    from .convert import collect
     from .guides import guideOn
     from .scene import tables_signature
     from .tube import autoTubeRadius, onlyList, tubeConv
@@ -585,6 +596,6 @@ def strandSignature(P, mesh, ids=None):
     alive = {it.id for it, _c in srcs}
     walls = set(mesh.srcSurfs or ())
     by = {c.id: it.id for it, c in srcs if it.id in mine}
-    order = [x.id for x in collect(P, mesh.parent, (), ['surface', 'curve']) if x.id in walls or x.id in by]
+    order = [x.id for x in inTree(P, ['surface', 'curve']) if x.id in walls or x.id in by]
     return [[i if i in alive else None for i in mesh.srcStrands or ()], order, head, hits, shapes, kids, rings, strands,
             repr(P.S.yRef), _vec(P.S.center), repr(P.S.scale)]

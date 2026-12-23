@@ -737,7 +737,7 @@ def follow_conversion(context, root, P, save=True):
     from .live import held
     t0 = time.perf_counter()
     T = tables(root, P)
-    before = {iid: (P.items[iid].data, P.items[iid].symBaked, P.items[iid].token) for iid in P.conv['entries'] if iid in P.items}
+    before = {iid: (m.data, m.symBaked, m.token, m.srcOrder, m.away) for iid in P.conv['entries'] if (m := P.items.get(iid)) is not None}
     with slow.part('pending meshes rebuilt (regenConversion)') as what:
         strands = strand_builder(root)                              # fork.43
         waits = held(root.name)                                     # (a drag whose rebuild waits for the release: the strands too)
@@ -747,15 +747,18 @@ def follow_conversion(context, root, P, save=True):
         # reads; one whose walls' grids were computed again equal) keeps its data and token: nothing to refill or write
         same = [m for m in rebuilt if m.id in before and _same_data(before[m.id][0], m.data) and before[m.id][1] == m.symBaked]
         for m in same:
-            m.data, m.symBaked, m.token = before[m.id]
+            m.data, m.symBaked, m.token = before[m.id][:3]
         if same:
             remember(root, P, same)
+        # fork.43: but what it says of its walls may be new (a strand made walls by its button): written, or an undo and a
+        # file opened again bring the old names back, and the next Convert takes the mesh for one of other walls
+        said = [m for m in same if (m.srcOrder, m.away) != before[m.id][3:]]
         rebuilt = [m for m in rebuilt if m not in same]
         what[0] = ', '.join(m.name for m in rebuilt) or 'none'
     if rebuilt:
         remember(root, P, rebuilt)
-        if save:
-            session.save_project(root, P)
+    if save and (rebuilt or said):
+        session.save_project(root, P)
     last_regen[root.name] = (time.perf_counter() - t0, len(rebuilt))
     return rebuilt
 

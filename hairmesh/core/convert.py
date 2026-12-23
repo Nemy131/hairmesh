@@ -1755,15 +1755,15 @@ def mirrorData(P, data, axis, weld=None):
             used = sorted({i for f in keep for i in f if not near[i] or i in blocked})
             at = {i: n + k for k, i in enumerate(used)}
             return M.MeshData(pos=[*pos, *(mirrorPt(P, pos[i], axis) for i in used)],
-                              faces=[*data.faces, *([at.get(i, i) for i in f][::-1] for f in keep)])
+                              faces=[*data.faces, *([at.get(i, i) for i in f][::-1] for f in keep)], mirrored=used)
     n = len(data.pos)
     c0 = getattr(P.S.center, axis); eps = planeEps(P)
     on = [abs(getattr(p, axis) - c0) < eps for p in data.pos]
     keep = [f for f in data.faces if not all(on[i] for i in f)]
     if len(keep) == len(data.faces):
-        return M.MeshData(pos=[*data.pos, *(mirrorPt(P, p, axis) for p in data.pos)], faces=[*data.faces, *([i + n for i in f][::-1] for f in data.faces)])
+        return M.MeshData(pos=[*data.pos, *(mirrorPt(P, p, axis) for p in data.pos)], faces=[*data.faces, *([i + n for i in f][::-1] for f in data.faces)], mirrored=range(n))
     used = sorted({i for f in keep for i in f}); at = {i: n + k for k, i in enumerate(used)}
-    return M.MeshData(pos=[*data.pos, *(mirrorPt(P, data.pos[i], axis) for i in used)], faces=[*data.faces, *([at[i] for i in f][::-1] for f in keep)])
+    return M.MeshData(pos=[*data.pos, *(mirrorPt(P, data.pos[i], axis) for i in used)], faces=[*data.faces, *([at[i] for i in f][::-1] for f in keep)], mirrored=used)
 
 
 def patchJoinEps(P):

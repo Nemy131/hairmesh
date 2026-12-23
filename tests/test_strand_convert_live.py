@@ -665,6 +665,117 @@ def test_reused_order():
     check('after Cancel too', pending(P).srcOrder == was and stats['copies'] == n, stats)
 
 
+def decorated():
+    """a UV map on every converted mesh"""
+    root, P = state()
+    for x in P.of_type('mesh'):
+        obj(root, x).data.uv_layers.new(name='UVMap')
+
+
+def test_the_mesh_moved_out():
+    """a mesh with strands moved out of every group: the pending ones still follow the edits, a confirmed one is not changed"""
+    def make(P):
+        for name, x in (('A', 0.0), ('B', 4.0)):
+            strand(P, group(P, name), x)
+    build(make); op('convert'); root, P = state()
+    a, b = pending(P), pending(P, 'B'); ids = a.id, b.id; pick([a.id]); op('move_to_group', group=-1); _r, P = state()
+    check('moved out: the pending mesh has no group', P.items[ids[0]].parent is None)
+    for name, i in (('Strand 4.0', ids[1]), ('Strand 0.0', ids[0])):
+        root, P = state(); was = bits(P.items[i]); c = P.items[named(P, name).src]; c.anchors[1].pos.x += 0.3; commit(root, P, [c.id]); _r, P = state()
+        check(f'moved out: {name} edited, its mesh follows', bits(P.items[i]) != was)
+    was = [bits(P.items[i]) for i in ids]; op('confirm_conversion'); root, P = state()
+    check('moved out: confirmed as they are', [bits(P.items[i]) for i in ids] == was and not m('blender.meshes').out_of_date(root, P))
+    build(make); again(); root, P = state(); a = mesh_of(P)
+    pick([a.id]); op('move_to_group', group=-1); root, P = state()
+    check('moved out: a confirmed mesh is not out of date', P.items[a.id].parent is None and not m('blender.meshes').out_of_date(root, P))
+
+
+def test_button_then(tmp):
+    """a strand of a pending mesh made walls by its button: the same shape, but its record names the walls, in the file too, so
+    the work put on it after Confirm stays"""
+    def make(P):
+        a = group(P, 'A'); wall(P, a, 0.0); strand(P, a, 4.0, bend=0)
+    for how in ('nothing', 'saved and opened', 'Undo of Confirm'):
+        build(make); op('convert'); bpy.ops.ed.undo_push(message='Convert'); _r, P = state(); was = bits(pending(P))
+        pick([named(P, 'Strand 4.0').id]); op('convert_tube'); bpy.ops.ed.undo_push(message='Button')
+        if how == 'saved and opened':
+            reopen(os.path.join(tmp, 'button.blend')); m('blender.meshes')._recent.clear()
+        elif how == 'Undo of Confirm':
+            op('confirm_conversion'); bpy.ops.ed.undo_push(message='Confirm'); bpy.ops.ed.undo()
+        _r, P = state(); x = pending(P)
+        check(f'button, {how}: the same mesh, its record names the walls', bits(x) == was and 'strands' not in x.srcOrder and sorted(r[0] for r in x.srcOrder['of']) == sorted(x.srcSurfs))
+        op('confirm_conversion'); decorated(); again(); root, P = state()
+        check(f'button, {how}: converted again, the UV map stays', 'UVMap' in obj(root, mesh_of(P)).data.uv_layers)
+
+
+def test_button_hides():
+    """the walls a hidden strand becomes do not lie on its mesh"""
+    for confirmed in (False, True):
+        scene(outside=False); op('convert')
+        if confirmed:
+            op('confirm_conversion')
+        _r, P = state(); pick([named(P, 'Strand 3.0').id]); op('convert_tube')
+        _r, P = state(); f = named(P, 'Flat 5.0').id; pick([f]); op('rib_convert', curve=f); _r, P = state()
+        name = 'confirmed' if confirmed else 'pending'
+        check(f'button, {name}: the new walls are hidden', len(P.surfaces()) == 7 and not any(s.visible for s in P.surfaces()) and m('core.conversion').viewOf(P) == 'baked')
+        op('conversion_view', mode='LIVE') if confirmed else op('cancel_conversion')
+        _r, P = state(); check(f'button, {name}: and shown again', all(x.visible for x in (*P.surfaces(), *P.curves())))
+
+
+def test_places_in_the_tree():
+    """strands that change places in one group: the same mesh, everything stays; to a sub-group, whose strands come first: made
+    again"""
+    G = m('core.groups')
+    for when in ('confirmed', 'pending'):
+        _co, w = pair(); root, P = state(); ids = list(mesh_of(P).srcStrands)
+        if when == 'pending':
+            op('convert'); root, P = state()
+        G.moveItems(P, [named(P, 'T1 curve').id], named(P, 'T2 curve').id, 'after'); commit(root, P, [])
+        op('confirm_conversion') if when == 'pending' else again()
+        kept(f'places in the tree, {when}: they stay', want=w); again()
+        kept(f'places in the tree, {when}: once more', want=w)
+        check(f'places in the tree, {when}: the list did change', list(mesh_of(state()[1]).srcStrands) == ids[::-1])
+    co, _w = pair(); root, P = state(); sub = group(P, 'S', named(P, 'A').id, tick=False)
+    G.moveItems(P, [named(P, 'T2 curve').id], sub.id, 'into'); commit(root, P, []); again()
+    made_again('places in the tree: to a sub-group', co)
+
+
+def test_mirror_plane():
+    """two flat locks of a symmetric group, one in the mirror plane (without an image): they change places, and the image is of the
+    other one"""
+    for weld in (False, True):
+        def make(P):
+            g = group(P, 'A'); g.sym = {'on': True, 'axis': 'x', 'weld': weld}
+            for x in (0.0, -1.0):
+                c = line(P, g, [(x, 2.0 - 0.5 * i, 0.3) for i in range(4)]); c.name = f'L{x}'
+                c.rib = {'k': {str(a.id): {'w': 0.15, 'r': 0} for a in c.anchors}, 'smooth': 0.4, 'tip': 0.0, 'view': [1.0, 0.0, 0.0], 'ends': None}; c.ribDirty = True
+            for x in (-3.0, 3.0):
+                line(P, None, [(x, 2.0, 0.0), (x, 0.0, 0.0)])
+            P.S = m('core.hairmesh_io').load_project_text(m('core.hairmesh_io').project_file_text(P)).S
+        root, P = build(make); again(); root, P = state(); ob = obj(root, mesh_of(P)); co, w = place(ob)
+        again(); kept(f'mirror plane, Weld Seam {weld}: nothing moved', want=w)
+        for name, d in (('L0.0', -1.0), ('L-1.0', 1.0)):
+            _r, P = state(); move([named(P, name).id], 'grab_anchors', delta=(d, 0.0, 0.0))
+        again(); made_again(f'mirror plane, Weld Seam {weld}: another lock in it', co)
+
+
+def test_reopened_frame(tmp):
+    """a project without a head opened again takes its centre and size from the curves (as before fork.41): the mesh can come out
+    turned. What was put on it stays with its part or goes, and from the second time on nothing changes"""
+    for kind, fn in (('strand', strand), ('flat', flat)):
+        def make(P):
+            fn(P, group(P, 'A'), 1.0)
+        root, P = build(make); S = P.S.center.toArray(); again(); root, P = state(); place(obj(root, mesh_of(P)))
+        _r, P = reopen(os.path.join(tmp, f'frame_{kind}.blend')); m('blender.meshes')._recent.clear(); again()
+        root, P, ob = result(); off = off_place(ob)
+        check(f'reopened without a head, {kind}: another centre, the work with its part or gone', P.S.center.toArray() != S and on_model(root, P, ob) and (off is None or off < 0.4), f'off {off}')
+        if off is None:
+            place(ob)
+        seen = lambda ob: (basis(ob).tolist(), wave(ob).tolist(), [tuple(d.uv) for d in ob.data.uv_layers['Place'].data]) if off_place(ob) is not None else None
+        was = seen(ob); reopen(os.path.join(tmp, f'frame_{kind}.blend')); m('blender.meshes')._recent.clear(); again()
+        check(f'reopened without a head, {kind}: the second time nothing changes', was is not None and seen(result()[2]) == was)
+
+
 def test_undo_changes_nothing():
     """a curve and a modifier made here, converted, confirmed; another curve moved and Ctrl+Z: nothing is out of date"""
     def make(P):
@@ -726,7 +837,8 @@ def main():
         CO._done_report = lambda *a, **k: SAID.append(said(*a, **k)) or SAID[-1]
         for fn, *args in ((test_convert,), (test_nothing,), (test_views,), (test_undo,), (test_reopen, tmp), (test_original_file, tmp), (test_pending_edit,),
                           (test_changed,), (test_nothing_changed,), (test_two_groups,), (test_panel,), (test_button,), (test_no_face,), (test_keeps_work,), (test_keeps_the_same_part,),
-                          (test_other_part,), (test_dragged,), (test_reversed,), (test_kept_reopened, tmp), (test_reused_order,), (test_undo_changes_nothing,), (test_symmetry_container_copy,)):
+                          (test_other_part,), (test_dragged,), (test_reversed,), (test_kept_reopened, tmp), (test_reused_order,), (test_undo_changes_nothing,),
+                          (test_the_mesh_moved_out,), (test_button_then, tmp), (test_button_hides,), (test_places_in_the_tree,), (test_mirror_plane,), (test_reopened_frame, tmp), (test_symmetry_container_copy,)):
             try:
                 fn(*args)
             except Exception:

@@ -19,17 +19,24 @@ These changes build on fork.41 and were checked only in Blender 5.3.0.
   - **Shift+D** on a converted group: the copy's mesh goes with the copied strands.
   - A strand you drag out of the converted groups is left out by the next Convert, and shown again on Confirm.
   - **Your work on the mesh stays** as with walls (fork.41): after an anchor or a setting of a strand is changed, or the
-    group moved, while the vertices and faces are the same ones. Reversing a strand's curve, another order of the strands,
-    another profile, or a point of the profile added or deleted makes the mesh again.
+    group moved, while the vertices and faces are the same ones. Reversing a strand's curve, moving a strand to another
+    sub-group so that it is joined in another place, another profile, or a point of the profile added or deleted makes the
+    mesh again. The order of the strands within one group does not matter.
+- **Symmetry: work on the mesh never goes to the mirror image of another part.** A wall or a flat lock in the mirror plane
+  has no mirror image. When another one took its place there, with as many vertices, Confirm (fork.41) kept the UV maps and
+  weights of the mirrored half on the image of the wrong part. Now the mesh is made again. A symmetric mesh converted by an
+  earlier version does not say which parts have an image: at the first Convert and Confirm it stays only if nothing moved.
 - **Apply Symmetry** makes the mirror of a flat lock, a volume branch or an extruded lock a lock too. Before, the mirror
   was a plain curve, and Convert made nothing of it.
 - **Convert to Curves & Walls** by its own button works as before. A converted mesh made from the strand goes on with
-  the walls it became.
+  the walls it became. When the strand is hidden and its mesh is shown, the new curves and walls are hidden too; **Live**
+  shows them.
 - **A curve used twice.** When a wall, a patch, a crown, a guide or another strand uses a strand's source curve, Convert
   keeps both. The button deletes that curve and what hangs on it.
 - **Confirm keeps the mesh there was** when everything that was to replace it has no face (all it was made from was
   deleted while pending). Before, an empty mesh replaced it.
-- Models without strands give the same meshes and files as fork.41.
+- Models without strands give the same meshes and files as fork.41, with two exceptions: a mesh under a Symmetry says in the
+  file which vertices have a mirror image, and Confirm keeps the mesh there was instead of an empty one (above).
 
 Known limitations:
 
@@ -44,6 +51,11 @@ Known limitations:
   flat lock did not turn with its curve.
 - After **Shift+D** on a converted mesh, edits of the copy are not counted as changed until you convert it again, as with
   walls.
+- A project without a head takes its center and size from the curves each time the file is opened, for walls too. When they
+  differ from those of the session before, the first Convert after opening can make the mesh a little differently: a
+  strand's section turns, and in most cases the UV maps stay with their part; a flat lock, a wall and now and then a strand can face the other way, and then the mesh is
+  made again without the work on it. Later openings change nothing while the curves stay as they are. With a head this does
+  not happen.
 - With **Symmetry** and **Weld Seam**, a strand on the mirror plane that is thinner than the **Weld Distance** is flattened
   onto the plane, as it was after **Convert to Curves & Walls**. Lower the Weld Distance, or turn Weld Seam off.
 

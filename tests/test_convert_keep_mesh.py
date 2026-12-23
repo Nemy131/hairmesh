@@ -965,6 +965,41 @@ def test_laid_out():
         in_place(f'laid out: and from then on it says{", moved" if moved else ""}', dz=0.3)
 
 
+def test_mirror_plane():
+    """fork.43: a wall in the mirror plane of a symmetric group has no image, so the image is of the other wall; they change places: as
+    many vertices, the same faces, the image of another wall"""
+    for weld in (False, True):
+        for case in ('the same', 'moved', 'changed places', 'an older version', 'an older version, moved'):
+            bpy.ops.wm.read_homefile(use_empty=True)
+            edit, V3 = m('core.edit'), m('core.vec3').V3
+            P = edit.new_project(); P.settings.step = 0.5
+            g = m('core.groups').createGroup(P, None, 'A'); g.sym = {'on': True, 'axis': 'x', 'weld': weld}
+            P.settings.convChecked[:] = [g.id]; ids = []
+
+            def curve(parent, x, z):
+                c = edit.makeCurve(P, parent); c.anchors = [edit.newAnchor(P, V3(x, y, z)) for y in (0.0, 1.0, 2.0)]; c.dirty = True
+                return c
+            for x in (0.0, -1.0):
+                cs = [curve(g.id, x, z) for z in (0.2, 0.7)]; m('core.walls').makeSurface(P, *cs); ids.append([c.id for c in cs])
+            curve(None, -3.0, 0.0); curve(None, 3.0, 0.0)
+            P.S = m('core.hairmesh_io').load_project_text(m('core.hairmesh_io').project_file_text(P)).S   # (the plane at x = 0)
+            root, _stats = m('blender.scene_build').build_project(bpy.context, P, import_head=False, curve_objects=False)
+            bpy.context.view_layer.objects.active = root; m('blender.live').update(bpy.context, root)
+            again(); map_place(obj('A')); n = len(obj('A').data.vertices)
+            if case.startswith('an older version'):
+                root, P = state(); x = P.items[item('A')[0]]; x.srcOrder = {k: v for k, v in x.srcOrder.items() if k != 'mirror'}; m('blender.session').save_project(root, P)
+            if case.endswith('moved'):
+                run('grab_anchors', [i for cs in ids for i in cs], delta=(0.0, 0.3, 0.0))
+            elif case == 'changed places':
+                run('grab_anchors', ids[0], delta=(-1.0, 0.0, 0.0)); run('grab_anchors', ids[1], delta=(1.0, 0.0, 0.0))
+            again()
+            name = f'mirror plane, Weld Seam {weld}: {case}'
+            if case in ('the same', 'moved', 'an older version'):
+                in_place(f'{name}, kept', dz=0.3 if case == 'moved' else 0.0)
+            else:
+                check(f'{name}, made again', misplaced() is None and len(obj('A').data.vertices) == n, f'{misplaced()}')
+
+
 def test_same_part():
     """moves that put vertices where others were, and are still the same part: kept"""
     walls((0.0,), lambda y: 0.0); map_place(obj('A'))
@@ -1346,7 +1381,7 @@ def main():
         bpy.ops.preferences.addon_enable(module=MODULE)
         for fn, *args in ((test_same, False), (test_same, True), (test_reopen, tmp), (test_moved, False), (test_moved, True),
                           (test_topology,), (test_by_hand,), (test_keys,), (test_follow,), (test_turned,), (test_edit_mode,), (test_edit_goes_on,), (test_edit_undo,), (test_edit_refill,), (test_pending,), (test_shared,), (test_cancel,),
-                          (test_undo,), (test_validate,), (test_transform,), (test_other_part,), (test_laid_out,), (test_same_part,), (test_normals,),
+                          (test_undo,), (test_validate,), (test_transform,), (test_other_part,), (test_laid_out,), (test_mirror_plane,), (test_same_part,), (test_normals,),
                           (test_drags,), (test_drag_steps,), (test_back_to_the_curves,), (test_flattened,), (test_hand_work_moves,), (test_drag_undo,),
                           (test_drag_elsewhere, tmp), (test_linked, tmp)):
             try:

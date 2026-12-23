@@ -286,6 +286,7 @@ class MeshData:
     faces: list[list[int]] = field(default_factory=list)
     topo: Any = field(default=None, repr=False)   # ours: edges.edgeTopo's memo (EDGE_TOPO, a WeakMap on this data; never in the file)
     world: Any = field(default=None, repr=False)   # ours: edges.edgeWorld's memo (it._ew; never in the file)
+    mirrored: Any = field(default=None, repr=False)   # fork.43: of a mesh convert.mirrorData made: the vertices with an image of their own, in the order of the images (conversion.sourceOrder; never in the file)
 
 
 @dataclass(eq=False, kw_only=True)
