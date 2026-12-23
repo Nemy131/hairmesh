@@ -39,6 +39,7 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from ..core import convert as CV, edit, effects as E, groups as G
 from ..core.names import unique_names
 from ..core.selection import Selection
+from ..core import strandmesh as SM
 from . import anchorcoords, live, naming, owner, select, session
 
 
@@ -501,7 +502,7 @@ def _tick_tip(context, gid):
     if state != 'ticked':
         return None
     if g.id not in {x.id for x, _n, _k in (plan_of(P) or [])}:     # U7 A: "· no mesh"
-        return (f'{g.name} is ticked but makes no mesh: every wall inside it is in a sub-group ticked on its own (each its own mesh), '
+        return (f'{g.name} is ticked but makes no mesh: every wall or strand inside it is in a sub-group ticked on its own (each its own mesh), '
                 'or it has none' + (f'. It stays included through {via.name} for the sliders' if via is not None else ''))
     own = (f'Ticked on its own inside {via.name} (also ticked): converted as a mesh of its own, apart from {via.name} (not merged with it). '
            f'Untick: back into the mesh of {via.name} (it stays included)') if via is not None else f'Ticked: Convert makes the mesh "{g.name} mesh". Untick: not converted'
@@ -891,7 +892,22 @@ def patch_counts(P):
     return out
 
 
-def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None, patches=None):
+def strand_counts(P):
+    """fork.43: {group id: the strands (Profile modifiers, flat locks) inside it, its sub-groups' too}"""
+    out = {}
+    for _it, c in SM.sources(P):
+        g = P.parentOf(c)
+        while g is not None:
+            out[g.id] = out.get(g.id, 0) + 1
+            g = P.parentOf(g)
+    return out
+
+
+def strands_word(n):
+    return f'{n} strand{"" if n == 1 else "s"}'
+
+
+def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None, patches=None, strands=None):
     """tick_item's text as parts — the name, the walls, then what is said about the group (the Conversion tree of
     the HairMesh Menu wraps them by width and shows the step in a column of its own: part 2 of the lot ux7) — and the
     item with an empty text"""
@@ -900,6 +916,9 @@ def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None,
     parts = [g.name, f'({n} wall{"" if n == 1 else "s"})']
     if k > 0:                                                       # fork.16
         parts.append(f'({k} patch{"" if k == 1 else "es"})')
+    s = (strand_counts(P) if strands is None else strands).get(g.id, 0)   # fork.43
+    if s:
+        parts.append(f'({strands_word(s)})')
     if inside:
         parts.append(f'· {inside} ticked inside')
     if state == 'via':

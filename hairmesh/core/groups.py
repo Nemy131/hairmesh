@@ -706,6 +706,8 @@ def defaultsUsers(P):
             total += 1
             if not inGroup(P, cs[0]):
                 locks += 1
+    from .strandmesh import sources
+    total += sum(1 for _it, c in sources(P) if inGroup(P, c))       # fork.43: a strand in a group is a lock of its mesh
     crowns = sum(1 for k in P.of_type('crown') if not inGroup(P, k))
     return locks, crowns, total
 

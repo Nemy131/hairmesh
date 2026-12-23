@@ -18,7 +18,8 @@ from .convert import curveOnPlane, mirrorPt, symOf, wallOnPlane
 from .curves import markAnchorsDirty
 from .duplicate import makeGuide
 from .edit import addItem, curvesWith, makeCurve, newAnchor
-from .js import index_of
+from .hairmesh_io import js_json_copy
+from .js import index_of, truthy
 from .tube import editFrames, extrasOf, framesAlong, mirroredExtra, onlyList
 
 
@@ -364,6 +365,9 @@ def _applyOne(P, g, later, pending, made=None):
             n.att = att; n.attPos = None                            # (attach.updateAttachments puts it on its curve)
     if made is not None:
         made.update(imap)
+    for cv in [i for i in lst if i.id in imap and truthy(i.rib)]:   # fork.43: a flat lock's mirror is one too (the original leaves a plain curve, and Convert makes nothing of it)
+        P.items[imap[cv.id]].rib = _mirroredRib(P, cv, amap, outsideMirror, ax)
+        P.items[imap[cv.id]].ribDirty = True
     for s in [i for i in lst if i.type == 'surface' and not wallOnPlane(P, i, ax)]:
         addItem(P, 'surface', par(s), {'name': s.name + ' mirror', 'visible': s.visible, 'a': imap.get(s.a, s.a), 'b': imap.get(s.b, s.b), 'p': dict(s.p), 'dirty': True})
     pts = [i for i in lst if i.type == 'patch']
@@ -393,7 +397,7 @@ def _applyOne(P, g, later, pending, made=None):
     # keeps its winding), the rotations and extras mirrored too (12526)
     def flipProf(Pr):
         return [[-q[0], q[1]] for q in Pr][::-1]
-    xmap = {}; masks = []
+    xmap = {}; masks = []; tmap = {}
     for t in [i for i in lst if i.type == 'tube' and (i.src in imap or i.src in flat)]:
         p = dict(TA.pruned(P.items.get(t.src), t.p))                # fork.32: an outside mirror can reuse a stale id
         p = TA.renamed(p, {} if t.src in flat else aid_map, -1)     # fork.32: shared anchors keep their ids
@@ -402,7 +406,7 @@ def _applyOne(P, g, later, pending, made=None):
         for k in ('rot0', 'rot1', 'rot2'):
             if p.get(k):
                 p[k] = -p[k]
-        n = addItem(P, 'tube', par(t), {'name': t.name + ' mirror', 'visible': t.visible, 'src': imap.get(t.src, t.src), 'profile': flipProf(t.profile), 'p': p, 'dirty': True})
+        n = tmap[t.id] = addItem(P, 'tube', par(t), {'name': t.name + ' mirror', 'visible': t.visible, 'src': imap.get(t.src, t.src), 'profile': flipProf(t.profile), 'p': p, 'dirty': True})
         if t.profs:
             n.profs = [flipProf(Pr) for Pr in t.profs]; n.profile = n.profs[0]
         for x in extrasOf(P, t):
@@ -415,7 +419,8 @@ def _applyOne(P, g, later, pending, made=None):
         m.p['only'] = [xmap.get(i, i) for i in onlyList(P, m)]
     for m in [i for i in lst if i.type == 'mesh' and not i.symBaked]:
         data = M.MeshData(pos=[mirrorPt(P, p, ax) for p in m.data.pos], faces=[list(reversed(f)) for f in m.data.faces])
-        addItem(P, 'mesh', par(m), {'name': m.name + ' mirror', 'pending': False, 'srcSurfs': [], 'data': data, 'token': new_token()})
+        addItem(P, 'mesh', par(m), {'name': m.name + ' mirror', 'pending': False, 'srcSurfs': [], 'data': data, 'token': new_token(),
+                                          'srcStrands': [tmap[i].id if i in tmap else imap[i] for i in m.srcStrands or () if i in tmap or i in imap]})   # fork.43: Live / Baked switches the copies with it
     g.sym = {**sym, 'on': False}
     for c in P.curves():
         c.dirty = True
@@ -426,6 +431,33 @@ def _applyOne(P, g, later, pending, made=None):
     both = ax == 'x' and len(sides) == 2                            # (off on both sides: no Mirror Again keeps them all)
     master = sides.pop() if ax == 'x' and len(sides) == 1 else None    # (the crown mirrors across X only)
     return mg, no_side, crownLooseText(len(loose), master, symmetric=loose_sym == {True}, both=both)
+
+
+def _mirroredRib(P, cv, amap, outside, ax):
+    """fork.43: the flat lock / volume branch of curve cv on its mirror: the values of each anchor on its copy with the
+    turn the other way round, the view of a free lock reflected and turned back (rib.ribFrame: the across axis is
+    T x view), the extrusion on the other side of an across axis that is mirrored (B = T x A). One of the anchors it
+    started from without a mirror: free of them, as a copy is"""
+    rib = js_json_copy(cv.rib)
+    k = rib.get('k') or {}
+    rib['k'] = {str(amap[a.id].id): {**v, 'r': -(v.get('r') or 0)} for a in cv.anchors if (v := k.get(str(a.id)))}
+    if rib.get('view'):
+        i = 'xyz'.index(ax)
+        rib['view'] = [v if j == i or v is None else -v for j, v in enumerate(rib['view'])]
+    if rib.get('ends'):
+        by = {a.id: a for c in P.curves() for a in c.anchors}
+
+        def mirror(i):
+            a = by.get(i)
+            if i in amap or a is None:
+                return amap.get(i)
+            on = abs(getattr(a.pos, ax) - getattr(P.S.center, ax)) < P.S.scale * 1e-4   # (a curve on the plane is not copied)
+            return outside(a) or (a if on else None)
+        ends = [mirror(i) for i in rib['ends']]
+        rib['ends'] = [a.id for a in ends] if all(a is not None for a in ends) else None
+    if rib.get('ext'):
+        rib['extInv'] = not rib.get('extInv')
+    return rib
 
 
 def _mirrorWinding(P, pt, mp, ax):

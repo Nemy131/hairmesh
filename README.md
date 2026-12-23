@@ -73,6 +73,8 @@ Each item is described in full, with its limits, in [CHANGELOG.md](CHANGELOG.md)
 - **[Bend Angle](docs/tools.md#bend-angle)** (fork.40): automatically adds loops where a Profile modifier's strand
   bends sharply, targeting the turn in degrees between neighbouring loops (below **Loop Step**, default 15°, 0° =
   off; preview matches Convert).
+- **[Convert with strands](docs/workflow.md#strands)** (fork.43): Convert takes Profile strands and flat locks as they
+  are. The originals stay, so you can go on editing them.
 - **One Smoothing Group** (fork.26): a checkbox in the Viewport and Conversion tabs that smooths every face of the
   Live and converted meshes, like smoothing group 1 in 3ds Max. Off by default.
 - **Live Shader** (fork.27) previews hair with another mesh's EEVEE material and Geometry Nodes outline.

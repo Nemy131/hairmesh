@@ -695,7 +695,7 @@ def _trunk(P, cv, x):
         cv.anchors = h.anchors[:i] + cv.anchors
 
 
-def ribVolumeConvert(P, c):
+def ribVolumeConvert(P, c, keep=False):
     """port of ribVolumeConvert (hair-modeler.clean.html:7034): a curve along every root anchor's line — it runs through
     that anchor and, before it, back along the anchor's own curve to its root (a common trunk); walls round the ring (closed); a
     pointed tip — one shared anchor. Returns (the curves made, the message)."""
@@ -718,12 +718,14 @@ def ribVolumeConvert(P, c):
         s = makeSurface(P, made[j], made[(j + 1) % len(made)])
         if s is not None:
             s.p['bulge'] = 0
-    deleteItem(P, c.id); _dropUnused(P, c, start)
+    if not keep:                                                    # fork.43
+        deleteItem(P, c.id)
+    _dropUnused(P, c, start)
     P.gen += 1; P.rev += 1
     return made, f'{c.name}: {len(made)} curves and {len(made)} walls round the branch (joined to its anchors)'
 
 
-def ribExtConvert(P, c):
+def ribExtConvert(P, c, keep=False):
     """port of ribExtConvert (hair-modeler.clean.html:7133): four curves L, R (base edges) and TL, TR (the extruded edges)
     with four walls round them (base, two sides, top). Where two curves lie on each other (zero extrusion, a point tip,
     a glued top face) they share their anchors — a Y where the glued top face turns into one curve — and the wall
@@ -761,25 +763,27 @@ def ribExtConvert(P, c):
         s = makeSurface(P, cv[a], cv[b])
         if s is not None:
             s.p['bulge'] = 0
-    deleteItem(P, c.id); _dropUnused(P, c, start)
+    if not keep:                                                    # fork.43
+        deleteItem(P, c.id)
+    _dropUnused(P, c, start)
     P.gen += 1; P.rev += 1
     return cv, f'{c.name}: 4 curves and 4 walls (extruded; shared anchors where the edges meet)'
 
 
-def ribConvert(P, c, cam_dir=None):
+def ribConvert(P, c, cam_dir=None, keep=False):
     """port of ribConvert (hair-modeler.clean.html:7157): ✔ Convert — two curves along the edges (anchors where the middle
     curve has them; a few more on a short curve), a flat wall between them; a pointed tip — one shared end anchor;
     started from two anchors — each edge curve runs through its anchor and, before it, back along that anchor's own
     curve to its root (a common trunk: the edge curve starts at the trunk's root, on the anchor only when the anchor
     is its curve's first). The middle curve goes. A volume branch and an extruded
     lock go their own ways. Returns (the curves made — the selection after —, the message). The caller selects them
-    (S.asel = [], S.sel = them) and saves."""
+    (S.asel = [], S.sel = them) and saves. fork.43: `keep` — the middle curve stays (core/strandmesh.py's copy)"""
     if c.ribDirty or c.ribF is None:
         rebuildRib(P, c, cam_dir)
     if c.ribRings:
-        return ribVolumeConvert(P, c)
+        return ribVolumeConvert(P, c, keep)
     if c.ribX:
-        return ribExtConvert(P, c)
+        return ribExtConvert(P, c, keep)
     F = c.ribF
     if F is None or len(F) < 2:
         return [], NO_SHAPE
@@ -802,7 +806,9 @@ def ribConvert(P, c, cam_dir=None):
     s = makeSurface(P, L, R)
     if s is not None:
         s.p['bulge'] = 0
-    deleteItem(P, c.id); _dropUnused(P, c, start)
+    if not keep:                                                    # fork.43
+        deleteItem(P, c.id)
+    _dropUnused(P, c, start)
     P.gen += 1; P.rev += 1
     return [L, R], f'{c.name}: 2 curves and a wall' + (' (joined to the two anchors)' if ends else '')
 

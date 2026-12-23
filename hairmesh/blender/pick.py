@@ -1121,8 +1121,11 @@ class Occluder:
         if it.type in ('cap', 'mesh'):
             if any((s := self.P.items.get(sid)) is not None and (s.a in ids or s.b in ids) for sid in (getattr(it, 'srcSurfs', None) or ())):
                 return True
-            return any((pt := self.P.items.get(pid)) is not None and pt.type == 'patch' and any(sd.get('c') in ids for sd in pt.sides)
-                       for pid in (getattr(it, 'srcPatches', None) or ()))   # fork.16: converted mesh carrying a patch on this lock's curve
+            if any((pt := self.P.items.get(pid)) is not None and pt.type == 'patch' and any(sd.get('c') in ids for sd in pt.sides)
+                   for pid in (getattr(it, 'srcPatches', None) or ())):   # fork.16: converted mesh carrying a patch on this lock's curve
+                return True
+            return any((s := self.P.items.get(sid)) is not None and (s.src if s.type == 'tube' else s.id) in ids
+                       for sid in (getattr(it, 'srcStrands', None) or ()))   # fork.43: … or the strand along it
         if it.type == 'patch':                                      # fork.14: a patch does not hide its own boundary curves' lock
             return any(sd.get('c') in ids for sd in it.sides)
         return False

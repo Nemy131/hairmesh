@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.2.0+fork.43 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.41 and were checked only in Blender 5.3.0.
+
+- **Convert takes Profile strands and flat locks too, and keeps them.** Curves with a Profile modifier, flat locks,
+  volume branches and extruded locks inside the ticked groups (and their unticked sub-groups) now go into the group's
+  mesh together with its walls, crowns and patches. Before, each one had to be turned into walls with **Convert to
+  Curves & Walls**, which deletes the original.
+  - The mesh is the one you get from **Convert to Curves & Walls** on every strand and then **Convert**. The modifiers
+    and curves stay in the project, so you can go on editing them and convert again.
+  - A pending mesh follows its strands, and a confirmed one is counted as changed after an edit of a strand.
+  - **Live** and **Baked** switch the strands with the walls. **Cancel** brings them back.
+  - A group with strands alone makes a mesh. The Conversion list shows how many strands a group has.
+  - A strand belongs to the group its source curve is in. Strands outside every group are not converted, as with
+    walls; the message after Convert says how many there are.
+  - A strand of a group that is not converted changes no mesh.
+  - **Shift+D** on a converted group: the copy's mesh goes with the copied strands.
+  - A strand you drag out of the converted groups is left out by the next Convert, and shown again on Confirm.
+- **Apply Symmetry** makes the mirror of a flat lock, a volume branch or an extruded lock a lock too. Before, the mirror
+  was a plain curve, and Convert made nothing of it.
+- **Convert to Curves & Walls** by its own button works as before. A converted mesh made from the strand goes on with
+  the walls it became.
+- **A curve used twice.** When a wall, a patch, a crown, a guide or another strand uses a strand's source curve, Convert
+  keeps both. The button deletes that curve and what hangs on it.
+- **Confirm keeps the mesh there was** when everything that was to replace it has no face (all it was made from was
+  deleted while pending). Before, an empty mesh replaced it.
+- Models without strands give the same meshes and files as fork.41.
+
+Known limitations:
+
+- A flat lock or volume branch that starts from the anchors of a wall or a crown joins it, so that wall's or crown's
+  part of the mesh changes a little around the start, exactly as after **Convert to Curves & Walls**. This holds when
+  the lock is in another converted group too: both meshes then meet along the same edge.
+- Confirm or Cancel before you save a file for an earlier version or for the original app. They do not know which
+  strands a mesh was made from: a mesh still pending there loses its strands at the next edit. In a confirmed mesh only
+  the list is lost: click **Live** to show the strands again, and **Convert** makes the mesh anew.
+- Converting again after you move, turn or scale a strand can place its loops a little differently, so the mesh is not
+  exactly the old one moved.
+- With **Symmetry** and **Weld Seam**, a strand on the mirror plane that is thinner than the **Weld Distance** is flattened
+  onto the plane, as it was after **Convert to Curves & Walls**. Lower the Weld Distance, or turn Weld Seam off.
+
 ## 1.2.0+fork.41 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.40 and were checked only in Blender 5.3.0.

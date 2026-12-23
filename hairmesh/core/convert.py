@@ -2124,6 +2124,9 @@ def fillConvs(P, mesh):
     every lock of every merge unit and on the unit's first wall, as buildGroupMesh does: groupConv fills the conv of
     those groups (and may bump gen). For a mesh whose data is reused instead of built (conversion.startConversion), so
     the project comes out as the original's."""
+    if mesh.srcStrands:                                             # fork.43
+        from .strandmesh import fillStrandConvs
+        fillStrandConvs(P, mesh)
     surfs = [s for s in (P.items.get(i) for i in mesh.srcSurfs) if s]
     if not surfs:
         return
@@ -2141,52 +2144,73 @@ def convPatches(P, gid, checked):
     return [pt for pt in collect(P, gid, checked, ['patch']) if PT.validPatch(P, pt)]
 
 
+def convParts(P, gid, checked, srcs):
+    """fork.43: what the mesh of group `gid` is made from — (walls, crowns, valid patches, strands) — or None when there
+    is nothing: the one collect of Convert, its plan and the menus. `srcs`: strandmesh.sources(P)"""
+    from .strandmesh import under
+    parts = (collect(P, gid, checked, ['surface']), collect(P, gid, checked, ['crown']), convPatches(P, gid, checked),
+             under(P, gid, checked, srcs) if srcs else [])
+    return parts if any(parts) else None
+
+
+NO_WALLS = 'The ticked groups contain no walls or strands'         # (10023; fork.43: strands convert too)
+
+
 def conversionPlan(P, gids=None):
     """ours (U7 A, docs/fase-3-ux-revisao.md): the meshes Convert makes, without building any — the loop of
     startConversion (14243) on ids alone: [(group, walls, crowns)] for each ticked group whose collect (13214) finds a
-    wall, crown or valid patch (fork.16), in the order convert_groups makes them (tests: the same names)"""
+    wall, crown, valid patch (fork.16) or strand (fork.43), in the order convert_groups makes them (tests: the same names)"""
+    from . import strandmesh as SM
     gids = [i for i in (gids if gids is not None else P.settings.convChecked) if i in P.items]
     checked = set(gids)
+    srcs = SM.sources(P)
     out = []
     for gid in gids:
-        surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
-        pts = convPatches(P, gid, checked)                          # fork.16
-        if surfs or crs or pts:
-            out.append((P.items[gid], len(surfs), len(crs)))
+        parts = convParts(P, gid, checked, srcs)                    # fork.43
+        if parts is not None:
+            out.append((P.items[gid], len(parts[0]), len(parts[1])))
     return out
 
 
 def meshPieces(P, g):
     """ours (U7 A): how the walls of g's mesh come out, with the current ticks — (pieces, carried): the units
     mergeUnits (14220) makes of what collect (13214) finds (1: one piece; more: a Container on the way), and whether
-    some of those walls lie in a sub-group (they came with g). Ids only, nothing built."""
+    some of those walls (fork.43: or strands) lie in a sub-group (they came with g). Ids only, nothing built."""
     checked = {i for i in P.settings.convChecked if i in P.items}
-    surfs = collect(P, g.id, checked, ['surface'])
+    from .effects import _curves, _units
+    from .strandmesh import under
+    surfs = collect(P, g.id, checked, ['surface']) + _curves(P, under(P, g.id, checked))   # fork.43: a strand's walls come where its curve is
     if not surfs:
         return 0, False
-    return len(mergeUnits(P, surfs, g.id)), any(P.parentOf(s) is not g for s in surfs)
+    return len(_units(P, surfs, g.id)), any(P.parentOf(s) is not g for s in surfs)
 
 
-def convert_groups(P, T, gids=None, dbg_per_mesh=None, crown_data=None, register=False):
+def convert_groups(P, T, gids=None, dbg_per_mesh=None, crown_data=None, register=False, strands=None):
     """port of startConversion (hair-modeler.clean.html:9335), minus UI: one mesh per ticked group (default: the
-    project's convChecked), groups whose own content has no surface, crown or patch skipped. Returns the MeshItems; with
+    project's convChecked), groups whose own content has no surface, crown or patch skipped (fork.43: strands count too). Returns the MeshItems; with
     register=True they are added to the project like addItem does (pending until confirmed)."""
     gids = [i for i in (gids if gids is not None else P.settings.convChecked) if i in P.items]
     checked = set(gids)
     for c in P.curves():
         if c.dirty:
             rebuildCurve(P, c)
+    from . import strandmesh as SM
+    srcs = SM.sources(P)
+    if srcs and strands is None:
+        strands = SM.StrandBuilder()
     meshes = []
-    for gid in gids:
-        surfs = collect(P, gid, checked, ['surface']); crs = collect(P, gid, checked, ['crown'])
-        pts = convPatches(P, gid, checked)                          # fork.16
-        if not surfs and not crs and not pts:
-            continue
+    plan = [(gid, *parts) for gid in gids if (parts := convParts(P, gid, checked, srcs)) is not None]   # fork.43
+    ids = {s.id for *_p, sts in plan for s in sts}
+    for gid, surfs, crs, pts, sts in plan:
         mesh = M.MeshItem(id=P.uid, type='mesh', name=P.items[gid].name + ' mesh', parent=gid, pending=True,
-                          srcSurfs=[s.id for s in surfs], srcCrowns=[k.id for k in crs], srcPatches=[p.id for p in pts])   # fork.16
+                          srcSurfs=[s.id for s in surfs], srcCrowns=[k.id for k in crs], srcPatches=[p.id for p in pts],   # fork.16
+                          srcStrands=[s.id for s in sts])           # fork.43
         P.uid += 1
         dbg = {'mergeOpts': {}, 'mergeWhy': {}}
-        buildConvMesh(P, mesh, T, dbg, crown_data)
+        if SM.through(P, mesh, ids):
+            SM.buildStrandMesh(P, mesh, strands, crown_data, dbg, ids)
+        else:
+            buildConvMesh(P, mesh, T, dbg, crown_data)
         if dbg_per_mesh is not None:
             dbg_per_mesh[mesh.id] = dbg
         if register:

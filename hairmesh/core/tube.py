@@ -2187,7 +2187,9 @@ def convertTube(P, it, bend=None):
     return made, msg
 
 
-def _convertTube(P, it, bend=None, want_info=False):
+def _convertTube(P, it, bend=None, want_info=False, use=None, keep_src=False):
+    # fork.43 (core/strandmesh.py): `use` — the Bend Angle already decided for this modifier (no tubePlan, no cover
+    # check); `keep_src` — the modifier and its source curve stay
     c = P.items.get(it.src)
     if c is None or len(c.samples) < 2 or c.arc is None:           # (!c.arc: an empty array is truthy in JS)
         return None, 'The source curve is missing', None
@@ -2199,10 +2201,13 @@ def _convertTube(P, it, bend=None, want_info=False):
     if bend is None:
         init_deg = bendOf(it.p)
         if init_deg > 0:
-            plan = tubePlan(P, it)
-            deg = plan.bend if plan is not None else 0.0
-            if deg > 0 and _convertCovered(P, it, deg):             # fork.40: exact Even Loops / Proxy Shell cover check
-                deg = 0.0
+            if use is not None:                                     # fork.43
+                deg = float(use)
+            else:
+                plan = tubePlan(P, it)
+                deg = plan.bend if plan is not None else 0.0
+                if deg > 0 and _convertCovered(P, it, deg):         # fork.40: exact Even Loops / Proxy Shell cover check
+                    deg = 0.0
             if deg > 0:
                 ensureTubeRef(P, it)
         else:
@@ -2413,7 +2418,8 @@ def _convertTube(P, it, bend=None, want_info=False):
             s.p['bulge'] = 0
             if want_info:
                 surfs.append(s)
-    deleteItem(P, it.id); deleteItem(P, c.id)
+    if not keep_src:                                                # fork.43
+        deleteItem(P, it.id); deleteItem(P, c.id)
     P.gen += 1; P.rev += 1
     glued = any(any(any(i != j and a in y.anchors and a is not tip for i, y in enumerate(made)) for a in x.anchors) for j, x in enumerate(made))
     msg = f'Converted: {m} curves and {m} walls (a closed volume lock)' + (' — glued corners make Y forks' if glued else '')

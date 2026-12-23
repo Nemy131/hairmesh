@@ -1,0 +1,507 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riel
+"""fork.43: Profile strands (`tube` modifiers) and the Flat Lock family (`curve.rib`) in the converted meshes, with
+their originals kept. Convert to Curves & Walls runs for them on Q, a throw-away copy of the project; the mesh is built
+from Q's row tables and only its data goes back to the project's mesh item.
+
+- P (the user's project) is only read here: no id, no gen / rev, no conv of it changes (fillStrandConvs apart: what
+  building a mesh of walls does to its groups' conv too). No cache of P's session is shared with Q.
+- One Q serves every mesh of a Convert (StrandBuilder), and it is made only when a mesh with strands is built. Only the
+  strands of the meshes of this Convert, and of the confirmed meshes that stay beside them, become walls in Q (partners,
+  roster): one nobody converted is in no mesh and moves none.
+- A mesh without strands never comes here, but for one whose walls a flat lock of these meshes starts from: the lock's
+  edges run back along the walls' curves (a common trunk), so both meshes are made from the same tables (touched).
+- A strand belongs to the group its source curve sits in — where its edges go —, never the modifier's own (they can be
+  moved apart). One outside every group is not converted, like a curve there. sources / under are the only judges.
+- strandSignature names what a mesh reads through Q, read from P alone (cheap: the menus ask while drawing).
+
+Pure: no bpy."""
+import copy
+import dataclasses
+import json
+
+from .js import truthy
+
+ID_BASE = 1 << 40                                                   # the ids a strand's conversion makes in Q: one block per strand, by
+ID_SPAN = 1 << 20                                                   # its own id, so that the same strand gets the same ids in the next Q (rowhist)
+
+
+# ---------------- the strands of a project ----------------
+
+def isRib(it):
+    return it is not None and it.type == 'curve' and bool(it.rib) and truthy(it.rib)
+
+
+def isStrand(it):
+    return it is not None and (it.type == 'tube' or isRib(it))
+
+
+def curveOf(P, it):
+    """the source curve of a strand item (a flat lock is its own), else None"""
+    if it.type != 'tube':
+        return it
+    c = P.items.get(it.src)
+    return c if c is not None and c.type == 'curve' else None
+
+
+def sources(P):
+    """[(strand item, its source curve)] of every strand Convert can make walls of, in file order: a Profile modifier
+    with its curve, a curve with a flat lock / volume branch. A curve can hold several: each is a strand"""
+    out = []
+    for it in P.items.values():
+        if it.type == 'tube':
+            c = curveOf(P, it)
+            if c is not None and len(c.anchors) >= 2 and len(it.profile or ()) >= 3:
+                out.append((it, c))
+        elif it.type == 'curve' and it.rib and truthy(it.rib) and len(it.anchors) >= 2:
+            out.append((it, it))
+    return out
+
+
+def _grouped(P, c):
+    from .effects import nearestGroup
+    return nearestGroup(P, c) is not None
+
+
+def outside(P):
+    """the strands outside every group (not converted: the notice after Convert)"""
+    return [it for it, c in sources(P) if not _grouped(P, c)]
+
+
+def under(P, gid, checked, srcs=None):
+    """the strands Convert finds under group `gid`: those whose source curve is there (not descending into ticked
+    sub-groups), in the tree's order"""
+    by = {}
+    for it, c in (sources(P) if srcs is None else srcs):
+        by.setdefault(c.id, []).append(it)
+    if not by:
+        return []
+    from .convert import collect
+    return [it for c in collect(P, gid, checked, ['curve']) for it in by.get(c.id, ())]
+
+
+def _chosen(P, ids):
+    """the strands (sources) of the ids; None: every one inside a group"""
+    return [(it, c) for it, c in sources(P) if (_grouped(P, c) if ids is None else it.id in ids)]
+
+
+def strandsOf(P, mesh):
+    """[(strand item, its source curve)] of the strands a mesh was made from that are still strands — wherever they
+    live now, as its walls: one dragged out of every group stays in the pending mesh, the next Convert leaves it out"""
+    return _chosen(P, set(mesh.srcStrands)) if mesh.srcStrands else []
+
+
+def partners(P, mesh):
+    """the ids of the strands that are in some mesh of the state `mesh` belongs to: a pending one, the meshes of its
+    conversion and the confirmed ones that stay; a confirmed one, the confirmed ones"""
+    if 'converting' in P._memo:                                     # (startConversion, under way: P.conv comes at its end)
+        return P._memo['converting']
+    ms = [m for m in P.of_type('mesh') if m is not mesh]
+    if not any(m.srcStrands for m in (mesh, *ms)):
+        return set()
+    if mesh.pending:
+        es = [m for m in ms if m.pending]; ids = [mesh.id, *(m.id for m in es)]
+        if P.conv:
+            gone = set(P.conv.get('replaced') or ())
+        else:
+            from .conversion import replacedBy
+            gone = {m.id for m in ms if not m.pending and replacedBy(P, m, ids)}
+        ms = [m for m in ms if m.pending or m.id not in gone]
+    else:
+        ms = [m for m in ms if not m.pending]
+    return {i for m in (mesh, *ms) for i in m.srcStrands or ()}
+
+
+def roster(P, ms, ids):
+    """the strands Q converts to build the meshes `ms`: their own, and those of `ids` (partners) on a curve that hangs
+    together with theirs — the other ones change nothing of them"""
+    own = {i for m in ms for i in m.srcStrands or ()}
+    if ids <= own:
+        return own
+    srcs = _chosen(P, ids); near = set()
+    for m in ms:
+        near |= _reach(P, m, srcs).keys()
+    return own | {it.id for it, c in srcs if c.id in near}
+
+
+def touched(P, mesh, ids=None):
+    """whether a flat lock or a volume branch of `ids` (partners) starts from the curves of a mesh's walls or crowns"""
+    ids = partners(P, mesh) if ids is None else ids
+    srcs = [(it, c) for it, c in _chosen(P, ids) if it is c and it.rib.get('ends')] if ids else []
+    if not srcs:
+        return False
+    near = _reach(P, mesh, srcs)
+    return any(c.id in near for _it, c in srcs)
+
+
+def through(P, mesh, ids=None):
+    """whether the mesh is built in Q"""
+    return bool(strandsOf(P, mesh)) or touched(P, mesh, ids)
+
+
+def inOrder(P, gid, checked, srcs):
+    """the walls the mesh of group `gid` is made from in the order Convert takes them, the source curve of each strand
+    standing for the walls it becomes: those come last in the curve's group, after its sub-groups — the flat locks
+    first, then the modifiers (_convertAll)"""
+    late = {}
+    for it, c in sorted(srcs, key=lambda e: e[0].type == 'tube'):
+        late.setdefault(c.parent, []).append(c)
+    out = []
+
+    def walk(g):
+        for i in g.children:
+            it = P.items[i]
+            if it.type == 'surface':
+                out.append(it)
+            elif it.type == 'group' and i not in checked:
+                walk(it)
+        out.extend(late.get(g.id, ()))
+    walk(P.items[gid])
+    return out
+
+
+def shownWith(P, mesh):
+    """the items the view hides and shows for a mesh's strands: each modifier with its source curve, a flat lock's
+    curve — wherever they live now. Never an Extra: its eye switches it off, for the conversion too"""
+    out = []
+    for i in mesh.srcStrands or ():
+        it = P.items.get(i)
+        if isStrand(it):
+            c = curveOf(P, it)
+            out += [it] if c is None or c is it else [it, c]
+    return out
+
+
+def relinked(P, c, fn):
+    """Convert to Curves & Walls by its own button, fn() (its result is returned): every converted mesh made from a
+    strand of curve c names the walls it became instead, so a pending mesh, Live / Baked and the next Convert go on with
+    them"""
+    before = set(P.items)
+    ids = [it.id for it in P.items.values() if isStrand(it) and curveOf(P, it) is c]
+    got = fn()
+    gone = {i for i in ids if i not in P.items}
+    if gone:
+        new = [i for i in P.items if i not in before]
+        walls = [i for i in new if P.items[i].type == 'surface']
+        if P.conv and gone.intersection(P.conv.get('hidden') or ()):
+            P.conv['hidden'] = [*P.conv['hidden'], *new]            # (Cancel shows them again, Baked or not)
+        for m in P.of_type('mesh'):
+            if gone.intersection(m.srcStrands or ()):
+                m.srcStrands = [i for i in m.srcStrands if i not in gone]
+                m.srcSurfs = [*(m.srcSurfs or ()), *(w for w in walls if w not in (m.srcSurfs or ()))]
+    return got
+
+
+# ---------------- the copy ----------------
+
+def projectCopy(P):
+    """Q: the whole project copied, but for the converted meshes' data, the head and P's memos; no pending conversion, no
+    isolation"""
+    memo = {id(P._memo): None}
+    if P.head is not None:
+        memo[id(P.head)] = None
+    for m in P.of_type('mesh'):
+        if m.data is not None:
+            memo[id(m.data)] = None
+    Q = copy.deepcopy(P, memo)
+    Q._memo = {}; Q.conv = None; Q.iso = None
+    return Q
+
+
+# ---------------- the conversion ----------------
+
+def _held(P, c):
+    """whether anything besides its own strands uses a source curve: a wall, a patch, a guide line, a crown (its
+    connector, or a curve ending on it), an end attached to it, an edge curve running along it, or a curve or a rib
+    sharing one of its anchors. Convert to Curves & Walls deletes the curve all the same, and what hangs on it (the user
+    sees it happen); in Q such a curve stays, so what Convert made without the strand comes out as before."""
+    if any(s.a == c.id or s.b == c.id for s in P.surfaces()):
+        return True
+    ends = (c.anchors[0], c.anchors[-1])
+    ids = {a.id for a in c.anchors}
+    for it in P.items.values():
+        t = it.type
+        if t == 'curve':
+            if it is not c and (any(a.id in ids or (a.att is not None and a.att.c == c.id) for a in it.anchors)
+                                or any(p[0] == c.id for p in it.path or ())
+                                or (isRib(it) and ids.intersection(it.rib.get('ends') or ()))):
+                return True
+        elif t == 'patch':
+            if any(sd.get('c') == c.id for sd in it.sides):
+                return True
+        elif t == 'guide':
+            if it.kind != 'disc' and any(h.get('c') == c.id for h in it.hits):
+                return True
+        elif t == 'crown':
+            if c.id in (it.part, it.low) or any(a.att is not None and a.att.c in (it.part, it.low) for a in ends):
+                return True                                         # (an end welded on a connector: a shared anchor, above)
+    return False
+
+
+def _convertAll(Q, todo, flat):
+    """Convert to Curves & Walls on every strand of `todo` in Q: {strand id: (its edge curves, its walls)}. The
+    ribs first (their edges run back along the curves they start from), then the modifiers; every original stays until
+    all are made, and a source curve something else uses stays for good. No curve is settled in between: every strand is
+    made from the shapes P shows. `flat`: the modifiers converted with their Bend Angle off"""
+    from . import tube as TU
+    from .edit import deleteItem
+    from .rib import ribConvert
+    held = {c.id for _it, c in todo if _held(Q, c)}
+    for it, _c in todo:
+        if it.type == 'tube':
+            TU.ensureTubeRef(Q, it)                                 # (an old modifier without its automatic radius: read before any wall is added)
+    made = {}
+    for it, c in sorted(todo, key=lambda e: e[0].type == 'tube'):
+        first = Q.uid = ID_BASE + it.id * ID_SPAN
+        if it.type == 'tube':
+            edges, _msg, _info = TU._convertTube(Q, it, use=0.0 if it.id in flat else TU.bendOf(it.p), keep_src=True)
+        else:
+            edges, _msg = ribConvert(Q, c, keep=True)
+        made[it.id] = ([e.id for e in edges or ()], [i for i in range(first, Q.uid) if (w := Q.items.get(i)) is not None and w.type == 'surface'])
+    Q.uid = max([Q.uid, *(ID_BASE + (it.id + 1) * ID_SPAN for it, _c in todo)])
+    for it, c in todo:
+        if it.type == 'tube':
+            deleteItem(Q, it.id)
+    for cid in {c.id: None for it, c in todo if made[it.id][0]}:
+        if cid not in held:
+            deleteItem(Q, cid)
+    return made
+
+
+def _tables(Q, history, samples):
+    """Q's row tables. `history` (rowhist.py): a component of locks built for the very same inputs in an earlier Q is
+    taken back instead of built — what makes the update after an edit cheap"""
+    from .rows import RowBuild, buildRowTables
+    from .scene import settle, spread_changed
+    settle(Q)                                                       # (no camera: the ribbons as the viewport shows them)
+    ctx = RowBuild(Q)
+    ctx.HISTORY = history; ctx.HIST_SAMPLES = samples
+    ctx.LOCK_CACHE = {None: None}                                   # (a cache without any lock of Q: every lock is new, and asks the history first)
+    ctx = buildRowTables(Q, changed=(), ctx=ctx)
+    if ctx.STALE_CURVES:                                            # (an old Tip item painted into a mask: as live.row_tables)
+        ctx = buildRowTables(Q, changed=sorted(spread_changed(Q, sorted(ctx.STALE_CURVES))), ctx=ctx)
+    return ctx
+
+
+class StrandBuilder:
+    """Q and its row tables for one Convert (or one update of a pending one), made at the first mesh that needs them.
+    The Blender side keeps one builder per root between edits, for its history."""
+
+    def __init__(self):
+        self.history = {}
+        self.samples = {}
+        self.stats = {'copies': 0, 'builds': 0, 'restored': 0}
+        self.clear()
+
+    def clear(self):
+        """before the meshes of a Convert / an update, and after them: the Q of that state goes, the history stays"""
+        self.Q = self.T = self.ids = None; self.made = {}; self.flat = set()
+        return self
+
+    def _run(self, P, step, flat, ids):
+        from . import tube as TU
+        Q = projectCopy(P)
+        self.stats['copies'] += 1
+        Q.settings.step = step                                      # (the default loop step of P: a strand's own step, on the walls it gets here, must not move it)
+        if any(isRib(c) and (c.ribDirty or c.ribF is None) for c in Q.curves()):
+            from .scene import settle
+            settle(Q)                                               # (a ribbon not drawn yet)
+        todo = _chosen(Q, ids)
+        if flat is None:                                            # (tubePlan's own quick check, on the model as it is)
+            flat = {it.id for it, c in todo if it.type == 'tube' and TU.bendOf(it.p) > 0 and TU._shellCovers(Q, it, c)}
+        made = _convertAll(Q, todo, flat)
+        ctx = _tables(Q, self.history, self.samples)
+        self.stats['builds'] += 1; self.stats['restored'] += len(ctx.LOCKS_RESTORED)
+        return Q, ctx, made, flat, todo
+
+    def build(self, P, ids=None):
+        """Q for the strands `ids` (roster); None: every one inside a group"""
+        if self.Q is not None and self.ids == ids:
+            return
+        from . import tube as TU
+        from .hairmesh_io import defaultStep
+        step = defaultStep(P)
+        Q, ctx, made, flat, todo = self._run(P, step, None, ids)
+        # the angle convertTube itself settles on (tubePlan, _convertCovered), for every strand at once: a Bend Angle
+        # under Even Loops or a Proxy Shell, or with no room for its loops, is converted at 0 degrees — in a second copy, as
+        # the sections differ
+        bent = [it.id for it, _c in todo if it.type == 'tube' and it.id not in flat and TU.bendOf(it.p) > 0 and made[it.id][0]]
+        off = {i for i in bent if any(e in ctx.BEND_COVERED for e in made[i][0]) or ctx.BEND_STATE.get(made[i][0][0]) in (None, 'off')}
+        if off:
+            Q, ctx, made, flat, _t = self._run(P, step, flat | off, ids)
+        self.Q = Q; self.ids = ids; self.T = ctx.T; self.made = made; self.flat = flat
+
+    def data(self, P, mesh, crown_data=None, dbg=None, ids=None):
+        """(data, symBaked) of a mesh item of P that has strands, built in Q. `ids`: the roster of the whole conversion
+        (None: what the mesh alone needs)"""
+        from .convert import buildConvMesh, collect
+        self.build(P, roster(P, [mesh], partners(P, mesh)) if ids is None else ids)
+        Q = self.Q
+        want = {i for i in mesh.srcSurfs or () if i in Q.items}
+        for i in mesh.srcStrands or ():
+            want.update(w for w in self.made.get(i, ((), ()))[1] if w in Q.items)
+        walls = [s.id for s in collect(Q, mesh.parent, (), ['surface']) if s.id in want]   # (the tree's order, as Convert collects them)
+        have = set(walls)
+        walls += [i for i in mesh.srcSurfs or () if i in want and i not in have]   # (moved out of the group since)
+        walls += [w for i in mesh.srcStrands or () for w in self.made.get(i, ((), ()))[1] if w in want and w not in have]
+        qm = dataclasses.replace(mesh, data=None, srcSurfs=walls, srcCrowns=list(mesh.srcCrowns or ()), srcPatches=list(mesh.srcPatches or ()))
+        buildConvMesh(Q, qm, self.T, dbg, crown_data)
+        return qm.data, qm.symBaked
+
+
+def fillStrandConvs(P, mesh):
+    """groupConv on the group of each strand of the mesh: what building a mesh does for the groups of its walls"""
+    from .rowbase import convOf
+    for _it, c in strandsOf(P, mesh):
+        convOf(P, c)
+
+
+def buildStrandMesh(P, mesh, builder, crown_data=None, dbg=None, ids=None):
+    """buildConvMesh for a mesh item with strands: the groups' conv filled in P (before Q is made: the next Convert
+    reads the very values this one did), its data and symBaked from Q"""
+    from .convert import fillConvs
+    fillConvs(P, mesh)
+    mesh.data, mesh.symBaked = (builder if builder is not None else StrandBuilder()).data(P, mesh, crown_data, dbg, ids)
+    return mesh
+
+
+# ---------------- the signature ----------------
+
+# what no conversion reads: names, eyes (Convert itself closes them), the JSON kept as read, and what is computed from
+# the rest. Every other field of a strand's items goes in, one added later too
+_SKIP = {'name', 'visible', 'raw', 'dirty', 'cl', 'anchors', 'ovr', 'samples', 'arc', 'sample_key', 'fair_cache', 'box_cache',
+         'ribF', 'ribRings', 'ribX', 'rib_geom', 'rib_key', 'ribDirty'}
+
+
+def _fields(it):
+    return [[f.name, getattr(it, f.name)] for f in dataclasses.fields(it) if f.name not in _SKIP]
+
+
+def _vec(v):
+    return [repr(v.x), repr(v.y), repr(v.z)] if v is not None else None
+
+
+def _curveKey(c):
+    return [_fields(c), [[a.id, _vec(a.pos), a.smooth, a.pass_, a.att.key() if a.att is not None else None, a.sec] for a in c.anchors],
+            [[i, _vec(o.in_), _vec(o.out)] for i, o in c.ovr.items()]]
+
+
+def _reach(P, mesh, srcs):
+    """{id: curve} of the curves whose locks can shape the mesh once the strands `srcs` are walls: those of its walls,
+    crowns, patches and strands, what shares an anchor with them, an attached end, what a flat lock starts from, the
+    locks of an Even Loops item they are under; with a Proxy Shell in effect, all"""
+    from .groups import curvesIn
+    from .scene import _evenshell_on, _evenshell_sig
+    byId = P.items
+    onCurve = {}                                                    # anchor id -> its curves
+    curves = P.curves()
+    for c in curves:
+        for a in c.anchors:
+            onCurve.setdefault(a.id, []).append(c)
+    seen = {}
+    stack = []
+
+    def add(c):
+        if c is not None and c.type == 'curve' and c.id not in seen:
+            seen[c.id] = c; stack.append(c)
+    if any(_evenshell_on(_evenshell_sig(k)) for k in P.shells()):   # (a Proxy Shell reaches every lock)
+        for c in curves:
+            add(c)
+    for i in mesh.srcSurfs or ():
+        s = byId.get(i)
+        if s is not None and s.type == 'surface':
+            add(byId.get(s.a)); add(byId.get(s.b))
+    mine = set(mesh.srcStrands or ())
+    for it, c in srcs:
+        if it.id in mine:
+            add(c)
+    for i in mesh.srcPatches or ():
+        pt = byId.get(i)
+        if pt is not None and pt.type == 'patch':
+            for sd in pt.sides:
+                add(byId.get(sd['c']))
+    conns = set()
+    for i in mesh.srcCrowns or ():
+        k = byId.get(i)
+        if k is not None and k.type == 'crown':
+            conns.update((k.part, k.low)); add(byId.get(k.part)); add(byId.get(k.low))
+    if conns:
+        for c in curves:
+            if any(a.att is not None and a.att.c in conns for a in c.anchors):
+                add(c)
+    ribs = [(c, [h for i in (c.rib.get('ends') or ()) for h in onCurve.get(i, ())]) for it, c in srcs if it.type != 'tube']
+    evens = []
+    for k in P.evens():
+        g = byId.get(k.parent)
+        if g is not None and _evenshell_on(_evenshell_sig(k)):
+            evens.append([c for c in (*curvesIn(P, g), *(byId.get(i) for i in k.mask or ())) if c is not None])
+    while stack:                                                    # what can be welded to them, or shares an Even Loops item with them
+        while stack:
+            c = stack.pop()
+            for a in c.anchors:
+                for h in onCurve.get(a.id, ()):
+                    add(h)
+                if a.att is not None:
+                    add(byId.get(a.att.c))
+        for c, hosts in ribs:
+            if c.id in seen or any(h.id in seen for h in hosts):
+                for h in (c, *hosts):
+                    add(h)
+        for inside in evens:
+            if any(c.id in seen for c in inside):
+                for c in inside:
+                    add(c)
+    return seen
+
+
+def strandSignature(P, mesh, ids=None):
+    """What a mesh reads through Q, from P (never changed) and by content alone (the same project text read again gives
+    the same): the strands whose edges can meet its own (`ids`: partners), with every setting of theirs, and the shapes,
+    groups, guides and modifiers their locks and the mesh's walls read (rowhist's fingerprint of a component, taken a
+    little wider, less what cannot reach these curves: a plain curve or a group added beside them, a guide that crosses
+    none, a Tip of another group). A strand of the mesh that is gone counts as a None in its place: the mesh is out of
+    date then."""
+    from . import rowhist
+    from .convert import collect
+    from .guides import guideOn
+    from .scene import tables_signature
+    from .tube import autoTubeRadius, onlyList, tubeConv
+    srcs = _chosen(P, partners(P, mesh) if ids is None else ids)
+    mine = set(mesh.srcStrands or ())
+    byId = P.items
+    sig = tables_signature(P); items = sig['items']
+    seen = _reach(P, mesh, srcs)
+    cache = {}
+    shapes = rowhist._shapes(P, items, set(seen), cache)
+    above = {g for g, _s in shapes[3]}                              # (every group above them, the mesh's own among them)
+    far = {k.id for k in P.of_type('tip') if k.parent not in above}   # (tipOf: a lock takes a Tip of the groups above it)
+    head, guides = rowhist.global_part(P, {**sig, 'items': {i: s for i, s in items.items() if i not in far}}, cache)
+
+    def lone(s):                                                    # (a group without its children: `order` and `kids` name those that count)
+        d = json.loads(s); d[3] = None
+        return d
+    shapes[3] = [(g, lone(s) if s is not None and byId[g].type == 'group' else s) for g, s in shapes[3]]
+    groups = [byId[g] for g, _s in shapes[3] if byId[g].type == 'group']
+    kids = [[g.id, bool(g.labels and g.labels.get('container')),
+             [[x.id, x.visible, x.p] if x.type == 'cap' else items.get(x.id) for x in (byId.get(i) for i in g.children) if x is not None and x.type in ('cap', 'even', 'shell', 'tip')]]
+            for g in groups]
+    rings = [[g.id, g.p, g.off, guideOn(P, g), [[r, rowhist._sample_digest(cache, byId[r])] for r in g.rings or () if r in byId]] for g in P.guides() if g.kind == 'disc']
+    hits = [[text, on] for g, text in guides if (on := [[h.get('c'), h.get('t')] for h in g.hits if h.get('c') in seen]) or g.kind == 'disc']
+    xmods = {}
+    for x in P.of_type('xmod'):
+        xmods.setdefault(x.tube, []).append(x)
+    strands = []
+    for it, c in srcs:
+        if c.id not in seen:
+            continue
+        one = [it.id, _held(P, c), _curveKey(c)]
+        if it.type == 'tube':
+            one += [_fields(it), tubeConv(P, it), None if truthy(it.p.get('rRef')) else repr(autoTubeRadius(P, c)),
+                    [[_fields(x), x.visible, onlyList(P, x)] for x in xmods.get(it.id, ())]]
+        strands.append(one)
+    alive = {it.id for it, _c in srcs}
+    walls = set(mesh.srcSurfs or ())
+    by = {c.id: it.id for it, c in srcs if it.id in mine}
+    order = [x.id for x in collect(P, mesh.parent, (), ['surface', 'curve']) if x.id in walls or x.id in by]
+    return [[i if i in alive else None for i in mesh.srcStrands or ()], order, head, hits, shapes, kids, rings, strands,
+            repr(P.S.yRef), _vec(P.S.center), repr(P.S.scale)]

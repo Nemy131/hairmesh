@@ -14,8 +14,10 @@ The **?** below the tabs of the HairMesh Menu shows a short How To for the sub-t
 
 1. **Curves** run over the head along the hair.
 2. **Walls** stretch between neighboring curves. A row of walls is a **lock**.
-3. **Convert** turns the locks of the ticked groups into a quad mesh with evenly spread loops.
-4. You keep editing the curves and convert again. The curves and walls are the source; the meshes are the result.
+3. **Convert** turns the locks of the ticked groups into a quad mesh with evenly spread loops. Profile strands and flat
+   locks go into it as well.
+4. You keep editing the curves and convert again. The curves, walls and strands are the source; the meshes are the
+   result.
 
 ## Curves
 
@@ -77,16 +79,35 @@ A group's own sheet (select the group in the Outliner) has the same sliders unde
 plus **Convert This Group**, **Match Project** for the loop step, and **Container** (sub-groups inside are converted
 each on its own).
 
+### Strands
+
+Since fork.43, Convert also takes the **strands** in the ticked groups: curves with a Profile modifier, flat locks, volume
+branches and extruded locks. They go into the group's mesh with the walls, crowns and patches, and the originals stay
+in the project. You do not need **Convert to Curves & Walls** first; the mesh is the same.
+
+- A strand belongs to the group of its source curve. One outside every group is not converted: drag its curve into a
+  group in the Outliner. The message after Convert says how many were left out.
+- Hidden Extras do not count, as in the live preview.
+- A flat lock or volume branch that starts from the anchors of a wall or a crown joins it, as after **Convert to Curves &
+  Walls**: that part of the wall or crown changes a little around the start. A lock in another group does so only when
+  its group is converted too.
+- A strand you drag out of the converted groups stays in the mesh until the next **Convert**, which leaves it out;
+  **Confirm** shows it again.
+- If something else uses the strand's curve (a wall, a patch, a crown, another strand), both are converted.
+- After you move, turn or scale a strand, its loops can sit a little differently in the new mesh.
+- **Confirm** or **Cancel** before you save a file for an earlier version or for the original app: a mesh still pending
+  loses its strands there at the next edit.
+
 ### Live and Baked
 
-- **Live**: the walls and curves are shown, the converted meshes hidden.
-- **Baked**: the converted meshes are shown, the walls and curves they came from hidden.
+- **Live**: the walls, curves and strands are shown, the converted meshes hidden.
+- **Baked**: the converted meshes are shown, the walls, curves and strands they came from hidden.
 
 The buttons are next to Convert, in the tool header, and in the Shift+RMB pie with nothing selected.
 
 ### Editing after a conversion
 
-A confirmed mesh stays as it is when you edit the curves. The Conversion tab then says how many meshes changed. Click
+A confirmed mesh stays as it is when you edit the curves or strands. The Conversion tab then says how many meshes changed. Click
 **Convert** again: only those meshes are rebuilt, and **Confirm** replaces the old ones.
 
 **Confirm** updates the existing mesh object, so its name, modifiers, materials and collection stay. What else stays
@@ -234,7 +255,8 @@ The surface follows the curve as you edit it. Select the modifier to edit it:
 - **Collapse the Tip** and **Tip Length**;
 - **Auto Radius**, **Loop Step** (0 uses the group's), **Bend Angle** (fork.40, default 15°, 0° turns it off — see [Tools](tools.md#bend-angle));
 - **Copy Modifier** / **Paste Modifier**;
-- **Convert to Curves & Walls**, which turns it into ordinary curves and walls.
+- **Convert to Curves & Walls**, which turns it into ordinary curves and walls and deletes the modifier. **Convert** does not
+  need it ([Strands](#strands)).
 
 On the Profile page, the icons next to the preset menu open the profile editor (**Edit Profile**), save the profile as
 a preset of your own (**Save Preset...**, the new-preset icon; it does not apply anything) and **Delete Preset**. Saved

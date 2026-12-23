@@ -12,7 +12,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import PropertyGroup
 
-from ..core import curves as CM, modifier as MOD, tube as TB
+from ..core import curves as CM, modifier as MOD, strandmesh as SM, tube as TB
 from . import deferred, live, owner, prefs, select, session
 from .coords import f32, field_same
 from .props import add_unit_twins, measure
@@ -359,7 +359,7 @@ class HAIRMESH_OT_convert_tube(bpy.types.Operator):
         root, P, t = selected_tube(context)
         CM.rebuild_dirty(P)
         before = set(P.items)
-        made, msg = TB.convertTube(P, t)
+        made, msg = SM.relinked(P, P.items.get(t.src), lambda: TB.convertTube(P, t))   # fork.43: the meshes made from the strand go on with its walls
         if not made:
             self.report({'INFO'}, msg)
             return {'CANCELLED'}
