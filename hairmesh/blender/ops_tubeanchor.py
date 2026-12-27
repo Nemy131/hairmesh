@@ -364,7 +364,7 @@ class HAIRMESH_OT_anchor_thickness(_AnchorValue, bpy.types.Operator):
     bl_idname = 'hairmesh.anchor_thickness'
     bl_label = 'HairMesh Profile Thickness'
 
-    factor: FloatProperty(name='Factor', min=TA.S_MIN, max=TA.S_MAX, default=1.0, options={'SKIP_SAVE'})
+    factor: FloatProperty(name='Factor', description='The thickness at the anchors is multiplied by this', min=TA.S_MIN, max=TA.S_MAX, default=1.0, options={'SKIP_SAVE'})
 
 
 class HAIRMESH_OT_anchor_tilt(_AnchorValue, bpy.types.Operator):
@@ -373,7 +373,7 @@ class HAIRMESH_OT_anchor_tilt(_AnchorValue, bpy.types.Operator):
     bl_label = 'HairMesh Profile Tilt'
     tilt = True
 
-    angle: FloatProperty(name='Angle', subtype='ANGLE', min=-math.radians(TA.R_MAX), max=math.radians(TA.R_MAX),
+    angle: FloatProperty(name='Angle', description='How far the profile turns at the anchors', subtype='ANGLE', min=-math.radians(TA.R_MAX), max=math.radians(TA.R_MAX),
                          default=0.0, options={'SKIP_SAVE'})
 
 

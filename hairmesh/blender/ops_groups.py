@@ -1054,14 +1054,23 @@ class HAIRMESH_OT_snap_mirror_plane(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def _not_aligned(anchors, axis):
+    """why Align Anchors changed nothing"""
+    if len({a.id for a in anchors}) < 2:
+        return 'No change: select at least two anchors to align'
+    if all(a.att is not None for a in anchors):
+        return 'No change: the selected anchors are attached to other curves and move with them'
+    return f'No change: the free anchors have that {axis} already (or a scale of the HairMesh root is 0)'
+
+
 class HAIRMESH_OT_align_anchors(bpy.types.Operator):
     """Align free anchors on one axis in the selected position space. Attached anchors count toward the target and stay attached"""
     bl_idname = 'hairmesh.align_anchors'
     bl_label = 'Align Anchors'
     bl_options = {'REGISTER', 'UNDO'}
 
-    axis: EnumProperty(name='Axis', items=tuple((a, a, 'Align on ' + a) for a in 'XYZ'), default='X')
-    mode: EnumProperty(name='Align To', items=anchorcoords.ALIGN_MODES, default='LAST')
+    axis: EnumProperty(name='Axis', description='The coordinate the anchors get in common', items=tuple((a, a, 'Align on ' + a) for a in 'XYZ'), default='X')
+    mode: EnumProperty(name='Align To', description='Where the anchors line up', items=anchorcoords.ALIGN_MODES, default='LAST')
 
     @classmethod
     def poll(cls, context):
@@ -1071,7 +1080,7 @@ class HAIRMESH_OT_align_anchors(bpy.types.Operator):
         root, P, sel = select.current(context)
         anchors = select.anchors_of(P, sel) if P is not None else []
         if not anchorcoords.align(root, P, anchors, context.scene.hairmesh.anchor_space, 'XYZ'.index(self.axis), self.mode):
-            self.report({'INFO'}, 'No change. Select distinct anchors including a free one and check the root transform')
+            self.report({'INFO'}, _not_aligned(anchors, self.axis))
             return {'CANCELLED'}
         session.save_project(root, P)
         live.update(context, root)
@@ -1162,7 +1171,7 @@ class HAIRMESH_OT_align_to_curve(bpy.types.Operator):
 
     guide_id: IntProperty(default=-1, options={'SKIP_SAVE', 'HIDDEN'})
     guide_key: StringProperty(options={'SKIP_SAVE', 'HIDDEN'})
-    mode: EnumProperty(name='Placement', items=(
+    mode: EnumProperty(name='Placement', description='Where on the reference curve the anchors go', items=(
         ('PROJECT', 'Project', 'Project each free anchor to its nearest point in Root Local space'),
         ('EVEN', 'Even Spacing', 'Place free anchors in selection order by Root Local arc length')),
         default='PROJECT', options={'SKIP_SAVE'})
@@ -1180,7 +1189,8 @@ class HAIRMESH_OT_align_to_curve(bpy.types.Operator):
             return {'CANCELLED'}
         # The core rechecks the guide against this selection's display modes before editing.
         if not align_to_curve(P, select.anchors_of(P, sel), curve.id, self.mode, sel_items=sel.items):
-            self.report({'INFO'}, 'No change. Check the curve and free anchors. Even Spacing needs at least two')
+            self.report({'INFO'}, 'No change: Even Spacing needs two free anchors (not attached, on a disc ring or on the reference curve itself)' if self.mode == 'EVEN'
+                        else 'No change: the anchors are on the curve already, or none is free (attached, on a disc ring or on the reference curve itself)')
             return {'CANCELLED'}
         return select.commit(context, root, P)
 

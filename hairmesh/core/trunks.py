@@ -482,19 +482,18 @@ def trunkFade(ctx, L, rows, Fs, Fo):
 # A loop next to an inner anchor where a curve of another lock begins or ends (a fork) is moved onto that anchor, so the
 # two locks' vertices meet there (within half a step; never closer than a quarter step to the loops beside it). The
 # moved point is pinned for straightenLoops (r.forkC).
-def forkSnap(ctx, L, rows, Fs):
-    # port of forkSnap (hair-modeler.clean.html:2232)
+def forkSnap(ctx, L, rows, Fs, onEarly=None):
+    # port of forkSnap (hair-modeler.clean.html:2232); onEarly(a, b): whether that segment is on a lock built before this
+    # one, when the caller knows (buildRowTables)
     if ctx.ANCHOR_CURVES is None:                                   # (!ANCHOR_CURVES: null, an empty Map is truthy)
         return
     opts = ctx.DBG['mergeOpts']
     hL = levelH(ctx); R = len(rows)
     # (only where this lock is the first one built on that curve: next to the fork its segments lie on no curve of a lock
     # built before — that lock has its vertices there already and keeps them; moved here, the two parted)
-    early = set()
-    for D in (ctx.TRUNK_LOCKS or []):
-        for d in D.cs:
-            for i in range(len(d.anchors) - 1):
-                early.add(_sk(d.anchors[i], d.anchors[i + 1]))
+    if onEarly is None:
+        early = {_sk(d.anchors[i], d.anchors[i + 1]) for D in (ctx.TRUNK_LOCKS or []) for d in D.cs for i in range(len(d.anchors) - 1)}
+        onEarly = lambda a, b: _sk(a, b) in early
     for ci, c in enumerate(L.cs):
         P = L.Ps[ci]; F = Fs[ci]; unit = (polyLen(P) if L.plen is None else L.plen[ci]) / (len(P) - 1)
         for k in range(1, len(c.anchors) - 1):
@@ -513,7 +512,7 @@ def forkSnap(ctx, L, rows, Fs):
             if not any(d is not c and not any(d is e for e in L.cs) and
                        (leaves(d) if forkY else (d.anchors[0] is a or d.anchors[len(d.anchors) - 1] is a)) for d in ds):
                 continue
-            if opts.get('forkOwn') is not False and (_sk(c.anchors[k - 1], a) in early or _sk(a, c.anchors[k + 1]) in early):
+            if opts.get('forkOwn') is not False and (onEarly(c.anchors[k - 1], a) or onEarly(a, c.anchors[k + 1])):
                 continue
             fa = nearestF(P, a.pos, L.Pidx[ci] if L.Pidx is not None else None)
             q = -1

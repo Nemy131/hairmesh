@@ -14,7 +14,11 @@ from bisect import bisect_left
 import math
 from functools import cmp_to_key
 
+import numpy as np
+
+from .geom import CHUNK, arcLengths
 from .js import clamp, js_max, js_or
+from .vec3 import Vec3
 
 INF = math.inf
 
@@ -92,12 +96,19 @@ def curveSecAt(c, sec, p):
 # The curves of such a lock, n points each, resampled by section: point i is the same cross-section on every curve
 # (inside a segment each curve goes by its own arc length). The spacing follows the mean arc length per section.
 # (Plain resample by arc length slides the edges of a curl apart: the outer edge of a turn is far longer than the inner.)
-def resampleParallel(cs, n, sec, places=None):
+def resampleParallel(cs, n, sec, places=None, memo=None):
     """port of resampleParallel (hair-modeler.clean.html:1637). `sec`: lockSecs(cs) (anchor id -> section).
-    fork.40: optional `places` list receives each sample's section-space coordinate `s`.
+    fork.40: optional `places` list receives each sample's section-space coordinate `s`. memo (speed only): a dict the
+    caller keeps for further calls on the same curves and sections, another n; memo['A'] is then the points of this call
+    as one n × 3 array per curve, or None when they were not made on arrays.
 
     The original groups the samples into a sparse array by segment (`out[s.seg]`); forEach and the sum of the
     segment lengths skip its holes, map keeps them: a hole is None here, with the same skips."""
+    if memo is None:
+        memo = {}
+    memo['A'] = None
+    if 'per' in memo:                                               # (only kept for the array form)
+        return _resampleArrays(memo['per'], n, places, memo)
     per = []
     for c in cs:
         out = []
@@ -117,15 +128,16 @@ def resampleParallel(cs, n, sec, places=None):
         for Pp in out:
             if Pp is None:
                 segs.append(None); continue
-            L = [0]
-            for i in range(1, len(Pp)):
-                L.append(L[i - 1] + Pp[i].distanceTo(Pp[i - 1]))
-            segs.append((Pp, L))
+            segs.append((Pp, arcLengths(Pp)))
         C = [0]
         for g in segs:
             if g is not None:
                 C.append(C[len(C) - 1] + g[1][len(g[1]) - 1])
         per.append((segs, C, [sec.get(a.id) for a in c.anchors]))
+
+    if n > 1 and all(_plain(q) for q in per):
+        memo['per'] = [_arrays(q) for q in per]
+        return _resampleArrays(memo['per'], n, places, memo)
 
     def where(q, s):
         S = q[2]; k = max(min(bisect_left(S, s, 1) - 1, len(S) - 2), 0)   # fork.40: first k with S[k + 1] >= s, as the walk found it
@@ -165,6 +177,99 @@ def resampleParallel(cs, n, sec, places=None):
             k, t = where(q, s)
             out[ci].append(at(q[0][k], t))
     return out
+
+
+def _plain(q):
+    """whether curve q of resampleParallel is one _resampleArrays takes: no hole, two points or more in every segment,
+    a finite, rising section number at every anchor, finite lengths"""
+    segs, C, S = q
+    if len(S) < 2 or len(segs) < len(S) - 1 or any(g is None or len(g[0]) < 2 for g in segs):
+        return False
+    if any(isinstance(s, bool) or not isinstance(s, (int, float)) or not abs(s) < 1e9 for s in S):
+        return False
+    return all(a < b for a, b in zip(S, S[1:])) and C[-1] - C[-1] == 0
+
+
+def _arrays(q):
+    """curve q as _resampleArrays reads it: its section numbers and segment ends; per segment (a row) its points, the
+    lengths up to them, those the walk may pass, the whole length"""
+    segs, C, S = q
+    m = max(len(g[0]) for g in segs); r = len(segs)
+    XYZ = np.zeros((r, m, 3)); L = np.full((r, m), INF); find = np.full((r, m), INF); end = np.empty(r)
+    for i, (Pp, Lp) in enumerate(segs):
+        h = len(Pp)
+        XYZ[i, :h] = [(p.x, p.y, p.z) for p in Pp]; L[i, :h] = Lp; end[i] = Lp[-1]
+        find[i, 1:h - 1] = Lp[1:h - 1]                              # (the last length is no stop: j goes up to len(Pp) - 2)
+    return np.array(S, dtype=float), np.array(C, dtype=float), XYZ, L, find, end
+
+
+def _resampleArrays(per, n, places, memo):
+    """the second half of resampleParallel on numpy arrays, bit for bit: every expression is one rounded + - * / of
+    doubles, in the scalar form's order (no np.sum, whose pairwise sums round otherwise: the curves are added one by
+    one). The walks to the first j with L[j + 1] >= d are counts of the smaller entries: the lengths never fall, and
+    where a rounding makes the mean length fall the running maximum stops the search where the walk stops."""
+    nC = len(per)
+
+    def unit(v):                                                    # clamp(v, 0, 1)
+        v = np.where(v < 1, v, 1.0)
+        return np.where(v > 0, v, 0.0)
+
+    def where(q, s):
+        S = q[0]
+        k = np.minimum(np.searchsorted(S[1:], s, side='left'), len(S) - 2)
+        return k, unit((s - S[k]) / (S[k + 1] - S[k]))              # (rising sections: js_or never takes its 1 ...)
+    s0 = float(per[0][0][0]); s1 = float(per[0][0][-1]); K = max(400, n * 4)
+    Ss = np.empty(K + 1); Ss[0] = s0; Ss[1:] = s0 + (s1 - s0) * np.arange(1.0, K + 1) / K
+    acc = np.zeros(K)
+    for q in per:
+        k, t = where(q, Ss[1:]); C = q[1]
+        acc = acc + (C[k] + t * (C[k + 1] - C[k]))
+    Ls = np.empty(K + 1); Ls[0] = 0.0; Ls[1:] = acc / nC
+    tot = js_or(float(Ls[K]), 1e-9)
+    d = tot * np.arange(float(n)) / (n - 1)
+    j = np.minimum(np.searchsorted(np.maximum.accumulate(Ls[1:]), d, side='left'), K - 1)
+    gap = Ls[j + 1] - Ls[j]
+    s = Ss[j] + (Ss[j + 1] - Ss[j]) * unit((d - Ls[j]) / np.where(gap != 0, gap, 1.0))   # (... here it may: two equal lengths)
+    if places is not None:
+        places.extend(s.tolist())
+    out = memo['A'] = []
+    for q in per:
+        XYZ, L, find, end = q[2:]; k, t = where(q, s)
+        dk = t * end[k]
+        j = (find[k] < dk[:, None]).sum(axis=1)
+        a = L[k, j]; sl = L[k, j + 1] - a
+        u = np.where(sl > 0, unit((dk - a) / np.where(sl > 0, sl, 1.0)), 0.0)
+        A = XYZ[k, j]
+        out.append(A + (XYZ[k, j + 1] - A) * u[:, None])
+    return [points(A) for A in out]
+
+
+def points(A):
+    """the rows of an n × 3 array as Vec3"""
+    return [Vec3(x, y, z) for x, y, z in A.tolist()]
+
+
+def polylineArray(A):
+    """(polyIndex, polyLen) of the finite points of an n × 3 array, as geom.py gives them for the Vec3 list"""
+    n = len(A) - 1; i0 = np.arange(0, n, CHUNK); i1 = np.minimum(i0 + CHUNK, n)
+    box = A[np.minimum(i0[:, None] + np.arange(CHUNK + 1), i1[:, None])]   # (a shorter last stretch: its last point again)
+    lo = box.min(axis=1); hi = box.max(axis=1)
+    mag = np.maximum(np.abs(lo), np.abs(hi)).max(axis=1)
+    d = A[1:] - A[:-1]; x, y, z = d.T
+    index = [(a, b, *p, *q, m) for a, b, p, q, m in zip(i0.tolist(), i1.tolist(), lo.tolist(), hi.tolist(), mag.tolist())]
+    return index, float(np.cumsum(np.sqrt(x * x + y * y + z * z))[-1])
+
+
+def spineArray(As):
+    """(the mean of the curves point by point, the farthest any point lies from its mean) of n × 3 arrays"""
+    m = 0.0
+    for A in As:
+        m = m + A
+    m = m * (1 / len(As)); rad = 0.0
+    for A in As:
+        x, y, z = (A - m).T
+        rad = max(rad, float(np.sqrt(x * x + y * y + z * z).max()))
+    return m, rad
 
 
 BEND_EPS = 1e-9                                                     # fork.40: tolerance of every discrete decision on the Bend Angle (> 0) path
@@ -217,17 +322,15 @@ def bCeil(x):
 
 def bFloor(x):
     """fork.40: nearest integer when |x - round(x)| <= bTol(x), else math.floor(x)."""
-    if not math.isfinite(x):
+    if x - x != 0:                                                  # (not finite)
         return x
-    n = round(x)
-    return n if abs(x - n) <= bTol(x) else math.floor(x)
+    n = round(x); m = x if x > 1.0 else -x if x < -1.0 else 1.0     # (bTol(x), written out)
+    return n if abs(x - n) <= BEND_EPS * m else math.floor(x)
 
 
 def bRound(x):
     """fork.40: JS Math.round (half up) snapping ties within bTol of a half-integer to the upper integer."""
-    if not math.isfinite(x):
-        return x
-    return bFloor(x + 0.5)
+    return bFloor(x + 0.5) if x - x == 0 else x                     # (x - x: 0 for a finite number, else NaN)
 
 
 def _bArg(items, score, tie, sign, s):

@@ -25,14 +25,14 @@ class HAIRMESH_OT_import_project(bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default='*.hairmesh', options={'HIDDEN'})
 
     scale_mode: EnumProperty(
-        name='Scale',
+        name='Scale', description='How large the project comes into the scene',
         items=(('AUTO', 'Automatic', 'A power of ten that makes the head between 0.1 m and 1 m tall'),
                ('MANUAL', 'Manual', 'Use the scale below (project units to meters)')),
         default='AUTO')
     # (6 decimals on purpose: a scale factor, 0.001 for the example's head; 2 decimals would show 0.00)
     scale: FloatProperty(name='Manual Scale', description='Blender units per project unit', default=1.0, min=1e-9, soft_min=1e-6, soft_max=1000.0, precision=6)
     curve_mode: EnumProperty(
-        name='Curves',
+        name='Curves', description='What the Curve objects are made of',
         items=(('BEZIER', 'Bezier', 'Exact anchors and handles'),
                ('POLY', 'Sampled Polyline', "The core's own sampling, 24 points per segment (parity debugging)")),
         default='BEZIER')
@@ -55,6 +55,16 @@ class HAIRMESH_OT_import_project(bpy.types.Operator, ImportHelper):
             layout.prop(self, 'curve_mode')
 
     def execute(self, context):
+        win = getattr(context, 'window', None)
+        if win is not None:                                         # reading the file and making the head take seconds before the first message (as migrate_op)
+            win.cursor_set('WAIT')
+        try:
+            return self._import(context)
+        finally:
+            if win is not None:
+                win.cursor_set('DEFAULT')
+
+    def _import(self, context):
         try:
             with open(self.filepath, encoding='utf-8-sig') as f:   # (the browser's File.text() drops a byte-order mark too)
                 text = f.read()

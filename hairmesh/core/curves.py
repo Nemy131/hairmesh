@@ -16,13 +16,18 @@ An optional DecisionTrace records every comparison against a numeric threshold a
 took, so a parity mismatch can be traced to the decision it sits next to.
 """
 import math
+from functools import lru_cache
 from struct import pack as _pack
 
 from math import asin as _asin, tan as _tan
+
+import numpy as np
+
+from .geom import arcLengths
 from .js import at, clamp, index_of, js_max, js_or, js_pow, js_round, truthy
 from .model import Sample
 from .trace import DecisionTrace, get_trace, set_trace, set_ctx, dec as _dec, br as _br   # noqa: F401  (re-exported for the tests)
-from .vec3 import V3
+from .vec3 import V3, Vec3
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -43,13 +48,15 @@ def autoTangent(A, i):
     # port of autoTangent (hair-modeler.clean.html:797)
     if not (0 < i < len(A) - 1):                                      # A[i - 1] / A[i + 1] would be undefined in JS
         raise IndexError(f'autoTangent needs an interior anchor, got {i} of {len(A)}')
-    d0 = A[i].pos.clone().sub(A[i - 1].pos); d1 = A[i + 1].pos.clone().sub(A[i].pos)
-    h0 = d0.length(); h1 = d1.length()
+    p = A[i - 1].pos; q = A[i].pos; r = A[i + 1].pos                  # (d0 = q - p, d1 = r - q, t = d0 h1 / h0 + d1 h0 / h1)
+    ax = q.x - p.x; ay = q.y - p.y; az = q.z - p.z; bx = r.x - q.x; by = r.y - q.y; bz = r.z - q.z
+    h0 = math.sqrt(ax * ax + ay * ay + az * az); h1 = math.sqrt(bx * bx + by * by + bz * bz)
     if _dec('autoTangent.h0', h0, 1e-9) < 1e-9:
-        _br('autoTangent.degenerate'); return d1.normalize()
+        _br('autoTangent.degenerate'); return Vec3(bx, by, bz).normalize()
     if _dec('autoTangent.h1', h1, 1e-9) < 1e-9:
-        _br('autoTangent.degenerate'); return d0.normalize()
-    t = d0.multiplyScalar(h1 / h0).add(d1.multiplyScalar(h0 / h1))
+        _br('autoTangent.degenerate'); return Vec3(ax, ay, az).normalize()
+    s0 = h1 / h0; s1 = h0 / h1
+    t = Vec3(ax * s0 + bx * s1, ay * s0 + by * s1, az * s0 + bz * s1)
     if _dec('autoTangent.tLengthSq', t.lengthSq(), 1e-14) < 1e-14:
         _br('autoTangent.collinearFallback'); return A[i + 1].pos.clone().sub(A[i - 1].pos).normalize()
     return t.normalize()
@@ -74,8 +81,11 @@ def junctionTangent(P, c, a):
 def sharedTangent(P, c, i):
     # port of sharedTangent (hair-modeler.clean.html:816)
     A = c.anchors; a = A[i]; own = autoTangent(A, i)
+    hs = P.anchor_curves().get(a.id, ())                            # (the curves using a, in curves() order: the same terms, summed in the same order)
+    if len(hs) == 1 and hs[0] is c:
+        return own
     sum_ = own.clone(); n = 1
-    for h in P.anchor_curves().get(a.id, ()):                      # (the curves using a, in curves() order: the same terms, summed in the same order)
+    for h in hs:
         if h is c or h.junc:
             continue
         k = index_of(h.anchors, a)
@@ -99,12 +109,16 @@ def sharedTangent(P, c, i):
 # Circle through three points: centre, unit normal, radius (None when they lie on one line)
 def circleThrough(a, b, c):
     # port of circleThrough (hair-modeler.clean.html:831)
-    ab = b.clone().sub(a); ac = c.clone().sub(a); n = V3().crossVectors(ab, ac); n2 = n.lengthSq()
-    lim = 1e-10 * ab.lengthSq() * ac.lengthSq()
+    # (on scalars: b = b - a, c = c - a, n = b × c, o = ((n × b) |c|² + (c × n) |b|²) / (2 |n|²) + a)
+    ax = a.x; ay = a.y; az = a.z; bx = b.x - ax; by = b.y - ay; bz = b.z - az; cx = c.x - ax; cy = c.y - ay; cz = c.z - az
+    nx = by * cz - bz * cy; ny = bz * cx - bx * cz; nz = bx * cy - by * cx; n2 = nx * nx + ny * ny + nz * nz
+    b2 = bx * bx + by * by + bz * bz; c2 = cx * cx + cy * cy + cz * cz
+    lim = 1e-10 * b2 * c2
     if _dec('circleThrough.n2', n2, lim) < lim or n2 == 0:  # coincident anchors can also make lim zero
         _br('circleThrough.collinear'); return None
-    o = V3().crossVectors(n, ab).multiplyScalar(ac.lengthSq()).add(V3().crossVectors(ac, n).multiplyScalar(ab.lengthSq())).divideScalar(2 * n2).add(a)
-    return {'o': o, 'n': n.normalize(), 'r': o.distanceTo(a)}
+    o = Vec3((ny * bz - nz * by) * c2 + (cy * nz - cz * ny) * b2, (nz * bx - nx * bz) * c2 + (cz * nx - cx * nz) * b2,
+             (nx * by - ny * bx) * c2 + (cx * ny - cy * nx) * b2).divideScalar(2 * n2).add(a)
+    return {'o': o, 'n': Vec3(nx, ny, nz).normalize(), 'r': o.distanceTo(a)}
 
 
 # Bezier handle length that reproduces a circular arc of radius r between two points `d` apart
@@ -250,16 +264,16 @@ def _has_out(o):
     return o is not None and o.out is not None
 
 
-def curveHandles(P, c, i):
-    # port of curveHandles (hair-modeler.clean.html:881)
+def curveHandles(P, c, i, inner=None):
+    # port of curveHandles (hair-modeler.clean.html:881); inner: {k: curveHandles(P, c, k)} of those the caller has
     saved = set_ctx(c.id, i)
     try:
-        return _curveHandles(P, c, i)
+        return _curveHandles(P, c, i, inner or {})
     finally:
         set_ctx(*saved)
 
 
-def _curveHandles(P, c, i):
+def _curveHandles(P, c, i, inner):
     if c.junc:
         return juncHandles(P, c, i)
     A = c.anchors; n = len(A); Pp = A[i].pos; sm = A[i].smooth
@@ -302,7 +316,7 @@ def _curveHandles(P, c, i):
             _br('curveHandles.end.natural')
             aim = b
             if n > 2:
-                hk = curveHandles(P, c, k)
+                hk = inner.get(k) or curveHandles(P, c, k)
                 t = (hk['hin'] if i == 0 else hk['hout']).clone().sub(Pp)
                 if _dec('curveHandles.aimLengthSq', t.lengthSq(), 1e-14) > 1e-14:
                     aim = t.normalize()
@@ -352,7 +366,10 @@ def juncLine(P, c):
 
 def curveSegs(P, c):
     # port of curveSegs (hair-modeler.clean.html:985): [p0, hout, hin, p3] per Bezier segment
-    A = c.anchors; Hs = [curveHandles(P, c, i) for i in range(len(A))]; segs = []
+    A = c.anchors; n = len(A); inner = {}; segs = []
+    if get_trace() is None:                                         # (an open end aims at the handles of the anchor next to it: made once)
+        inner = {i: curveHandles(P, c, i) for i in {1, n - 2} if 0 < i < n - 1}
+    Hs = [inner[i] if i in inner else curveHandles(P, c, i, inner) for i in range(n)]
     for i in range(len(A) - 1):
         segs.append([A[i].pos, Hs[i]['hout'], Hs[i + 1]['hin'], A[i + 1].pos])
     if c.closed and len(A) > 2:
@@ -362,12 +379,25 @@ def curveSegs(P, c):
 
 def sampleCurve(P, c, per=24):
     # port of sampleCurve (hair-modeler.clean.html:991)
-    out = []; segs = curveSegs(P, c)
-    for si, s in enumerate(segs):
-        for k in range(per):
-            out.append(Sample(p=bez(s[0], s[1], s[2], s[3], k / per), seg=si))
+    # (bez written out: its four weights at t = k / per are the same on every segment)
+    out = []; segs = curveSegs(P, c); W = _bezWeights(per)
+    if per > 0 and segs:
+        G = np.array([[(p.x, p.y, p.z) for p in s] for s in segs], dtype=float)[:, :, None, :]   # segment, its 4 points, (t), xyz
+        with np.errstate(all='ignore'):                             # (Python says nothing about a NaN either)
+            X = 0.0 + G[:, 0] * W[0] + G[:, 1] * W[1] + G[:, 2] * W[2] + G[:, 3] * W[3]
+        out = [Sample(Vec3(x, y, z), si) for si, row in enumerate(X.tolist()) for x, y, z in row]
     l = segs[len(segs) - 1]; out.append(Sample(p=l[3].clone(), seg=len(segs) - 1))
     return out
+
+
+@lru_cache(maxsize=8)
+def _bezWeights(per):
+    """bez's weights of its four points at t = k / per"""
+    out = []
+    for k in range(per):
+        t = k / per; u = 1 - t
+        out.append((u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t))
+    return np.array(out, dtype=float).T[:, :, None]                 # weight, t, (xyz)
 
 
 def _bits(v):
@@ -435,9 +465,7 @@ def rebuildCurve(P, c):
     if key is None and get_trace() is None and _sameSamples(S, c.samples):
         return                                                      # (a junction curve: resampled, the very same points)
     c.samples = S
-    c.arc = [0]
-    for i in range(1, len(c.samples)):
-        c.arc.append(c.arc[i - 1] + c.samples[i].p.distanceTo(c.samples[i - 1].p))
+    c.arc = arcLengths([s.p for s in S])
 
 
 def adoptSamples(P, old):

@@ -10,25 +10,41 @@ from .vec3 import V3, Vec3
 
 def resample(pts, n):
     # port of resample (hair-modeler.clean.html:1413): n points evenly spaced along the polyline's arc length
-    L = [0]
-    for i in range(1, len(pts)):
-        L.append(L[i - 1] + pts[i].distanceTo(pts[i - 1]))
-    tot = L[len(L) - 1]; out = []; j = 0
+    # (distanceTo, clamp, clone and lerp written out on scalars: the same operations in the same order)
+    L = arcLengths(pts)
+    tot = L[len(L) - 1]; out = []; j = 0; last = len(pts) - 2; n1 = n - 1; add = out.append
     for i in range(n):
-        d = tot * i / (n - 1)
-        while j < len(pts) - 2 and L[j + 1] < d:
+        d = tot * i / n1
+        while j < last and L[j + 1] < d:
             j += 1
-        sl = L[j + 1] - L[j]; t = clamp((d - L[j]) / sl, 0, 1) if sl > 0 else 0
-        out.append(pts[j].clone().lerp(pts[j + 1], t))
+        sl = L[j + 1] - L[j]
+        if sl > 0:
+            t = (d - L[j]) / sl
+            t = 0 if t <= 0 else 1 if t >= 1 else t
+        else:
+            t = 0
+        a = pts[j]; b = pts[j + 1]; ax = a.x; ay = a.y; az = a.z
+        add(Vec3(ax + (b.x - ax) * t, ay + (b.y - ay) * t, az + (b.z - az) * t))
     return out
+
+
+def arcLengths(pts):
+    """the length along the polyline at each of its points, from 0: L[i] = L[i - 1] + pts[i].distanceTo(pts[i - 1])"""
+    l = 0; L = [0]; add = L.append; sqrt = math.sqrt
+    if not pts:
+        return L
+    q = pts[0]; x = q.x; y = q.y; z = q.z
+    for i in range(1, len(pts)):
+        q = pts[i]; x1 = q.x; y1 = q.y; z1 = q.z
+        dx = x1 - x; dy = y1 - y; dz = z1 - z
+        l = l + sqrt(dx * dx + dy * dy + dz * dz); add(l)
+        x = x1; y = y1; z = z1
+    return L
 
 
 def polyLen(P):
     # port of polyLen (hair-modeler.clean.html:2186)
-    l = 0
-    for i in range(1, len(P)):
-        l += P[i].distanceTo(P[i - 1])
-    return l
+    return arcLengths(P)[-1]
 
 
 def atF(C, f):

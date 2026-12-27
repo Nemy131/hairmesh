@@ -178,6 +178,7 @@ class RowBuild:
         self.LOCKS_RESTORED = set()                                 # ours: the curves whose locks came back from HISTORY (rowhist.py)
         self.HISTORY = None                                         # ours, opt-in: {lock key: {fingerprint: LOCK_CACHE entry}} (rowhist.py)
         self.HIST_SAMPLES = {}                                      # ours: the shape digests by curve (rowhist.py)
+        self.SEEDS = None                                           # ours, opt-in: 'keep' (the tables built are kept by content for a Convert) or 'take' (and taken back) (rowseed.py)
         self.LOCK_FP = {}                                           # ours (lot 1.1e): lock key -> the fingerprint (rowhist.component_fp) its entry was built or taken back under; none: not known
         self.ROWS_V = 0
         self.MODEL_CHANGED = False                                  # ours: the last build changed the model itself (tipConvert 3843, the sections written 2604): the caller saves it

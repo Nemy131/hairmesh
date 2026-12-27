@@ -552,12 +552,13 @@ def patchSignature(P, pt):
     return sig
 
 
-def meshSignature(P, mesh, grid_rev):
+def meshSignature(P, mesh, grid_rev, memo=None):
     """what buildConvMesh (14231) reads for this mesh, besides the row tables (whose share of it the revisions of the
     walls' grids stand for: `grid_rev`, wall id -> revision, bumped whenever the grid is computed again — or, lot 1.1e,
     wall id -> what the grid was computed from, by content: blender/live.py's grid_fp) and with what crownData reads
     for its crowns (crownSignature; lot 1.1e, issue #5: such a mesh had no signature and was rebuilt at every
-    update). None when it cannot be said (a wall without a grid revision): rebuild."""
+    update). None when it cannot be said (a wall without a grid revision): rebuild. `memo` (speed only): a dict the
+    caller keeps for several signatures of a P that does not change in between."""
     walls = []
     live = []
     for iid in mesh.srcSurfs:
@@ -577,13 +578,21 @@ def meshSignature(P, mesh, grid_rev):
     crowns = [crownSignature(P, k) if (k := P.items.get(i)) is not None and k.type == 'crown' else None for i in mesh.srcCrowns or ()]
     patches = [patchSignature(P, pt) if (pt := P.items.get(i)) is not None and pt.type == 'patch' else None for i in mesh.srcPatches or ()]   # fork.16
     strands = []
-    ids = SM.partners(P, mesh)
-    if mesh.srcStrands or ids:                                      # fork.43: what it reads through the copy of the project
-        try:
-            if mesh.srcStrands or SM.touched(P, mesh, ids):
-                strands = [_j(SM.strandSignature(P, mesh, ids))]
-        except Exception:                                           # (a model the signature cannot read: built again)
+    memo = {} if memo is None else memo
+    if id(mesh) in memo:                                            # (its other signature read it already: the grids are no part of it)
+        strands = memo[id(mesh)]
+        if strands is None:
             return None
+    else:
+        memo[id(mesh)] = None
+        ids = SM.partners(P, mesh)
+        if mesh.srcStrands or ids:                                  # fork.43: what it reads through the copy of the project
+            try:
+                if mesh.srcStrands or SM.touched(P, mesh, ids):
+                    strands = [_j(SM.strandSignature(P, mesh, ids, memo))]
+            except Exception:                                       # (a model the signature cannot read: built again)
+                return None
+        memo[id(mesh)] = strands
     return _j([walls, [[s.id for s in u] for u in units], [_conv_peek(P, u[0]) for u in units],
                _conv_peek(P, live[0]) if live else settings_conv(P), defaultStep(P),
                [sym, P.S.center.toArray()] if sym else None, *([crowns] if crowns else []), *([patches] if patches else []), *([['strands', *strands]] if strands else [])])
