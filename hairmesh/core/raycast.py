@@ -34,9 +34,10 @@ class Box3:
         return self
 
     def setFromPoints(self, pts):
-        self.min.set(math.inf, math.inf, math.inf); self.max.set(-math.inf, -math.inf, -math.inf)
-        for p in pts:
-            self.expandByPoint(p)
+        # (expandByPoint for each, one coordinate after the other: min and max keep the first of two equal values too)
+        pts = list(pts); X = [p.x for p in pts]; Y = [p.y for p in pts]; Z = [p.z for p in pts]
+        self.min.set(js_min(math.inf, *X), js_min(math.inf, *Y), js_min(math.inf, *Z))
+        self.max.set(js_max(-math.inf, *X), js_max(-math.inf, *Y), js_max(-math.inf, *Z))
         return self
 
     def expandByScalar(self, s):

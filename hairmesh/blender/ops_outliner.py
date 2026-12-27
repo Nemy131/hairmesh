@@ -725,7 +725,7 @@ class HAIRMESH_OT_rename_item(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     item: IntProperty(name='Item', description='The item id; -1 = the last selected item', default=-1, options={'HIDDEN', 'SKIP_SAVE'})   # (hidden: the dialog shows the name alone)
-    name: StringProperty(name='Name', default='')
+    name: StringProperty(name='Name', description='The new name', default='')
     tool_only: BoolProperty(name='Tool Only', description='From the 3D View Generic keymap: pass the key through while the HairMesh tool is not active (Blender renames the active object then)', default=False, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod

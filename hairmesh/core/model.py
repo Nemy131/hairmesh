@@ -9,6 +9,7 @@ so identity semantics are required (see docs/js-para-python.md). `items` is a di
 original's Map: several algorithms return "the first curve that matches".
 Coordinates are the original's: Y up, head units.
 """
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -103,10 +104,25 @@ class HandleOverride:
     out: Vec3 | None = None
 
 
-@dataclass(eq=False, kw_only=True)
 class Sample:
-    p: Vec3
-    seg: int
+    __slots__ = ('p', 'seg')                                        # (a plain class: a project has tens of thousands of them)
+
+    def __init__(self, p, seg):
+        self.p = p; self.seg = seg
+
+    def __deepcopy__(self, memo):
+        return Sample(p=deepcopy(self.p, memo), seg=self.seg)       # (what deepcopy does, without its reduce protocol)
+
+
+def share_samples(memo, curves):
+    """copy.deepcopy(…, memo) of these curves keeps their very sample lists, and what was measured of them, instead of
+    copying every point: they are never changed in place, a curve sampled anew gets other lists (curves.rebuildCurve;
+    adoptSamples shares them between two projects too)"""
+    for c in curves:
+        for v in (c.samples, c.arc, c.sample_key, c.fair_cache):
+            if v:
+                memo[id(v)] = v
+    return memo
 
 
 @dataclass(eq=False, kw_only=True)

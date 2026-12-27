@@ -301,13 +301,13 @@ class heavy:
 PROGRESS_STEP = 0.5                                                 # the status bar's bar is drawn again halfway (a forced draw: ~10 ms, and Blender's own console line)
 
 
-def _status_bar(rec):
+def _status_bar(rec, what='locks'):
     """the status bar while a long rebuild runs: the text and a progress bar (UILayout.progress)"""
     def draw(header, context):
         lay = header.layout
         lay.label(text=rec['msg'], icon='TIME')
         try:
-            lay.progress(factor=min(1.0, rec['done'] / max(rec['n'], 1)), type='BAR', text=f'{min(rec["done"], rec["n"])} / {rec["n"]} locks')
+            lay.progress(factor=min(1.0, rec['done'] / max(rec['n'], 1)), type='BAR', text=f'{min(rec["done"], rec["n"])} / {rec["n"]} {what}')
         except Exception:
             pass
     return draw
@@ -352,6 +352,34 @@ def _progress(root_name, done):
     if done >= rec['next'] * rec['n'] and done < rec['n']:
         rec['next'] += PROGRESS_STEP
         _say(rec['context'], rec['msg'], header=False, status=_status_bar(rec))   # (set again: the status bar is tagged for the draw)
+        _draw_now(rec)
+
+
+def _strands(root_name, done, n, spent):
+    """the previews of the modifiers after an announced row build (tube_previews; each Bend Angle one takes its own
+    row build, which the locks' count does not hold): once they took WARN_AT seconds the status bar says so, the cursor
+    counts them, and every PROGRESS_STEP of them the bar is drawn again"""
+    rec = _said.get(root_name)
+    if rec is None or spent < WARN_AT or root_name in _held:        # (held: a draw forced meanwhile asked for them)
+        return
+    s = rec.get('strands')
+    if s is None:
+        s = rec['strands'] = {'msg': f'HairMesh: building the surface of {n} modifier{"s" if n != 1 else ""}…', 'n': n, 'next': 0.0}
+        try:
+            wm = rec.get('wm') or rec['context'].window_manager
+            if rec['progress']:
+                wm.progress_end()
+            wm.progress_begin(0, n); rec['progress'] = True; rec['wm'] = wm
+        except Exception:
+            pass
+    s['done'] = done
+    try:
+        rec['wm'].progress_update(done)
+    except Exception:
+        pass
+    if done >= s['next'] * n and done < n:
+        s['next'] = done / n + PROGRESS_STEP
+        _say(rec['context'], s['msg'], header=False, status=_status_bar(s, 'modifiers'))
         _draw_now(rec)
 
 
@@ -737,6 +765,7 @@ def row_tables(root, P):
     if ctx is None:
         ctx = RW.RowBuild(P)
         ctx.HISTORY = st.pop('history', None) or {}                 # the tables of the states built before, for an undo (core/rowhist.py)
+    ctx.SEEDS = 'keep'                                              # (a Convert with strands takes the tables of the walls from here: core/rowseed.py)
     ctx.PROGRESS = (lambda done, _n=root.name: _progress(_n, done)) if root.name in _said else None   # (rows.py counts the locks built)
     with slow.part('row tables') as what:
         ctx = RW.buildRowTables(P, changed=changed if built is not None else None, ctx=ctx)
@@ -1375,6 +1404,20 @@ def _topo_current(root, k):
 
 
 def _tube_key(P, t):
+    """what rebuildTube reads, and the modifier's eye, as a short stamp"""
+    return _stamp(_tube_reads(P, t))
+
+
+_EYE = 3                                                            # the place of t.visible in _tube_reads
+
+
+def _tube_shape(reads):
+    """_tube_reads without the modifier's own eye, as a short stamp: hiding or showing it (Convert hides every one it
+    converts) changes the key of its preview, not the surface"""
+    return _stamp(reads[:_EYE] + reads[_EYE + 1:])
+
+
+def _tube_reads(P, t):
     """what rebuildTube reads: the modifier's settings and profiles, its curve's samples, the head's center and scale;
     4.7b: the settings its lock gets on Convert (the loops of the preview: TB.tubeRows)"""
     from ..core import tube as TB
@@ -1390,7 +1433,7 @@ def _tube_key(P, t):
         whole += (TA.knots(c, t.p),)
     if TB.bendOf(t.p) > 0:                                          # fork.40: include discs, guides and resolved masks in plan key
         whole += (TB.planKey(P, t),)
-    return _stamp(whole)
+    return whole
 
 
 def _strand_moved(p):
@@ -1443,22 +1486,29 @@ def colors_at(colors, fs):
 
 def tube_previews(root, P):
     """4.6 (D4.5): every Profile modifier's surface (rebuildTube, 9997), kept per modifier while what it reads stays
-    the same. {tube id: (key, {pos, faces} or None, None)}"""
+    the same. {tube id: (key, {pos, faces} or None, (the shape's stamp, it.cl) or None: made with an error)}"""
     from ..core import tube as TB
     st = session.state(root, P)
     cache = st.setdefault('tube_prev', {})
     out = {}
-    for t in P.tubes():
+    tubes = P.tubes(); begun = time.perf_counter()
+    for k, t in enumerate(tubes):
         bend = TB.bendOf(t.p) > 0
+        if _said and k:
+            _strands(root.name, k, len(tubes), time.perf_counter() - begun)
         try:
-            key = _tube_key(P, t)
+            reads = _tube_reads(P, t); key = _stamp(reads)
         except Exception as e:                                      # (one modifier must not take the update down)
             errorlog.record('live: the surface of a modifier')
             print(f'HairMesh live preview: the surface of {t.name!r} failed: {e!r}')
             out[t.id] = (None, None, None)
             continue
         c = cache.get(t.id)
-        if c is None or c[0] != key:
+        shape = None if c is not None and c[0] == key else _tube_shape(reads)
+        if shape is not None and c is not None and c[2] is not None and c[2][0] == shape:
+            t.dirty = False; t.cl = c[2][1]                         # only its eye changed: the same surface, under the new key
+            c = (key, c[1], c[2])
+        elif shape is not None:
             t0 = time.perf_counter() if bend else 0.0
             wrote = False
             try:
@@ -1476,19 +1526,20 @@ def tube_previews(root, P):
                         prev = costs.get(t.id)
                         costs[t.id] = dt if prev is None else 0.7 * prev + 0.3 * dt
                     if wrote:
-                        key = _tube_key(P, t)                       # (rebuildTube may write rRef: the key after)
+                        reads = _tube_reads(P, t); key = _stamp(reads); shape = _tube_shape(reads)   # (rebuildTube may write rRef: the key after)
             except Exception as e:                                  # (one modifier must not take the update down)
                 errorlog.record('live: the surface of a modifier')
                 print(f'HairMesh live preview: the surface of {t.name!r} failed: {e!r}')
-                data = None
+                data = shape = None
                 if bend and wrote:
                     try:
                         key = _tube_key(P, t)
                     except Exception:
                         pass
-            if not bend:
-                key = _tube_key(P, t)                               # (rebuildTube may write rRef: the key after)
-            c = (key, data, None)                                   # (4.7b: the painted weights' colours, _paint_mesh)
+            if not bend and (wrote or shape is None):
+                reads = _tube_reads(P, t); key = _stamp(reads)      # (rebuildTube may write rRef: the key after)
+                shape = _tube_shape(reads) if shape is not None else None
+            c = (key, data, (shape, t.cl) if shape is not None else None)
         elif bend:
             t.dirty = False                                         # fork.40: keep dirty clear after cache hit (e.g. restored cancel)
         out[t.id] = c

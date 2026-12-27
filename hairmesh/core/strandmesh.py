@@ -21,6 +21,7 @@ import dataclasses
 import json
 
 from .js import truthy
+from .model import share_samples
 
 ID_BASE = 1 << 40                                                   # the ids a strand's conversion makes in Q: one block per strand, by
 NONE = ((), (), ())                                                 # (StrandBuilder.made of a strand that made nothing)
@@ -218,18 +219,53 @@ def projectCopy(P):
     for m in P.of_type('mesh'):
         if m.data is not None:
             memo[id(m.data)] = None
-    Q = copy.deepcopy(P, memo)
+    Q = copy.deepcopy(P, share_samples(memo, P.curves()))
     Q._memo = {}; Q.conv = None; Q.iso = None
     return Q
 
 
 # ---------------- the conversion ----------------
 
-def _held(P, c):
+def _holders(P):
+    """what _held looks for, gathered once for many curves: what each wall, patch, guide line and crown names, and per
+    curve or anchor id the curves that use it"""
+    named = set(); crowns = set(); on = {}; ran = {}
+    for it in P.items.values():
+        t = it.type
+        if t == 'surface':
+            named.add(it.a); named.add(it.b)
+        elif t == 'curve':
+            for a in it.anchors:
+                on.setdefault(a.id, set()).add(it.id)
+                if a.att is not None:
+                    ran.setdefault(a.att.c, set()).add(it.id)
+            for p in it.path or ():
+                ran.setdefault(p[0], set()).add(it.id)
+            if isRib(it):
+                for i in it.rib.get('ends') or ():
+                    on.setdefault(i, set()).add(it.id)
+        elif t == 'patch':
+            named.update(sd.get('c') for sd in it.sides)
+        elif t == 'guide':
+            if it.kind != 'disc':
+                named.update(h.get('c') for h in it.hits)
+        elif t == 'crown':
+            crowns.add(it.part); crowns.add(it.low)
+    return named, crowns, on, ran
+
+
+_NONE = frozenset()
+
+
+def _held(P, c, holders=None):
     """whether anything besides its own strands uses a source curve: a wall, a patch, a guide line, a crown (its
     connector, or a curve ending on it), an end attached to it, an edge curve running along it, or a curve or a rib
     sharing one of its anchors. Convert to Curves & Walls deletes the curve all the same, and what hangs on it (the user
     sees it happen); in Q such a curve stays, so what Convert made without the strand comes out as before."""
+    if holders is not None:                                         # (_holders(P): the same tests, looked up)
+        named, crowns, on, ran = holders
+        return (c.id in named or c.id in crowns or any(a.att is not None and a.att.c in crowns for a in (c.anchors[0], c.anchors[-1]))
+                or not ran.get(c.id, _NONE) <= {c.id} or any(not on.get(a.id, _NONE) <= {c.id} for a in c.anchors))
     if any(s.a == c.id or s.b == c.id for s in P.surfaces()):
         return True
     ends = (c.anchors[0], c.anchors[-1])
@@ -261,7 +297,7 @@ def _convertAll(Q, todo, flat):
     from . import tube as TU
     from .edit import deleteItem
     from .rib import ribConvert
-    held = {c.id for _it, c in todo if _held(Q, c)}
+    holders = _holders(Q); held = {c.id for _it, c in todo if _held(Q, c, holders)}
     for it, _c in todo:
         if it.type == 'tube':
             TU.ensureTubeRef(Q, it)                                 # (an old modifier without its automatic radius: read before any wall is added)
@@ -298,7 +334,7 @@ def _tables(Q, history, samples):
     from .scene import settle, spread_changed
     settle(Q)                                                       # (no camera: the ribbons as the viewport shows them)
     ctx = RowBuild(Q)
-    ctx.HISTORY = history; ctx.HIST_SAMPLES = samples
+    ctx.HISTORY = history; ctx.HIST_SAMPLES = samples; ctx.SEEDS = 'take'
     ctx.LOCK_CACHE = {None: None}                                   # (a cache without any lock of Q: every lock is new, and asks the history first)
     ctx = buildRowTables(Q, changed=(), ctx=ctx)
     if ctx.STALE_CURVES:                                            # (an old Tip item painted into a mask: as live.row_tables)
@@ -557,13 +593,13 @@ def _reach(P, mesh, srcs):
     return seen
 
 
-def strandSignature(P, mesh, ids=None):
+def strandSignature(P, mesh, ids=None, memo=None):
     """What a mesh reads through Q, from P (never changed) and by content alone (the same project text read again gives
     the same): the strands whose edges can meet its own (`ids`: partners), with every setting of theirs, and the shapes,
     groups, guides and modifiers their locks and the mesh's walls read (rowhist's fingerprint of a component, taken a
     little wider, less what cannot reach these curves: a plain curve or a group added beside them, a guide that crosses
     none, a Tip of another group). A strand of the mesh that is gone counts as a None in its place: the mesh is out of
-    date then."""
+    date then. `memo`: a dict the caller keeps while P stays as it is, for the signatures of several meshes."""
     from . import rowhist
     from .guides import guideOn
     from .scene import tables_signature
@@ -571,7 +607,10 @@ def strandSignature(P, mesh, ids=None):
     srcs = _chosen(P, partners(P, mesh) if ids is None else ids)
     mine = set(mesh.srcStrands or ())
     byId = P.items
-    sig = tables_signature(P); items = sig['items']
+    memo = {} if memo is None else memo
+    if 'tables' not in memo:
+        memo['tables'] = tables_signature(P); memo['holders'] = _holders(P)
+    sig = memo['tables']; items = sig['items']
     seen = _reach(P, mesh, srcs)
     cache = {}
     shapes = rowhist._shapes(P, items, set(seen), cache)
@@ -596,7 +635,7 @@ def strandSignature(P, mesh, ids=None):
     for it, c in srcs:
         if c.id not in seen:
             continue
-        one = [it.id, _held(P, c), _curveKey(c)]
+        one = [it.id, _held(P, c, memo['holders']), _curveKey(c)]
         if it.type == 'tube':
             one += [_fields(it), tubeConv(P, it), None if truthy(it.p.get('rRef')) else repr(autoTubeRadius(P, c)),
                     [[_fields(x), x.visible, onlyList(P, x)] for x in xmods.get(it.id, ())]]

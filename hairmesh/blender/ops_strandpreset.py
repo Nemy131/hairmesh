@@ -85,7 +85,7 @@ class HAIRMESH_OT_save_strand_preset(bpy.types.Operator):
     bl_label = 'Save Strand Preset'
     bl_options = {'UNDO', 'INTERNAL'}                               # (the pick is on the Scene: without its step a Ctrl+Z of the next stroke would take it back)
 
-    name: StringProperty(name='Name', default='My Strand', options={'SKIP_SAVE'})
+    name: StringProperty(name='Name', description='The name the preset is listed under', default='My Strand', options={'SKIP_SAVE'})
     overwrite: BoolProperty(name='Overwrite Existing', description='Replace the saved preset with this exact name',
                             default=False, options={'SKIP_SAVE'})
 

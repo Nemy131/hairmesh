@@ -154,7 +154,7 @@ class _Transform:
     title = None                                                    # (the header's name of the modal; None: LABEL[mode])
     free_what = 'Free'                                              # (the header's word with no constraint)
 
-    axis: EnumProperty(name='Axis', items=AXES, default='NONE', options={'SKIP_SAVE'})
+    axis: EnumProperty(name='Axis', description='Only along or about this axis', items=AXES, default='NONE', options={'SKIP_SAVE'})
     local: BoolProperty(name='Local', description='The local axes (the frame of the last anchor\'s curve and its groups), as the gizmo\'s Local', default=False, options={'SKIP_SAVE'})
     plane: BoolProperty(name='Plane', description='Shift+axis: the two other axes (move on their plane, scale both)', default=False, options={'SKIP_SAVE'})
     value: FloatProperty(name='Value', description='Move: the distance in the project\'s units; Rotate: degrees; Scale: the factor', default=0.0, options={'SKIP_SAVE'})

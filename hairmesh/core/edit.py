@@ -45,13 +45,14 @@ def new_project(name='hair-project.hairmesh'):
 def nextNumber(P, type_):
     # port of nextNumber (hair-modeler.clean.html:730): one more than the highest "<Type> N" still in the scene
     # (deleting Modifier 1 and making a new one gives Modifier 1 again, not Modifier 2)
-    re_ = re.compile('^' + re.escape(TYPE_NAMES[type_]) + ' ([0-9]+)$')
+    # (speed: the names as the lines of one text; one by one when a name has a line break in it)
+    names = [it.name for it in P.items.values() if it.type == type_]; text = '\n'.join(names)
+    texts = [text] if text.count('\n') < len(names) else names
+    re_ = re.compile('^' + re.escape(TYPE_NAMES[type_]) + ' ([0-9]+)$', re.MULTILINE if texts is not names else 0)
     mx = 0
-    for it in P.items.values():
-        if it.type == type_:
-            m = re_.match(it.name)
-            if m:
-                mx = max(mx, int(m.group(1)))
+    for t in texts:
+        for n in re_.findall(t):
+            mx = max(mx, int(n))
     P.counters[type_] = mx + 1
     return P.counters[type_]
 
