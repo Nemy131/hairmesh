@@ -1189,7 +1189,7 @@ class HAIRMESH_OT_align_to_curve(bpy.types.Operator):
             return {'CANCELLED'}
         # The core rechecks the guide against this selection's display modes before editing.
         if not align_to_curve(P, select.anchors_of(P, sel), curve.id, self.mode, sel_items=sel.items):
-            self.report({'INFO'}, 'No change: Even Spacing needs two free anchors (not attached, on a disc ring or on the reference curve itself)' if self.mode == 'EVEN'
+            self.report({'INFO'}, 'No change: the anchors are evenly spaced already, or fewer than two are free (attached, on a disc ring or on the reference curve itself)' if self.mode == 'EVEN'
                         else 'No change: the anchors are on the curve already, or none is free (attached, on a disc ring or on the reference curve itself)')
             return {'CANCELLED'}
         return select.commit(context, root, P)
