@@ -2037,7 +2037,9 @@ def _warm():
 @persistent
 def _on_load(*_args):
     from . import draw, meshes, ops_edges, ops_outliner, outliner_drag, pick, profile_editor
+    from ..core import rowseed, tube
     _reset_caches()
+    rowseed.clear(); tube._PLAN_CACHE.clear()                       # (kept by content, so never wrong; but of the file before)
     _painting.clear(); _paint_stale.clear()
     session.forget()
     meshes._recent.clear(); meshes._strands.clear()

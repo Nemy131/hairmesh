@@ -100,6 +100,29 @@ class Same(unittest.TestCase):
         finally:
             rowseed.MAX_LOCKS = was; rowseed.clear()
 
+    def test_holds_no_curve(self):
+        """what is kept leads to no curve: a curve holds its samples and its project, for each state the user went through"""
+        P, *_ = base(); rowseed.clear(); session(P)
+        curve = type(P.curves()[0]); seen = set(); found = []; todo = list(rowseed._seeds.values())
+        self.assertTrue(todo)
+        while todo:
+            x = todo.pop()
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            if isinstance(x, curve):
+                found.append(x.id)
+            elif isinstance(x, dict):
+                todo += list(x.keys()) + list(x.values())
+            elif isinstance(x, (list, tuple, set)):
+                todo += x
+            elif type(x).__module__.startswith('hairmesh'):
+                for k in type(x).__mro__:
+                    s = getattr(k, '__slots__', ())
+                    todo += [getattr(x, n) for n in ((s,) if isinstance(s, str) else s) if n != '__weakref__' and hasattr(x, n)]
+                todo += list(getattr(x, '__dict__', {}).values())
+        self.assertEqual(found, [])
+
     def test_take_is_a_copy(self):
         """a table taken back twice: a loop put into one is not in the other"""
         P, *_ = base(); rowseed.clear(); session(P); got = []

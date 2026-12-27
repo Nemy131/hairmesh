@@ -132,7 +132,8 @@ def keep(canon, entries, kinds):
         L = copy.copy(e['L'])                                       # (nobody builds on a lock taken back: its whole component is. The heavy part stays with who built it)
         L.Ps = []; L.sp = []; L.Pidx = L.spIdx = L.planes = L.ringB = L.rowSrc = L.segSet = None; L.allPts = []; L.grids = {}
         L.secs_ = L.places_ = None
-        out.append(({**e, 'L': L, 'rowOf': []}, [kinds.get(c.id) for c in L.cs], [c.id for c in L.cs]))
+        cs = L.cs; L.cs = []                                        # (the curves hold their samples and their whole project; take() puts those of its own in)
+        out.append(({**e, 'L': L, 'rowOf': []}, [kinds.get(c.id) for c in cs], [c.id for c in cs]))
     _seeds[fp] = (ids, out); _count[0] += len(out); STATS['kept'] += len(out)
     while _count[0] > MAX_LOCKS and len(_seeds) > 1:
         _count[0] -= len(_seeds.pop(next(iter(_seeds)))[1])
