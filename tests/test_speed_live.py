@@ -121,21 +121,22 @@ def test_estimate():
     check('each Bend Angle surface was timed', set(costs) == {t.id for t in bent} and live._cost['per_bend'] > 0, costs)
     try:
         live.WARN_AT = 0.0; live._cost.update(per_curve=0.01, per_bend=0.5); costs.clear(); costs[bent[0].id] = 2.0
-        near = lambda a, b: a[:2] == b[:2] and abs(a[2] - b[2]) < 1e-9
+        prev = st['tube_prev']; near = lambda a, b: a[:2] == b[:2] and abs(a[2] - b[2]) < 1e-9
         curve = 0.01 * len(P.curves())
-        got = live._rebuild_plan(P, ctx, None); check('everything: 2 s measured, the two others at the mean', near(got, (1, 3, curve + 3.0)), got)
-        got = live._rebuild_plan(P, ctx, None, surfaces=False); check('the preview off: the locks alone', near(got, (1, 0, curve)), got)
-        got = live._rebuild_plan(P, ctx, [wall]); check('a curve of a wall: its lock alone', near(got, (1, 0, 0.01)), got)
-        got = live._rebuild_plan(P, ctx, [bent[0].src]); check('the curve of a modifier: no lock, its surface', near(got, (0, 1, 2.0)), got)
-        bent[1].dirty = True
-        got = live._rebuild_plan(P, ctx, ()); check('a setting of a modifier: no lock, its surface', near(got, (0, 1, 0.5)), got)
-        bent[1].dirty = False
-        check('nothing to do: nothing to say', live._rebuild_plan(P, ctx, ())[2] == 0)
+        got = live._rebuild_plan(P, ctx, None, {}); check('everything: 2 s measured, the two others at the mean', near(got, (1, 3, curve + 3.0)), got)
+        got = live._rebuild_plan(P, ctx, None, prev); check('every lock, the surfaces kept: the locks alone', near(got, (1, 0, curve)), got)
+        got = live._rebuild_plan(P, ctx, None, None); check('the preview off: the locks alone', near(got, (1, 0, curve)), got)
+        got = live._rebuild_plan(P, ctx, [wall], prev); check('a curve of a wall: its lock alone', near(got, (1, 0, 0.01)), got)
+        was_r1 = bent[1].p['r1']; bent[1].p['r1'] = 0.31
+        got = live._rebuild_plan(P, ctx, (), prev); check('a setting of a modifier: no lock, its surface', near(got, (0, 1, 0.5)), got)
+        bent[1].p['r1'] = was_r1; bent[1].visible = False
+        got = live._rebuild_plan(P, ctx, (), prev); check('its eye alone: nothing to say', near(got, (0, 0, 0.0)), got)
+        bent[1].visible = True
         words = [live._rebuild_words(*x) for x in ((1, 0), (3, 1), (0, 12))]
         check('the words', words == ['1 lock', '3 locks and the surface of 1 modifier', 'the surface of 12 modifiers'], words)
         # what an operator's update() really makes again is what was announced
         plans = []; announce = live._announce
-        live._announce = lambda root, P, ctx, changed: plans.append(live._rebuild_plan(P, ctx, changed)[:2])
+        live._announce = lambda root, P, ctx, changed: plans.append(live._rebuild_plan(P, ctx, changed, m('blender.session').state(root, P).get('tube_prev') or {})[:2])
         try:
             def edit(name, want, change):
                 root, P = state(); ids = change(P); plans.clear(); made.clear(); H.commit(root, P, ids)
@@ -149,6 +150,18 @@ def test_estimate():
                 return [c.id]
             edit('a radius', (0, 1), turn)
             edit('a moved curve', (0, 1), move)
+            def group(P):
+                H.named(P, 'A').conv = {**(H.named(P, 'A').conv or {}), 'step': 0.23}
+                return []
+            def project(P):
+                H.named(P, 'A').conv = None; P.settings.step = 0.27
+                return []
+            edit('the loop step of the group', (0, 3), group)
+            edit('the loop step of the project', (0, 3), project)
+            root, P = state(); live.invalidate_rows(root); plans.clear(); made.clear(); live.update(bpy.context, root)
+            did = [i for i in made if state()[1].items[i].p.get('bend')]
+            check('Rebuild: the surfaces are kept', plans and plans[0] == (1, 0) and not did, (plans, did))
+            plans.clear(); live.update(bpy.context, root); check('nothing changed: looked at once', plans == [(0, 0)], plans)
         finally:
             live._announce = announce
     finally:
@@ -156,10 +169,10 @@ def test_estimate():
     same('after the estimates')
 
 
-def test_convert_count(tmp):
+def test_convert_count(tmp, name='count', make=scene, strands=True):
     """the first Convert of an opened file through its modal's steps (no window here: what it would say is caught): the
     locks and the strands of the long step are counted, and the mesh is the one execute makes (fork.47)"""
-    scene(); path = os.path.join(tmp, 'count.blend'); H.reopen(path); H.op('convert'); want = H.bits(H.pending(state()[1]))
+    make(); path = os.path.join(tmp, f'{name}.blend'); H.reopen(path); H.op('convert'); want = H.bits(H.pending(state()[1]))
     m('blender.session').forget(); bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)   # (the same file again)
     root, P = state(); bpy.context.view_layer.objects.active = root; check('opened again: not converted', P.conv is None and not P.of_type('mesh')); live, CO = m('blender.live'), m('blender.convert_op'); said = []; drawn = []; cursors = []
     class Fake:
@@ -196,11 +209,22 @@ def test_convert_count(tmp):
     finally:
         live.draw_now, CO.COUNT_EVERY = was
     counts = [s for s in said if s and ('lock ' in s or 'strand ' in s) and '/' in s and '… (Esc' in s and 'building' not in s]
-    check('the strands and the locks of the first step are counted', any(' strand 1/3…' in s for s in counts) and any(' lock 1/' in s for s in counts)
+    check('the strands and the locks of the first step are counted', (any(' strand 1/3…' in s for s in counts) and any(' lock 1/' in s for s in counts) if strands
+          else [s.split(', ')[1].split('…')[0] for s in counts] == ['lock 1/3', 'lock 2/3'])
           and all(s.startswith('HairMesh: converting 1/1: A mesh, ') for s in counts), said)
     check('each count is drawn, the wait cursor put back', len(drawn) == len(counts) and set(drawn) == {root.name} and cursors[:len(drawn)] == ['WAIT'] * len(drawn), (len(drawn), cursors))
     check('nothing is left behind', not live._counts and op.strands.progress is None and not live._held)
+    check('the operator is not kept with the tables', m('blender.session').state(*state())['rows'].PROGRESS is None)
     check('the same mesh as without the counts', H.bits(H.pending(state()[1])) == want)
+
+
+def walls():
+    """three locks and no strand: the row tables of the project alone"""
+    def make(P):
+        a = H.group(P, 'A')
+        for x in (0.0, 3.0, 6.0):
+            H.wall(P, a, x)
+    return H.build(make)
 
 
 def main():
@@ -211,7 +235,7 @@ def main():
     bpy.ops.preferences.addon_enable(module=H.MODULE)
     TB = m('core.tube'); build = TB.rebuildTube
     TB.rebuildTube = lambda P, t, *a, **k: (made.append(t.id), build(P, t, *a, **k))[1]
-    for fn, *args in ((test_eye,), (test_edits,), (test_undo,), (test_file, tmp), (test_progress,), (test_estimate,), (test_convert_count, tmp)):
+    for fn, *args in ((test_eye,), (test_edits,), (test_undo,), (test_file, tmp), (test_progress,), (test_estimate,), (test_convert_count, tmp), (test_convert_count, tmp, 'walls', walls, False)):
         try:
             fn(*args)
         except Exception:

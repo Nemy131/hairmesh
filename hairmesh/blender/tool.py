@@ -3361,7 +3361,7 @@ _forget_seen = bpy.app.handlers.persistent(forget_seen)
 
 
 def register():
-    bpy.types.WindowManager.hairmesh_conv_active = bpy.props.IntProperty(name='Conversion List', description='The groups Convert makes a mesh of', get=lambda _s: -1, set=lambda _s, _v: None)   # (a list needs an active row: none, a click on a row's empty part selects nothing)
+    bpy.types.WindowManager.hairmesh_conv_active = bpy.props.IntProperty(name='Conversion List', description='The groups of the project: Convert makes a mesh of each ticked one', get=lambda _s: -1, set=lambda _s, _v: None)   # (a list needs an active row: none, a click on a row's empty part selects nothing)
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     from bl_ui.space_toolsystem_toolbar import VIEW3D_PT_tools_active as tools
