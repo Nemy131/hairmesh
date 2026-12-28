@@ -26,19 +26,29 @@ def props(tree):
     return walk(tree, None)
 
 
-def rows(items):
-    """the choices of an enum written in the call: tuples in a tuple or a list, or the one of a comprehension"""
+def rows(items, names):
+    """the choices of an enum written in the call or in a constant of the add-on (`names`; the name alone, also through
+    another module): tuples in a tuple or a list, or the one of a comprehension"""
+    if isinstance(items, ast.Subscript):                            # (MODES[1:])
+        items = items.value
+    if isinstance(items, (ast.Name, ast.Attribute)):
+        return [r for v in names.get(getattr(items, 'attr', getattr(items, 'id', '')), ()) for r in rows(v, {})]
     if isinstance(items, ast.ListComp):
         return [items.elt]
     return items.elts if isinstance(items, (ast.Tuple, ast.List)) else []
 
 
 def main():
-    seen = 0; bad = []
+    seen = 0; bad = []; trees = []; names = {}
     for path in sorted(glob.glob(os.path.join(SRC, '**', '*.py'), recursive=True)):
-        name = os.path.basename(path)
         with open(path, encoding='utf-8') as fh:
             tree = ast.parse(fh.read())
+        trees.append((os.path.basename(path), tree))
+        for x in tree.body:
+            if isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name):
+                names.setdefault(x.targets[0].id, []).append(x.value)
+    for name, tree in trees:
+        here = {x.targets[0].id: [x.value] for x in tree.body if isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name)}
         for fn, x in props(tree):
             kw = {k.arg: k.value for k in x.keywords}
             hidden = 'options' in kw and any(isinstance(o, ast.Constant) and o.value == 'HIDDEN' for o in ast.walk(kw['options']))
@@ -48,7 +58,7 @@ def main():
             d = kw.get('description')
             if d is None or isinstance(d, ast.Constant) and not (d.value or '').strip():
                 bad.append(f'{at}: no description')
-            for r in rows(kw.get('items')):
+            for r in rows(kw.get('items'), {**names, **here}):
                 if isinstance(r, ast.Tuple) and len(r.elts) >= 3 and isinstance(r.elts[2], ast.Constant) and not r.elts[2].value:
                     bad.append(f'{at}: a choice without a description')
     print('\n'.join(bad))
