@@ -108,6 +108,101 @@ def test_progress():
     same('after the count')
 
 
+def test_estimate():
+    """the time said before a rebuild counts the surfaces of the Bend Angle modifiers it makes again (fork.47)"""
+    def make(P):
+        a = H.group(P, 'A'); H.wall(P, a, 0.0)
+        for i in range(3):
+            H.strand(P, a, 3.0 + 2 * i, bend=15)
+        H.strand(P, a, 9.0, bend=0)
+    H.build(make); root, P = state(); live = m('blender.live'); st = m('blender.session').state(root, P); ctx = st['rows']
+    bent = [t for t in P.tubes() if t.p.get('bend')]; wall = P.surfaces()[0].a
+    costs = live.tube_costs(P); was = dict(costs), dict(live._cost), live.WARN_AT
+    check('each Bend Angle surface was timed', set(costs) == {t.id for t in bent} and live._cost['per_bend'] > 0, costs)
+    try:
+        live.WARN_AT = 0.0; live._cost.update(per_curve=0.01, per_bend=0.5); costs.clear(); costs[bent[0].id] = 2.0
+        near = lambda a, b: a[:2] == b[:2] and abs(a[2] - b[2]) < 1e-9
+        curve = 0.01 * len(P.curves())
+        got = live._rebuild_plan(P, ctx, None); check('everything: 2 s measured, the two others at the mean', near(got, (1, 3, curve + 3.0)), got)
+        got = live._rebuild_plan(P, ctx, None, surfaces=False); check('the preview off: the locks alone', near(got, (1, 0, curve)), got)
+        got = live._rebuild_plan(P, ctx, [wall]); check('a curve of a wall: its lock alone', near(got, (1, 0, 0.01)), got)
+        got = live._rebuild_plan(P, ctx, [bent[0].src]); check('the curve of a modifier: no lock, its surface', near(got, (0, 1, 2.0)), got)
+        bent[1].dirty = True
+        got = live._rebuild_plan(P, ctx, ()); check('a setting of a modifier: no lock, its surface', near(got, (0, 1, 0.5)), got)
+        bent[1].dirty = False
+        check('nothing to do: nothing to say', live._rebuild_plan(P, ctx, ())[2] == 0)
+        words = [live._rebuild_words(*x) for x in ((1, 0), (3, 1), (0, 12))]
+        check('the words', words == ['1 lock', '3 locks and the surface of 1 modifier', 'the surface of 12 modifiers'], words)
+        # what an operator's update() really makes again is what was announced
+        plans = []; announce = live._announce
+        live._announce = lambda root, P, ctx, changed: plans.append(live._rebuild_plan(P, ctx, changed)[:2])
+        try:
+            def edit(name, want, change):
+                root, P = state(); ids = change(P); plans.clear(); made.clear(); H.commit(root, P, ids)
+                did = [i for i in made if P.items[i].p.get('bend')]
+                check(f'{name}: announced as made', plans and plans[0] == want and len(did) == want[1], (plans, did))
+            def turn(P):
+                t = next(t for t in P.tubes() if t.p.get('bend')); t.p['r1'] = 0.2; t.dirty = True
+                return []
+            def move(P):
+                c = P.items[next(t for t in P.tubes() if t.p.get('bend')).src]; c.anchors[1].pos.x += 0.1
+                return [c.id]
+            edit('a radius', (0, 1), turn)
+            edit('a moved curve', (0, 1), move)
+        finally:
+            live._announce = announce
+    finally:
+        live._cost.update(was[1]); live.WARN_AT = was[2]
+    same('after the estimates')
+
+
+def test_convert_count(tmp):
+    """the first Convert of an opened file through its modal's steps (no window here: what it would say is caught): the
+    locks and the strands of the long step are counted, and the mesh is the one execute makes (fork.47)"""
+    scene(); path = os.path.join(tmp, 'count.blend'); H.reopen(path); H.op('convert'); want = H.bits(H.pending(state()[1]))
+    m('blender.session').forget(); bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)   # (the same file again)
+    root, P = state(); bpy.context.view_layer.objects.active = root; check('opened again: not converted', P.conv is None and not P.of_type('mesh')); live, CO = m('blender.live'), m('blender.convert_op'); said = []; drawn = []; cursors = []
+    class Fake:
+        """stands for the operator, whose class Blender alone can make an instance of"""
+        report = lambda self, kind, text: said.append(text)
+    for k, v in vars(CO.HAIRMESH_OT_convert).items():
+        if callable(v) and not k.startswith('__'):
+            setattr(Fake, k, v)
+    class Any:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+    class Window(Any):
+        def cursor_set(self, name):
+            cursors.append(name)
+    class Context:
+        window = Window(); window_manager = Any(); scene = bpy.context.scene; view_layer = bpy.context.view_layer
+        class workspace:
+            status_text_set = staticmethod(said.append)
+    class Event:
+        type = 'TIMER'
+    def draw(context, name):
+        drawn.append(name); live._held.add(name)                    # (as _draw_now: what a draw asks for meanwhile must build nothing)
+        try:
+            live.grids(*state())
+        finally:
+            live._held.discard(name)
+    was = live.draw_now, CO.COUNT_EVERY; live.draw_now = draw; CO.COUNT_EVERY = 0.0
+    try:
+        op = Fake(); steps = op._start(bpy.context); check('opened again: cold', op.cold and steps is not None)
+        op._timer = None; op.n = None; op._doing = 'HairMesh: converting,'
+        for _ in range(20):
+            if op.modal(Context, Event) != {'RUNNING_MODAL'}:
+                break
+    finally:
+        live.draw_now, CO.COUNT_EVERY = was
+    counts = [s for s in said if s and ('lock ' in s or 'strand ' in s) and '/' in s and '… (Esc' in s and 'building' not in s]
+    check('the strands and the locks of the first step are counted', any(' strand 1/3…' in s for s in counts) and any(' lock 1/' in s for s in counts)
+          and all(s.startswith('HairMesh: converting 1/1: A mesh, ') for s in counts), said)
+    check('each count is drawn, the wait cursor put back', len(drawn) == len(counts) and set(drawn) == {root.name} and cursors[:len(drawn)] == ['WAIT'] * len(drawn), (len(drawn), cursors))
+    check('nothing is left behind', not live._counts and op.strands.progress is None and not live._held)
+    check('the same mesh as without the counts', H.bits(H.pending(state()[1])) == want)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix='hm_speed_'); pr = bpy.context.preferences; pr.use_preferences_save = False
     shutil.copytree(H.SRC, os.path.join(tmp, 'repo', 'hairmesh'), ignore=shutil.ignore_patterns('__pycache__'))
@@ -116,7 +211,7 @@ def main():
     bpy.ops.preferences.addon_enable(module=H.MODULE)
     TB = m('core.tube'); build = TB.rebuildTube
     TB.rebuildTube = lambda P, t, *a, **k: (made.append(t.id), build(P, t, *a, **k))[1]
-    for fn, *args in ((test_eye,), (test_edits,), (test_undo,), (test_file, tmp), (test_progress,)):
+    for fn, *args in ((test_eye,), (test_edits,), (test_undo,), (test_file, tmp), (test_progress,), (test_estimate,), (test_convert_count, tmp)):
         try:
             fn(*args)
         except Exception:

@@ -112,7 +112,7 @@ class HAIRMESH_OT_weld(bpy.types.Operator):
 
     a: IntProperty(name='Anchor A', description='The anchor dropped (it goes away)', default=-1)
     b: IntProperty(name='Anchor B', description='The anchor it was dropped on (the shared one afterwards)', default=-1)
-    mode: EnumProperty(name='How', items=(('WELD', 'Weld Anchors into One', 'The usual weld'),
+    mode: EnumProperty(name='How', description='How the two anchors are joined', items=(('WELD', 'Weld Anchors into One', 'The usual weld'),
                                           ('REVERSE', 'Reverse, Then Weld', 'The start of one curve meets the end of another: reverse the curve whose start it is, so the ends meet, then weld'),
                                           ('JOIN', 'Join into One Curve', 'The curve that ends there goes on with the other one\'s anchors; the other one is gone')), default='WELD')
 

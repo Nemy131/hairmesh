@@ -391,7 +391,7 @@ class HAIRMESH_OT_anchor_profile_reset(bpy.types.Operator):
     bl_label = 'Reset'
     bl_options = {'INTERNAL', 'UNDO'}
 
-    scope: EnumProperty(name='Reset', items=(('ANCHORS', 'Selected Anchors', ''), ('MODIFIER', 'Whole Modifier', '')),
+    scope: EnumProperty(name='Reset', description='Set what to reset: the selected anchors or the whole modifier', items=(('ANCHORS', 'Selected Anchors', 'The selected anchors alone'), ('MODIFIER', 'Whole Modifier', 'Every anchor of the modifier')),
                         default='ANCHORS', options={'SKIP_SAVE'})
 
     @classmethod

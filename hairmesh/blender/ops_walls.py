@@ -294,7 +294,7 @@ class HAIRMESH_OT_select_wall_curves(bpy.types.Operator):
     bl_label = 'Select HairMesh Wall Curves'
     bl_options = {'REGISTER', 'UNDO'}
 
-    which: EnumProperty(name='Which', items=(('A', 'Curve A', 'The first driver curve'), ('B', 'Curve B', 'The second driver curve'), ('BOTH', 'Both', 'Both driver curves')), default='BOTH')
+    which: EnumProperty(name='Which', description='Which driver curves of the wall to select', items=(('A', 'Curve A', 'The first driver curve'), ('B', 'Curve B', 'The second driver curve'), ('BOTH', 'Both', 'Both driver curves')), default='BOTH')
 
     @classmethod
     def poll(cls, context):
@@ -701,7 +701,7 @@ class HAIRMESH_OT_apply_wall_preset(bpy.types.Operator):
     bl_label = 'Apply Wall Preset'
     bl_options = {'UNDO'}
 
-    name: StringProperty(name='Name', options={'SKIP_SAVE'})
+    name: StringProperty(name='Name', description='The saved wall preset to apply', options={'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):

@@ -397,7 +397,7 @@ class HAIRMESH_OT_crown_select(bpy.types.Operator):
     bl_label = 'Select a Part of the Crown'
     bl_options = {'REGISTER', 'UNDO'}
 
-    what: EnumProperty(name='Part', items=(('PART', 'Parting Line', 'The parting line (the upper connector)'), ('LOW', 'Lower Connector', 'The lower connector'),
+    what: EnumProperty(name='Part', description='Set which curves of the crown to select', items=(('PART', 'Parting Line', 'The parting line (the upper connector)'), ('LOW', 'Lower Connector', 'The lower connector'),
                                            ('CURVES', 'Crown Curves', 'The crown curves (from the lower connector to the parting line)')), default='PART')
 
     @classmethod

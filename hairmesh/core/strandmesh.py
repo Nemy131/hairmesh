@@ -289,11 +289,12 @@ def _held(P, c, holders=None):
     return False
 
 
-def _convertAll(Q, todo, flat):
+def _convertAll(Q, todo, flat, progress=None):
     """Convert to Curves & Walls on every strand of `todo` in Q: {strand id: (its edge curves, its walls, the profile
     corner of each edge — of a rib, its place among them)}. The ribs first (their edges run back along the curves they start from), then the modifiers; every original stays until
     all are made, and a source curve something else uses stays for good. No curve is settled in between: every strand is
-    made from the shapes P shows. `flat`: the modifiers converted with their Bend Angle off"""
+    made from the shapes P shows. `flat`: the modifiers converted with their Bend Angle off. `progress`: fork.47,
+    told (done, n) after each strand"""
     from . import tube as TU
     from .edit import deleteItem
     from .rib import ribConvert
@@ -310,6 +311,8 @@ def _convertAll(Q, todo, flat):
             edges, _msg = ribConvert(Q, c, keep=True); info = None
         made[it.id] = ([e.id for e in edges or ()], [i for i in range(first, Q.uid) if (w := Q.items.get(i)) is not None and w.type == 'surface'],
                        info['corners'] if info else list(range(len(edges or ()))))
+        if progress is not None:
+            progress(len(made), len(todo))
     Q.uid = max([Q.uid, *(ID_BASE + (it.id + 1) * ID_SPAN for it, _c in todo)])
     for it, c in todo:
         if it.type == 'tube':
@@ -327,14 +330,17 @@ def _convertAll(Q, todo, flat):
     return made
 
 
-def _tables(Q, history, samples):
+def _tables(Q, history, samples, progress=None):
     """Q's row tables. `history` (rowhist.py): a component of locks built for the very same inputs in an earlier Q is
-    taken back instead of built — what makes the update after an edit cheap"""
+    taken back instead of built — what makes the update after an edit cheap. `progress`: fork.47, told (done, n) after
+    each lock built"""
     from .rows import RowBuild, buildRowTables
     from .scene import settle, spread_changed
     settle(Q)                                                       # (no camera: the ribbons as the viewport shows them)
     ctx = RowBuild(Q)
     ctx.HISTORY = history; ctx.HIST_SAMPLES = samples; ctx.SEEDS = 'take'
+    if progress is not None:
+        ctx.PROGRESS = lambda done: progress(done, ctx.TO_BUILD)
     ctx.LOCK_CACHE = {None: None}                                   # (a cache without any lock of Q: every lock is new, and asks the history first)
     ctx = buildRowTables(Q, changed=(), ctx=ctx)
     if ctx.STALE_CURVES:                                            # (an old Tip item painted into a mask: as live.row_tables)
@@ -355,6 +361,7 @@ class StrandBuilder:
     def clear(self):
         """before the meshes of a Convert / an update, and after them: the Q of that state goes, the history stays"""
         self.Q = self.T = self.ids = None; self.made = {}; self.flat = set()
+        self.progress = None                                        # fork.47: progress(what, done, n) while Q is made: 'strand' or 'lock'
         return self
 
     def _run(self, P, step, flat, ids):
@@ -368,8 +375,9 @@ class StrandBuilder:
         todo = _chosen(Q, ids)
         if flat is None:                                            # (tubePlan's own quick check, on the model as it is)
             flat = {it.id for it, c in todo if it.type == 'tube' and TU.bendOf(it.p) > 0 and TU._shellCovers(Q, it, c)}
-        made = _convertAll(Q, todo, flat)
-        ctx = _tables(Q, self.history, self.samples)
+        say = self.progress                                         # fork.47
+        made = _convertAll(Q, todo, flat, say and (lambda done, n: say('strand', done, n)))
+        ctx = _tables(Q, self.history, self.samples, say and (lambda done, n: say('lock', done, n)))
         self.stats['builds'] += 1; self.stats['restored'] += len(ctx.LOCKS_RESTORED)
         return Q, ctx, made, flat, todo
 
