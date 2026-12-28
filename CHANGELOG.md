@@ -5,7 +5,7 @@
 These changes build on fork.46 and were checked only in Blender 5.3.0.
 
 - **The waiting time counts the Bend Angle surfaces.** Before a long rebuild the status bar gives the time for the locks and
-  for the surfaces of the modifiers with a **Bend Angle**: "rebuilding 3 locks and the surface of 12 modifiers (~4.2 s)".
+  for the surfaces of the modifiers with a **Bend Angle**: "rebuilding 40 locks and the surface of 12 modifiers (~1.0 s)".
   Before, it counted the locks alone. It also says so when only surfaces are made again.
 - **The first Convert says how far it is.** The first step of **Convert**, the longest after opening a file, showed one
   text until it was over. Now the status bar counts its locks and strands about once a second.
