@@ -83,7 +83,7 @@ class HAIRMESH_OT_zip_curves(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     anchor: IntProperty(name='Anchor', description='The shared anchor (default: the last selected one)', default=-1)
-    side: EnumProperty(name='Side', items=SIDES, default='UP')
+    side: EnumProperty(name='Side', description='Which side of the anchor to zip', items=SIDES, default='UP')
     target: IntProperty(name='Onto', description='The curve whose part becomes the trunk (-1: the averaged position)', default=-1)
 
     @classmethod

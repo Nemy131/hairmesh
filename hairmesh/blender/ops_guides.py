@@ -170,7 +170,7 @@ class HAIRMESH_OT_set_guide_mode(bpy.types.Operator):
     bl_label = 'Guides Mode'
     bl_options = {'REGISTER'}
 
-    mode: EnumProperty(name='Mode', items=GUIDE_MODES, default='LINE')
+    mode: EnumProperty(name='Mode', description='What the Guides sub-tool makes', items=GUIDE_MODES, default='LINE')
 
     @classmethod
     def poll(cls, context):
@@ -573,7 +573,7 @@ class HAIRMESH_OT_disc_select_ring(bpy.types.Operator):
     bl_label = 'Select Disc Ring'
     bl_options = {'REGISTER', 'UNDO'}
 
-    which: EnumProperty(name='Ring', items=(('OUT', 'Outer', 'The outer ring'), ('IN', 'Inner', 'The inner ring')), default='OUT')
+    which: EnumProperty(name='Ring', description='The ring of the disc to select', items=(('OUT', 'Outer', 'The outer ring'), ('IN', 'Inner', 'The inner ring')), default='OUT')
     disc: IntProperty(name='Disc', description='The disc (default: the selected one, or the disc of the selected ring)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod

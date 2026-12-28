@@ -7,8 +7,9 @@ pending mesh item per ticked group (core/conversion.py) and the "<group> mesh" o
 signature did not change (the incremental reconversion, ours).
 
 In the viewport Convert runs as a modal, one mesh per timer tick, so the status bar says what it is doing
-("Converting 5/14: Base Main mesh") and the cursor counts; Esc gives up with nothing changed (the model is read again
-from its text). In background mode, and from scripts, execute does it in one go."""
+("Converting 5/14: Base Main mesh") and the cursor counts; the locks and strands a long tick builds (the first one, above
+all after opening a file) are counted in the status bar meanwhile (fork.47). Esc gives up with nothing changed (the model
+is read again from its text). In background mode, and from scripts, execute does it in one go."""
 import time
 
 import bpy
@@ -93,6 +94,9 @@ def _done_report(n, seconds, stats, outside=0, kept=()):
     return f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Conversion)' + (f'. {strands_outside(outside)}' if outside else '') + (f'. {_kept_text(kept)}' if kept else '')   # fork.43
 
 
+COUNT_EVERY = 1.0                                                   # fork.47: seconds between two counts said inside one step (each one a forced draw)
+
+
 class HAIRMESH_OT_convert(bpy.types.Operator):
     """Convert the ticked groups into quad meshes: a preview (orange) to Confirm or Cancel. The walls, curves and strands converted are hidden; Live / Baked switches the view"""
     bl_idname = 'hairmesh.convert'
@@ -175,7 +179,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
         wm = context.window_manager
         self._timer = wm.event_timer_add(0.01, window=context.window)
         wm.modal_handler_add(self)
-        self.n = None
+        self.n = None; self._doing = 'HairMesh: converting,'
         context.window.cursor_set('WAIT')
         self._say(context, 'HairMesh: converting…')
         return {'RUNNING_MODAL'}
@@ -185,6 +189,21 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
             context.workspace.status_text_set(text)
         except Exception:
             pass
+
+    def _count(self, context, what, done, n):
+        """fork.47: inside one step (the row tables, the strands of every mesh): how many locks or strands are built, said
+        every COUNT_EVERY seconds, less often where drawing the window is slow"""
+        now = time.perf_counter()
+        if now < self._next_count or done >= n:
+            return
+        self._say(context, f'{self._doing} {what} {done}/{n}… (Esc stops)')
+        live.draw_now(context, self.root.name)
+        try:
+            context.window.cursor_set('WAIT')                       # (the forced draw may put the arrow back)
+        except Exception:
+            pass
+        t = time.perf_counter()
+        self._next_count = t + max(COUNT_EVERY, 20 * (t - now))
 
     def _end(self, context):
         wm = context.window_manager
@@ -206,8 +225,10 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
             return {'CANCELLED'}
         if event.type != 'TIMER':
             return {'RUNNING_MODAL'}                                # (the model is half-made: no other edit meanwhile)
+        self._next_count = time.perf_counter() + COUNT_EVERY        # fork.47
+        self.strands.progress = lambda what, done, n: self._count(context, what, done, n)
         try:
-            with slow.part('a mesh built (startConversion)'):        # (3.8a: the step's line said "nothing of the add-on's own")
+            with slow.part('a mesh built (startConversion)'), live.counting(self.root.name, lambda done, n: self._count(context, 'lock', done, n)):   # (3.8a: the step's line said "nothing of the add-on's own")
                 i, n, mesh = next(self.steps)
         except StopIteration as e:
             self._end(context)
@@ -226,6 +247,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
         if i < n:
             name = self._next_name(i)
             first = ' (building the row tables first: a few seconds after opening the file)' if i == 0 and self.cold else ''
+            self._doing = f'HairMesh: converting {i + 1}/{n}: {name},'   # fork.47
             self._say(context, f'HairMesh: converting {i + 1}/{n}: {name}{first}… (Esc stops)')
         else:
             self._say(context, f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted, making the objects…')
@@ -325,7 +347,7 @@ class HAIRMESH_OT_conversion_view(bpy.types.Operator):
     bl_label = 'HairMesh Live / Baked'
     bl_options = {'REGISTER', 'UNDO'}
 
-    mode: EnumProperty(name='View', items=VIEWS, default='BAKED')
+    mode: EnumProperty(name='View', description='Show what the meshes were converted from, or the meshes', items=VIEWS, default='BAKED')
 
     @classmethod
     def poll(cls, context):

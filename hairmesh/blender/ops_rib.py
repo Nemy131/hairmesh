@@ -288,7 +288,7 @@ class HAIRMESH_OT_rib_clear(bpy.types.Operator):
     bl_label = 'Clear'
     bl_options = {'REGISTER', 'UNDO'}
 
-    kind: EnumProperty(name='Section', items=[(k, NAMES[v], '', i) for i, (k, v) in enumerate(KINDS)], default='EXT')
+    kind: EnumProperty(name='Section', description='The weights of the flat lock to clear', items=[(k, NAMES[v], f'The {NAMES[v]} weights of the flat lock', i) for i, (k, v) in enumerate(KINDS)], default='EXT')
     curve: IntProperty(name='Curve', description='The flat lock (-1: the last selected one)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod

@@ -329,7 +329,7 @@ class HAIRMESH_OT_set_subtool(bpy.types.Operator):
     bl_label = 'HairMesh Sub-tool'
     bl_options = {'REGISTER'}
 
-    subtool: EnumProperty(name='Sub-tool', items=SUBTOOLS, default='SELECT')
+    subtool: EnumProperty(name='Sub-tool', description='The sub-tool to switch to', items=SUBTOOLS, default='SELECT')
     activate: BoolProperty(name='Activate the Tool', description='Also switch to the HairMesh tool when it is not active (the buttons of the N panel and the menus; the tool keys never do this)', default=False, options={'SKIP_SAVE'})
 
     @classmethod
@@ -599,7 +599,7 @@ class HAIRMESH_OT_toggle_block(bpy.types.Operator):
     bl_label = 'HairMesh Sheet Block'
     bl_options = {'REGISTER', 'INTERNAL'}                           # UI state: no undo step
 
-    key: bpy.props.StringProperty(name='Block', default='')
+    key: bpy.props.StringProperty(name='Block', description='The section to open or close', default='')
     default: BoolProperty(name='Open by Default', default=True, options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
@@ -3361,7 +3361,7 @@ _forget_seen = bpy.app.handlers.persistent(forget_seen)
 
 
 def register():
-    bpy.types.WindowManager.hairmesh_conv_active = bpy.props.IntProperty(name='Conversion List', get=lambda _s: -1, set=lambda _s, _v: None)   # (a list needs an active row: none, a click on a row's empty part selects nothing)
+    bpy.types.WindowManager.hairmesh_conv_active = bpy.props.IntProperty(name='Conversion List', description='The groups Convert makes a mesh of', get=lambda _s: -1, set=lambda _s, _v: None)   # (a list needs an active row: none, a click on a row's empty part selects nothing)
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     from bl_ui.space_toolsystem_toolbar import VIEW3D_PT_tools_active as tools

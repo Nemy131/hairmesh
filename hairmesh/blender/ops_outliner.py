@@ -230,7 +230,7 @@ class HAIRMESH_OT_outliner_expand(bpy.types.Operator):
     bl_label = 'Expand HairMesh Group'
     bl_options = {'REGISTER', 'INTERNAL'}                           # UI state: no undo step
 
-    group: IntProperty(name='Group', default=-1)
+    group: IntProperty(name='Group', description='The group to open or close', default=-1)
 
     @classmethod
     def poll(cls, context):
@@ -550,7 +550,7 @@ class HAIRMESH_OT_cycle_guides_mode(bpy.types.Operator):
     bl_label = 'HairMesh Group Curves Mode'
     bl_options = {'REGISTER', 'UNDO'}
 
-    group: IntProperty(name='Group', default=-1)
+    group: IntProperty(name='Group', description='The group whose curves mode changes', default=-1)
 
     @classmethod
     def poll(cls, context):
@@ -683,7 +683,7 @@ class HAIRMESH_OT_outliner_paste(bpy.types.Operator):
     bl_label = 'HairMesh Paste'
     bl_options = {'REGISTER', 'UNDO'}
 
-    group: IntProperty(name='Group', default=-1)
+    group: IntProperty(name='Group', description='The group to paste into', default=-1)
     with_walls: BoolProperty(name='Curves and Walls Together', description=WITH_WALLS_DESC, default=True)
 
     @classmethod
@@ -701,7 +701,7 @@ class HAIRMESH_OT_outliner_drop(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     items: StringProperty(name='Items', default='[]', options={'HIDDEN', 'SKIP_SAVE'})
-    group: IntProperty(name='Group', default=-1)
+    group: IntProperty(name='Group', description='The group to move the items into', default=-1)
     with_walls: BoolProperty(name='Curves and Walls Together', description=WITH_WALLS_DESC, default=True)
 
     @classmethod

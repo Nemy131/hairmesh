@@ -77,7 +77,7 @@ def _drop_property(key):
     def set_drop(wm, values):
         pass
 
-    return BoolVectorProperty(name='Move Here', size=_SIZE, get=get, set=set_drop)
+    return BoolVectorProperty(name='Move Here', description='Drop the dragged items here', size=_SIZE, get=get, set=set_drop)
 
 
 def begin_draw(context, popup, sel_items):

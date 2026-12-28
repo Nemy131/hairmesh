@@ -173,7 +173,7 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
     bl_label = 'Edit Profile'
     bl_options = {'REGISTER'}                                       # (a modifier: each edit pushes its own undo step, _commit; the panel: one step at the close, _finish; nothing edited, nothing pushed)
 
-    target: EnumProperty(name='Target', items=(('TUBE', 'Modifier', "The selected modifier's three profiles", 0),
+    target: EnumProperty(name='Target', description='The profile to edit', items=(('TUBE', 'Modifier', "The selected modifier's three profiles", 0),
                                                ('PANEL', 'Panel', "The Profile tab's profile (what Apply sweeps)", 1)), default='TUBE', options={'SKIP_SAVE'})
 
     @classmethod

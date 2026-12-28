@@ -117,7 +117,7 @@ MOD_TABS = (('PROFILE', 'Profile', 'Sweep a cross-section profile along a curve'
 
 class HairMeshProfileProps(PropertyGroup):
     """The Modifiers tab's state on the Scene: the page shown (S.modTab) and the panel's preset (S.modPreset)"""
-    mod_tab: EnumProperty(name='Modifiers', items=MOD_TABS, default='PROFILE')
+    mod_tab: EnumProperty(name='Modifiers', description='The page of the Modifiers tab shown', items=MOD_TABS, default='PROFILE')
     mod_preset: EnumProperty(name='Profile', description='The profile Apply sweeps along the selected curves: a built-in preset or a saved one', items=_preset_items, get=_get_preset, set=_set_preset)
     strand_preset: EnumProperty(name='Strand Preset', description='The strand Draw > Strand makes along a stroke: a built-in preset or a saved one', items=ops_strandpreset.preset_items,
                                 get=ops_strandpreset.get_preset, set=ops_strandpreset.set_preset)   # fork.45:
@@ -395,7 +395,7 @@ class HAIRMESH_OT_tube_same_profile(bpy.types.Operator):
     bl_label = 'Same Profile'
     bl_options = {'REGISTER', 'UNDO'}
 
-    k: IntProperty(name='Part', min=1, max=2, default=1, options={'SKIP_SAVE'})
+    k: IntProperty(name='Part', description='The profile to change: 1 the middle (made the same as the start), 2 the end (made the same as the middle)', min=1, max=2, default=1, options={'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):
@@ -428,7 +428,7 @@ class HAIRMESH_OT_copy_modifier(bpy.types.Operator):
     bl_label = 'Copy Modifier'
     bl_options = {'REGISTER', 'INTERNAL'}
 
-    profile_only: BoolProperty(name='Profile Only', default=False, options={'SKIP_SAVE'})
+    profile_only: BoolProperty(name='Profile Only', description='Copy only the Start, Middle and End cross-sections', default=False, options={'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):
@@ -461,7 +461,7 @@ class HAIRMESH_OT_paste_modifier(bpy.types.Operator):
     bl_label = 'Paste Modifier'
     bl_options = {'REGISTER', 'UNDO'}
 
-    profile_only: BoolProperty(name='Profile Only', default=False, options={'SKIP_SAVE'})
+    profile_only: BoolProperty(name='Profile Only', description='Paste only the Start, Middle and End cross-sections: the other settings stay as they are', default=False, options={'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):
@@ -505,7 +505,7 @@ class HAIRMESH_OT_set_mod_tab(bpy.types.Operator):
     bl_label = 'Modifiers Tab'
     bl_options = {'INTERNAL'}
 
-    tab: EnumProperty(items=MOD_TABS, options={'SKIP_SAVE'})
+    tab: EnumProperty(description='The page of the Modifiers tab to show', items=MOD_TABS, options={'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):
