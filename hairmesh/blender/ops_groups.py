@@ -522,7 +522,7 @@ class HAIRMESH_OT_tick_group(bpy.types.Operator):
     bl_label = 'Tick HairMesh Group for Conversion'
     bl_options = {'REGISTER', 'UNDO'}
 
-    group: IntProperty(name='Group', default=-1)
+    group: IntProperty(name='Group', description='The group to tick or untick', default=-1)
     on: BoolProperty(name='On', description='Tick (else untick); unset: toggle', default=True, options={'SKIP_SAVE'})
     toggle: BoolProperty(name='Toggle', default=True, options={'HIDDEN', 'SKIP_SAVE'})
     only: BoolProperty(name='Only This', description='Tick this group alone (the others are unticked)', default=False, options={'HIDDEN', 'SKIP_SAVE'})

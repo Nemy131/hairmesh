@@ -209,7 +209,7 @@ class HAIRMESH_OT_topology_focus(bpy.types.Operator):
     bl_idname = 'hairmesh.topology_focus'
     bl_label = 'Focus Topology Issue'
     bl_options = {'UNDO'}
-    index: IntProperty(default=-1, options={'SKIP_SAVE'})
+    index: IntProperty(description='The issue to focus, by its place in the report', default=-1, options={'SKIP_SAVE'})
 
     def execute(self, context):
         root, P, sel = select.current(context)
@@ -230,7 +230,7 @@ class HAIRMESH_OT_topology_page(bpy.types.Operator):
     """Display another page of issues and its overlay"""
     bl_idname = 'hairmesh.topology_page'
     bl_label = 'Topology Results Page'
-    page: IntProperty(default=0, options={'SKIP_SAVE'})
+    page: IntProperty(description='The page of issues to show', default=0, options={'SKIP_SAVE'})
 
     def execute(self, context):
         report = current(*select.current(context)[:2])

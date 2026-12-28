@@ -296,7 +296,7 @@ class HAIRMESH_OT_strand_reset(_StrandOperator, bpy.types.Operator):
     bl_idname = 'hairmesh.strand_reset'
     bl_label = 'Reset'
 
-    scope: EnumProperty(name='Scope', items=(('SELECTED', 'Selected', 'Reset the selected strand anchors.'),
+    scope: EnumProperty(name='Scope', description='Set which strand anchors to reset', items=(('SELECTED', 'Selected', 'Reset the selected strand anchors.'),
                                              ('ALL', 'All', 'Reset all strand anchors.')), options={'SKIP_SAVE'})
 
     def execute(self, context):

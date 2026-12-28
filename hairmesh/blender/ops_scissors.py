@@ -154,7 +154,7 @@ class HAIRMESH_OT_cut_curves(bpy.types.Operator):
     bl_label = 'Cut HairMesh Curves'
     bl_options = {'REGISTER', 'UNDO'}
 
-    mode: EnumProperty(name='How', items=MODES, default='SPLIT')
+    mode: EnumProperty(name='How', description='What the cut does to the curves', items=MODES, default='SPLIT')
     stroke: FloatVectorProperty(name='Stroke', description='Non-modal form: the line in region pixels (x0, y0, x1, y1), over the selected curves', size=4, options={'HIDDEN', 'SKIP_SAVE'})
     view_matrix: FloatVectorProperty(name='View', description="Non-modal form: the view's perspective matrix (world to clip, row by row) the stroke was drawn in", size=16, options={'HIDDEN', 'SKIP_SAVE'})
     region_size: IntVectorProperty(name='Region', description='Non-modal form: the width and height of the region the stroke was drawn in', size=2, default=(1, 1), options={'HIDDEN', 'SKIP_SAVE'})
@@ -710,7 +710,7 @@ class HAIRMESH_OT_set_cut_mode(bpy.types.Operator):
     bl_label = 'Scissors Mode'
     bl_options = {'REGISTER'}
 
-    mode: EnumProperty(name='Mode', items=CUT_MODES, default='CURVE')
+    mode: EnumProperty(name='Mode', description='What the Scissors cut', items=CUT_MODES, default='CURVE')
 
     @classmethod
     def poll(cls, context):

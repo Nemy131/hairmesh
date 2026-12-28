@@ -106,8 +106,8 @@ class HairMeshBrushProps(PropertyGroup):
     for a radius, kept for the session (the original keeps them in S, not in the file)"""
     brush_radius: IntProperty(name='Radius', description='The brush circle in pixels ([ / ], F or Ctrl + left drag up / down in the Brush sub-tool, Ctrl+Shift + left drag in other brushes)', min=BR.R_MIN, max=BR.R_MAX, soft_max=400, default=BR.BRUSH_R)
     brush_hardness: FloatProperty(name='Hardness', description='The share of the radius painting at full strength (Shift+F or Shift + left drag up / down in the Brush sub-tool, Shift+Alt + left drag in other brushes); softer outside', min=0.0, max=1.0, default=BR.BRUSH_HARD, subtype='FACTOR')
-    brush_weight_kind: EnumProperty(name='Paints', items=[(k, NAMES[k], f'The {NAMES[k]} weights of the modifiers', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK')
-    brush_weight_mode: EnumProperty(name='Mode', items=(('ADD', 'Add', 'Every stroke adds up', 0), ('ABS', 'Absolute', 'The weight is set to the brush value', 1)), default='ADD')
+    brush_weight_kind: EnumProperty(name='Paints', description='Set which weights of the Extras the brush paints', items=[(k, NAMES[k], f'The {NAMES[k]} weights of the modifiers', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK')
+    brush_weight_mode: EnumProperty(name='Mode', description='Set how a stroke changes the weights already painted', items=(('ADD', 'Add', 'Every stroke adds up', 0), ('ABS', 'Absolute', 'The weight is set to the brush value', 1)), default='ADD')
     brush_mask_strength: FloatProperty(name='Strength', description='How much a stroke paints the mask (100%: masked)', min=0.0, max=1.0, default=1.0, subtype='FACTOR')
     brush_thick_intensity: FloatProperty(name='Intensity', description='-100% thinner (to a point) … +100% twice as thick; 0 paints nothing', min=-1.0, max=1.0, default=0.0, subtype='FACTOR')
     brush_twist_strength: FloatProperty(name='Strength', description='-100% counterclockwise … +100% clockwise (by the twist angle at 100%)', min=-1.0, max=1.0, default=0.5, subtype='FACTOR')
@@ -120,21 +120,21 @@ class HairMeshBrushProps(PropertyGroup):
     brush_tip_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     brush_even_through: BoolProperty(name='Paint Through (Hidden Locks Too)', description='Paint also the locks hidden from the view: the far side of the lock, locks behind others. Off: only what is seen', default=False)
     # (fork.25: the same brush settings for anchors and Bezier handle tips)
-    brush_anchor_target: EnumProperty(name='Brush', items=(('ANCHORS', 'Anchors', 'Move the anchors under the circle. Ctrl+Shift + drag brushes handles for one stroke', 0),
+    brush_anchor_target: EnumProperty(name='Brush', description='Set what the Brush sub-tool moves', items=(('ANCHORS', 'Anchors', 'Move the anchors under the circle. Ctrl+Shift + drag brushes handles for one stroke', 0),
                                                          ('HANDLES', 'Handles', 'Move only the Bezier handle tips under the circle. From Anchors, Ctrl+Shift + drag does this for one stroke', 1)),
                                      default='ANCHORS', update=lambda self, context: _mode_changed(context))
-    brush_anchor_mode: EnumProperty(name='Mode', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
+    brush_anchor_mode: EnumProperty(name='Mode', description='Set how the brush picks what is under the circle', update=lambda self, context: _mode_changed(context), items=(('SCREEN', 'Screen', 'Move everything inside the circle on screen, whatever its depth', 0),
                                                         ('SURFACE', 'Surface', 'Move only what is near the touched point in 3D (the front-most hair under the cursor)', 1)), default='SCREEN')
     # fork.8 (the owner's request): what the anchor Brush may move, besides the circle and the Mode (core/anchorbrush.py limitAnchors)
     # fork.38: its update redraws the header of a running Brush (Alt+4 switches it while painting)
-    brush_anchor_limit: EnumProperty(name='Affect', update=lambda self, context: _mode_changed(context), items=(('SELECTION', 'Selection', 'Only what is selected: the anchors of the selected curves, walls (their two curves) or NURBS disc, and the selected anchors; with nothing selected, every anchor shown', 0),
+    brush_anchor_limit: EnumProperty(name='Affect', description='Set which anchors the brush may move', update=lambda self, context: _mode_changed(context), items=(('SELECTION', 'Selection', 'Only what is selected: the anchors of the selected curves, walls (their two curves) or NURBS disc, and the selected anchors; with nothing selected, every anchor shown', 0),
                                                            ('GROUP', 'Selected Groups', 'Only the anchors of the groups of the selection: a selected group, or the group holding a selected curve, wall or anchor (nested groups too). Nothing selected: nothing moves', 1),
                                                            ('ANCHORS', 'Selected Anchors', 'Only the selected anchors. None selected: nothing moves', 2),
                                                            ('ALL', 'All', 'Every anchor shown, whatever is selected (not the ring of a NURBS disc)', 3)), default='SELECTION')   # (ALL: fork.13)
     # fork.14 (the owner's request): the Brush's Mirror, painting one side moves the mirror partners on the other (core/anchorbrush.py mirrorFollow)
     brush_mirror: BoolProperty(name='Mirror', update=lambda self, context: _mode_changed(context),
                                description='Painting one side moves the mirrored anchors on the other side too: the anchor at the mirror image of each moved anchor across the plane through the head center (curves made real by Apply Symmetry, curves drawn symmetric). Anchors on the plane stay on it. The mirrored anchors move whatever the Affect. An orange X marks a missing partner. A magenta diamond means a hidden partner will also move', default=False)
-    brush_mirror_axis: EnumProperty(name='Mirror Axis', update=lambda self, context: _mode_changed(context), items=(
+    brush_mirror_axis: EnumProperty(name='Mirror Axis', description='Set the plane the brush mirrors across', update=lambda self, context: _mode_changed(context), items=(
         ('X', 'X', 'Mirror across the X plane through the head center (left / right)', 0),
         ('Y', 'Y', 'Mirror across the Y plane through the head center (the vertical axis, Z in Blender)', 1),
         ('Z', 'Z', 'Mirror across the Z plane through the head center (the depth axis, -Y in Blender)', 2)), default='X')
@@ -144,7 +144,7 @@ class HairMeshBrushProps(PropertyGroup):
     # 1.1f: the flat locks — the width of the Draw's Lock mode (S.ribR, its half: core/lockdraw.py) and the ribbons'
     # brushes (S.ribBrush, 5935: the section painted, Strength for Extrude and Glue, Intensity for Offset)
     lock_width: IntProperty(name='Width', description='Set the width of the lock at the next point, or of the next strand at its widest, on the screen: the circle at the cursor ([ / ], F, Ctrl+Shift + left drag up / down or Ctrl + right drag in the viewport)', min=LD.W_MIN, max=LD.W_MAX, default=LD.W_DEFAULT, subtype='PIXEL', update=lambda self, context: _width_changed(context))
-    brush_rib_kind: EnumProperty(name='Paints', items=(('EXT', 'Extrude', 'Push the ribbon out (orange)', 0), ('OFF', 'Offset', 'Move the extruded edges in or out (orange / blue)', 1), ('GLUE', 'Glue', 'Close the top face of the extrusion (green)', 2)), default='EXT')
+    brush_rib_kind: EnumProperty(name='Paints', description='Set which weights of the flat locks the brush paints', items=(('EXT', 'Extrude', 'Push the ribbon out (orange)', 0), ('OFF', 'Offset', 'Move the extruded edges in or out (orange / blue)', 1), ('GLUE', 'Glue', 'Close the top face of the extrusion (green)', 2)), default='EXT')
     brush_rib_strength: FloatProperty(name='Strength', description='Set how much one stroke paints', min=0.05, max=1.0, default=1.0, subtype='FACTOR')
     brush_rib_intensity: FloatProperty(name='Intensity', description='Set how much one stroke paints', min=0.05, max=1.0, default=0.5, subtype='FACTOR')
     # Scissors > Split Ends (1.0.2): S.splitR, session state of the original too (never in its file)
@@ -424,11 +424,11 @@ class HAIRMESH_OT_brush(bpy.types.Operator):
     bl_label = 'Brush'
     bl_options = {'REGISTER'}                                       # (each stroke pushes its own undo step: _end_stroke)
 
-    kind: EnumProperty(name='Brush', items=(('WEIGHT', 'Weight', 'The Extras: Mask, Thickness, Twist', 0), ('TIP', 'Density', 'Where a Density works', 1), ('ANCHOR', 'Anchors', 'The anchors under the circle', 2),
+    kind: EnumProperty(name='Brush', description='What the brush works on', items=(('WEIGHT', 'Weight', 'The Extras: Mask, Thickness, Twist', 0), ('TIP', 'Density', 'Where a Density works', 1), ('ANCHOR', 'Anchors', 'The anchors under the circle', 2),
                                             ('RIB', 'Flat Lock', 'The weights of the selected flat locks: Extrude, Offset, Glue', 3), ('LOCK', 'Lock Width', "The Draw's Lock and Strand modes: the circle of the next point's or strand's width", 4),
                                             ('EVEN', 'Even Loops', 'Where an Even Loops works', 5), ('SHELL', 'Proxy Shell', 'The stretch a proxy shell covers', 6)), default='WEIGHT', options={'SKIP_SAVE'})
-    weight: EnumProperty(name='Paints', items=[(k, NAMES[k], '', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK', options={'SKIP_SAVE'})
-    rib: EnumProperty(name='Section', items=[(k, RIB_NAMES[k], '', i) for i, k in enumerate(RIB_KIND_OF)], default='EXT', options={'SKIP_SAVE'})
+    weight: EnumProperty(name='Paints', description='The weights of the Extras to paint', items=[(k, NAMES[k], f'The {NAMES[k]} weights of the modifiers', i) for i, (k, _w) in enumerate(WEIGHT_KINDS)], default='MASK', options={'SKIP_SAVE'})
+    rib: EnumProperty(name='Section', description='The weights of the flat locks to paint', items=[(k, RIB_NAMES[k], f'The {RIB_NAMES[k]} weights of the flat locks', i) for i, k in enumerate(RIB_KIND_OF)], default='EXT', options={'SKIP_SAVE'})
     # fork.34: Select's Ctrl+Shift handle brush, a session while the keys are held
     temporary: BoolProperty(name='Temporary', default=False, options={'HIDDEN', 'SKIP_SAVE'})
 

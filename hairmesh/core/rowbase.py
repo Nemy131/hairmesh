@@ -175,6 +175,7 @@ class RowBuild:
         self.ANCHOR_CURVES = None                                   # anchor id -> curves using it
         self.LOCK_CACHE = {}                                        # lock key -> {'L', 'T', 'rowOf', 'dbg'}
         self.LOCKS_REBUILT = None
+        self.TO_BUILD = 0                                           # ours, fork.47: the locks the running build has to make (PROGRESS counts them)
         self.LOCKS_RESTORED = set()                                 # ours: the curves whose locks came back from HISTORY (rowhist.py)
         self.HISTORY = None                                         # ours, opt-in: {lock key: {fingerprint: LOCK_CACHE entry}} (rowhist.py)
         self.HIST_SAMPLES = {}                                      # ours: the shape digests by curve (rowhist.py)

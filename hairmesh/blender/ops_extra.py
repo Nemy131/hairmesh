@@ -164,7 +164,7 @@ class HAIRMESH_OT_add_extra(bpy.types.Operator):
     bl_label = 'Add Extra'
     bl_options = {'REGISTER', 'UNDO'}
 
-    kind: EnumProperty(name='Kind', items=[(k, n, t, i, j) for j, (k, _w, n, i, t) in enumerate(KINDS)], default='MASK', options={'SKIP_SAVE'})
+    kind: EnumProperty(name='Kind', description='The kind of Extra to add', items=[(k, n, t, i, j) for j, (k, _w, n, i, t) in enumerate(KINDS)], default='MASK', options={'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):
@@ -263,7 +263,7 @@ class HAIRMESH_OT_extra_mask_op(bpy.types.Operator):
     bl_label = 'Weights'
     bl_options = {'REGISTER', 'UNDO'}
 
-    op: EnumProperty(items=(('CLEAR', 'Clear', 'Every weight to 0: the extra does nothing until painted again', 0),
+    op: EnumProperty(description='What to do with every painted weight', items=(('CLEAR', 'Clear', 'Every weight to 0: the extra does nothing until painted again', 0),
                             ('FILL', 'Fill', 'Every weight to 100%: masked all along', 1),
                             ('INVERT', 'Invert', 'Every weight w becomes 100% - w', 2)), options={'SKIP_SAVE'})
 
@@ -539,7 +539,7 @@ def register():
     for c in CLASSES:
         bpy.utils.register_class(c)
     bpy.types.WindowManager.hairmesh_xmod = PointerProperty(type=HairMeshXmodProps)
-    bpy.types.WindowManager.hairmesh_extra_active = IntProperty(name='Active Extra', get=_active_line, set=lambda _s, _v: None)   # (a list needs an active line)
+    bpy.types.WindowManager.hairmesh_extra_active = IntProperty(name='Active Extra', description='The Extra selected in the list', get=_active_line, set=lambda _s, _v: None)   # (a list needs an active line)
 
 
 def unregister():

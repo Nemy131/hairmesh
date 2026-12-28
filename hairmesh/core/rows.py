@@ -1474,6 +1474,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
                 segLocks.setdefault(segKey(c.anchors[k], c.anchors[k + 1]), []).append(li)
     ctx.DBG['locks'] = []
     progress = getattr(ctx, 'PROGRESS', None); built_n = 0          # (ours, 4.2c: the caller counts the locks built — the cursor's number)
+    ctx.TO_BUILD = len(locks) if dirty is None else sum(1 for L in locks if L.key in dirty)   # fork.47
     for L in locks:
         if dirty is not None and L.key not in dirty:                # unchanged and linked to nothing that changed: cached
             e = ctx.LOCK_CACHE[L.key]

@@ -101,7 +101,8 @@ _revs = itertools.count(1)                                          # grid revis
 builds = {}                                                         # root name -> how many row builds rebuilt a lock (4.2c: the stress test's check)
 _held = set()                                                       # root names whose tables wait for a release (hold)
 PER_CURVE = 0.015                                                   # seconds per curve of a row build before one was measured
-_cost = {'per_curve': PER_CURVE}                                    # the measured mean (estimate)
+PER_BEND = 0.015                                                    # fork.47: seconds per surface of a Bend Angle (> 0) modifier before one was measured
+_cost = {'per_curve': PER_CURVE, 'per_bend': PER_BEND}              # the measured means (estimate; per_bend: _rebuild_plan alone)
 TUBE_STATS = {'plan_builds': 0}                                     # fork.40: tube_previews builds computed on key miss (tests)
 EXPENSIVE = 0.3                                                     # a rebuild estimated above this waits for the release of a drag (4.2c, item 2)
 WARN_AT = 0.3                                                       # a rebuild estimated above this says so before it starts (4.2c, item 4)
@@ -110,6 +111,7 @@ _toast = [None, 0.0, 0]                                             # notify(hea
 SAID_FOR = 4.0                                                      # seconds the status bar keeps "N locks rebuilt in X s"
 _ui = {}                                                            # root name -> the context of the operator rebuilding it now (update): the warnings go there
 _said = {}                                                          # root name -> the announcement of the rebuild running now (_announce)
+_counts = {}                                                        # fork.47: root name -> fn(done, n), who counts the locks of a row build no update() announced (Convert)
 _said_n = [0]                                                       # announcements made (the timer clears the status bar of the last one only)
 _painting = set()                                                   # root names whose weight brush runs: their meshes carry the colors
 _paint_stale = set()                                                # ... and an undo restored their meshes: the modal's next event puts the colors right (a handler never touches a mesh)
@@ -226,27 +228,101 @@ def _locks_of(P, ctx, curves):
     return len(RW.surfaceComponents(P)) if curves is None else len(curves)
 
 
-def _announce(root, P, ctx, changed):
-    """4.2c, item 4 (the owner's request): before a row build estimated above WARN_AT seconds — the curves to rebuild
-    (`changed`, None: every lock) times the measured mean — the status bar and the 3D Views' headers say "Rebuilding N
-    locks (~X s)…" (drawn now: a draw is forced, the root held so the draw builds nothing), the cursor waits, and above
-    PROGRESS_AT it counts the locks built (the cursor's number). Only inside an operator's update(); never in -b."""
-    context = _ui.get(root.name)
-    if context is None or bpy.app.background:
-        return
-    cur = [i for i in changed if (c := P.items.get(i)) is not None and c.type == 'curve' and not c.ring] if changed is not None else None
-    n_curves = len(P.curves()) if cur is None else len(cur)
-    sec = n_curves * _cost['per_curve']
+def _made_again(c, reads, key):
+    """fork.47: whether tube_previews makes the surface of a modifier again: `c`, the one kept ((key, surface, (shape, cl))
+    or None), was made from something else than what the modifier reads now (its own eye does not count)"""
+    return c is None or c[0] != key and (c[2] is None or c[2][0] != _tube_shape(reads))
+
+
+def _tubes_time(P, tubes):
+    """the seconds the surfaces of the Bend Angle modifiers `tubes` take: what each took last in this project, else the
+    measured mean"""
+    costs = P._memo.get('tube_cost') or {}
+    return sum(costs.get(t.id) or _cost['per_bend'] for t in tubes)
+
+
+def _tubes_due(P, prev):
+    """fork.47: (the Bend Angle (> 0) modifiers whose surface is made again, {modifier id: (what it reads, its key)}).
+    `prev`: the surfaces kept"""
+    from ..core import tube as TB
+    due = []; read = {}
+    for t in P.tubes():
+        if TB.bendOf(t.p) > 0:
+            try:
+                c = prev.get(t.id)
+                if c is not None:                                   # (none kept: made whatever it reads)
+                    reads = _tube_reads(P, t); read[t.id] = reads, _stamp(reads)
+                if c is None or _made_again(c, *read[t.id]):
+                    due.append(t)
+            except Exception:                                       # (tube_previews meets the same error, and records it)
+                pass
+    return due, read
+
+
+def _rebuild_plan(P, ctx, changed, prev):
+    """fork.47: what a row build builds and how long the rebuild should take: (locks, modifiers, seconds). The curves of
+    walls to rebuild (`changed`, None: every lock; the curve of a strand alone has no lock) times the measured mean, and
+    the surfaces made again after them (_tubes_due; `prev`: the ones kept, None while the preview is off). Locks under
+    WARN_AT seconds are not worth a word: the surfaces are looked at when they are made then (_announce_tubes)"""
+    cur = None
+    if changed is not None:
+        walled = {i for s in P.surfaces() for i in (s.a, s.b)}
+        cur = [i for i in changed if i in walled and i in P.items]
+    sec = (len(P.curves()) if cur is None else len(cur)) * _cost['per_curve']
     if sec <= WARN_AT:
-        return
-    n = _locks_of(P, ctx if cur is not None else None, cur)
+        return 0, 0, sec
+    due = _tubes_due(P, prev)[0] if prev is not None else []
+    return _locks_of(P, ctx if cur is not None else None, cur), len(due), sec + _tubes_time(P, due)
+
+
+def _rebuild_words(n, mods):
+    """fork.47: "3 locks", "the surface of 12 modifiers" or both"""
+    locks = f'{n} lock{"s" if n != 1 else ""}'
+    surf = f'the surface of {mods} modifier{"s" if mods != 1 else ""}'
+    return locks if not mods else f'{locks} and {surf}' if n else surf
+
+
+def _may_say(root):
+    """whether a rebuild may be announced: inside an operator's update() that said nothing yet; never in -b"""
+    return root.name in _ui and root.name not in _said and not bpy.app.background
+
+
+def _announce(root, P, ctx, changed):
+    """before a row build: _tell when it should take more than WARN_AT seconds (_rebuild_plan)"""
+    prev = (session.state(root, P).get('tube_prev') or {}) if bpy.context.scene.hairmesh.live_preview else None
+    n, mods, sec = _rebuild_plan(P, ctx, changed, prev)
+    if sec > WARN_AT:
+        _tell(root, n, mods, sec)
+
+
+def _announce_tubes(root, P, prev):
+    """fork.47: before the surfaces of the modifiers, when no row build was announced: _tell when the ones made again should
+    take more than WARN_AT seconds. {modifier id: (what it reads, its key)} of those looked at, for tube_previews"""
+    from ..core import tube as TB
+    if _tubes_time(P, [t for t in P.tubes() if TB.bendOf(t.p) > 0]) <= WARN_AT:
+        return {}                                                   # (nothing to say, whichever they are)
+    due, read = _tubes_due(P, prev)
+    sec = _tubes_time(P, due)
+    if sec > WARN_AT:
+        _tell(root, 0, len(due), sec)
+    return read
+
+
+def _tell(root, n, mods, sec):
+    """4.2c, item 4 (the owner's request): before a rebuild estimated above WARN_AT seconds (`n` locks and, fork.47, the
+    surfaces of `mods` Bend Angle modifiers) the status bar and the 3D Views' headers say "Rebuilding N
+    locks (~X s)…" (drawn now: a draw is forced, the root held so the draw builds nothing), the cursor waits, and above
+    PROGRESS_AT it counts the locks built (the cursor's number). Only where _may_say."""
+    context = _ui[root.name]
     _said_n[0] += 1
-    msg = f'HairMesh: rebuilding {n} lock{"s" if n != 1 else ""} (~{sec:.1f} s)…'
-    rec = {'n': n, 'sec': sec, 't0': time.perf_counter(), 'progress': False, 'cursor': False, 'no': _said_n[0], 'msg': msg, 'done': 0,
+    what = _rebuild_words(n, mods)
+    msg = f'HairMesh: rebuilding {what} (~{sec:.1f} s)…'
+    rec = {'n': n, 'mods': mods, 'what': what, 'sec': sec, 't0': time.perf_counter(), 'progress': False, 'cursor': False, 'no': _said_n[0], 'msg': msg, 'done': 0,
            'next': PROGRESS_STEP, 'context': context, 'root': root.name,
            'over': {k: v for k in ('window', 'screen', 'area', 'region') if (v := getattr(context, k, None)) is not None}}
     _said[root.name] = rec
-    _say(context, msg, status=_status_bar(rec) if sec > PROGRESS_AT else None)
+    bar = _status_bar(rec) if n or not mods else _status_bar({'msg': msg, 'done': 0, 'n': mods}, 'modifiers')
+    _say(context, msg, status=bar if sec > PROGRESS_AT else None)
     _draw_now(rec)
     win = getattr(context, 'window', None)
     if win is not None:
@@ -338,6 +414,22 @@ def _draw_now(rec):
             pass
 
 
+def draw_now(context, root_name):
+    """fork.47: _draw_now for a caller with no announcement of its own (Convert, inside one long step)"""
+    _draw_now({'context': context, 'root': root_name, 'over': {k: v for k in ('window', 'screen', 'area', 'region') if (v := getattr(context, k, None)) is not None}})
+
+
+@contextmanager
+def counting(root_name, count):
+    """fork.47: in this block a row build of the root that no update() announced tells count(done, n) how many of its
+    locks are built"""
+    _counts[root_name] = count
+    try:
+        yield
+    finally:
+        _counts.pop(root_name, None)
+
+
 def _progress(root_name, done):
     """the row build's hook (RowBuild.PROGRESS): the cursor's count of the locks built, and every PROGRESS_STEP of them
     the status bar's bar drawn again"""
@@ -400,9 +492,8 @@ def _announced(root, context):
             win.cursor_modal_restore()
         except Exception:
             pass
-    n = rec['n']
     _say(context, None)
-    _say(context, f'HairMesh: {n} lock{"s" if n != 1 else ""} rebuilt in {dt:.1f} s', header=False)
+    _say(context, f'HairMesh: {rec["what"]} rebuilt in {dt:.1f} s', header=False)
     ws = getattr(getattr(context, 'workspace', None), 'name', None); no = rec['no']
 
     def clear():
@@ -759,16 +850,22 @@ def row_tables(root, P):
         ctx.LOCKS_REBUILT = set(); ctx.LOCKS_RESTORED = set(); ctx.MODEL_CHANGED = False; ctx.STALE_CURVES = set()
         last_rebuild[root.name] = (0.0, 0, 0)
         return ctx
-    if root.name in _ui and root.name not in _said:
+    if _may_say(root):
         _announce(root, P, ctx, changed if built is not None else None)
     t0 = time.perf_counter()
     if ctx is None:
         ctx = RW.RowBuild(P)
         ctx.HISTORY = st.pop('history', None) or {}                 # the tables of the states built before, for an undo (core/rowhist.py)
     ctx.SEEDS = 'keep'                                              # (a Convert with strands takes the tables of the walls from here: core/rowseed.py)
-    ctx.PROGRESS = (lambda done, _n=root.name: _progress(_n, done)) if root.name in _said else None   # (rows.py counts the locks built)
+    count = _counts.get(root.name)                                  # fork.47
+    ctx.PROGRESS = ((lambda done, _n=root.name: _progress(_n, done)) if root.name in _said   # (rows.py counts the locks built)
+                    else (lambda done, _c=ctx: count(done, _c.TO_BUILD)) if count is not None else None)
+    hooked = ctx
     with slow.part('row tables') as what:
-        ctx = RW.buildRowTables(P, changed=changed if built is not None else None, ctx=ctx)
+        try:
+            ctx = RW.buildRowTables(P, changed=changed if built is not None else None, ctx=ctx)
+        finally:
+            hooked.PROGRESS = None                                  # fork.47: (the caller's: not kept with the tables)
         what[0] = 'every lock, from scratch' if ctx.LOCKS_REBUILT is None else f'{len(ctx.LOCKS_REBUILT)} curves'
         if ctx.LOCKS_RESTORED:
             what[0] += f', {len(ctx.LOCKS_RESTORED)} curves back from the history'
@@ -1491,13 +1588,17 @@ def tube_previews(root, P):
     st = session.state(root, P)
     cache = st.setdefault('tube_prev', {})
     out = {}
+    read = _announce_tubes(root, P, cache) if _may_say(root) and root.name not in _held else {}   # fork.47
     tubes = P.tubes(); begun = time.perf_counter()
+    due = (_said.get(root.name) or {}).get('mods'); bends = 0       # fork.47: the count goes to the number announced
     for k, t in enumerate(tubes):
         bend = TB.bendOf(t.p) > 0
         if _said and k:
-            _strands(root.name, k, len(tubes), time.perf_counter() - begun)
+            _strands(root.name, min(bends, due) if due else k, due or len(tubes), time.perf_counter() - begun)
         try:
-            reads = _tube_reads(P, t); key = _stamp(reads)
+            reads, key = read.get(t.id) or (None, None)
+            if key is None:
+                reads = _tube_reads(P, t); key = _stamp(reads)
         except Exception as e:                                      # (one modifier must not take the update down)
             errorlog.record('live: the surface of a modifier')
             print(f'HairMesh live preview: the surface of {t.name!r} failed: {e!r}')
@@ -1510,6 +1611,7 @@ def tube_previews(root, P):
             c = (key, c[1], c[2])
         elif shape is not None:
             t0 = time.perf_counter() if bend else 0.0
+            bends += bend
             wrote = False
             try:
                 with slow.part('Profile modifier surface', t.name):
@@ -1525,18 +1627,21 @@ def tube_previews(root, P):
                         costs = tube_costs(P)                       # fork.40:
                         prev = costs.get(t.id)
                         costs[t.id] = dt if prev is None else 0.7 * prev + 0.3 * dt
+                        _cost['per_bend'] = 0.7 * _cost['per_bend'] + 0.3 * dt   # fork.47: for the modifiers not measured yet
                     if wrote:
+                        read = {}                                   # fork.47: (the model changed: the others are read again)
                         reads = _tube_reads(P, t); key = _stamp(reads); shape = _tube_shape(reads)   # (rebuildTube may write rRef: the key after)
             except Exception as e:                                  # (one modifier must not take the update down)
                 errorlog.record('live: the surface of a modifier')
                 print(f'HairMesh live preview: the surface of {t.name!r} failed: {e!r}')
-                data = shape = None
+                data = shape = None; read = {}
                 if bend and wrote:
                     try:
                         key = _tube_key(P, t)
                     except Exception:
                         pass
             if not bend and (wrote or shape is None):
+                read = {}
                 reads = _tube_reads(P, t); key = _stamp(reads)      # (rebuildTube may write rRef: the key after)
                 shape = _tube_shape(reads) if shape is not None else None
             c = (key, data, (shape, t.cl) if shape is not None else None)

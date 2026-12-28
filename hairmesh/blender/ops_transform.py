@@ -51,7 +51,7 @@ MODAL_KEYS = ((('LMB', 'Enter'), 'Confirm'), (('RMB', 'Esc'), 'Cancel'), (('X', 
 FOLLOW_KEY = (('Alt',), 'Follow Head')                              # (lot 4.7b item 6)
 
 AXES = (('NONE', 'None', 'No constraint: the view plane (G), the view axis (R), every axis (S)'),
-        ('X', 'X', ''), ('Y', 'Y', ''), ('Z', 'Z', ''))
+        ('X', 'X', 'The X axis'), ('Y', 'Y', 'The Y axis'), ('Z', 'Z', 'The Z axis'))
 LABEL = {'translate': 'Move', 'rotate': 'Rotate', 'scale': 'Scale'}
 UNITS = {'translate': '', 'rotate': '°', 'scale': '×'}
 KEYS = {'X', 'Y', 'Z'}

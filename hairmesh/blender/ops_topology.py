@@ -94,7 +94,7 @@ def _set_def_size(self, v):
 class HairMeshTopoDefaults(PropertyGroup):
     """The Topology tab's settings for the items Add makes (the original keeps them for the session: S.capDefaults,
     7219; S.skinDefaults, 9508; S.tipDefaults, 7269), on the Scene; and the tab shown (S.modGroupTab)."""
-    topo_tab: EnumProperty(name='Topology', items=TOPO_TABS, default='CAP')
+    topo_tab: EnumProperty(name='Topology', description='The page of the Topology tab shown', items=TOPO_TABS, default='CAP')
     cap_def_mode: EnumProperty(name='Fill', description='How the cap fills the hole: quads, a point or the fewest triangles', items=CAP_MODES, default='QUAD')
     cap_def_start: BoolProperty(name='Start (Root)', description="Close the start of every lock (the curves' first anchors)", default=True)
     cap_def_end: BoolProperty(name='End (If Open)', description='Close the end too when it is open (a pointed tip needs no cap)', default=True)
@@ -616,7 +616,7 @@ class HAIRMESH_OT_set_topo_tab(bpy.types.Operator):
     bl_label = 'Topology Tab'
     bl_options = {'INTERNAL'}
 
-    tab: EnumProperty(items=[(k, lab, tip, icon, n) for k, lab, tip, icon, n in TOPO_TABS], options={'SKIP_SAVE'})
+    tab: EnumProperty(description='The page of the Topology tab to show', items=[(k, lab, tip, icon, n) for k, lab, tip, icon, n in TOPO_TABS], options={'SKIP_SAVE'})
 
     @classmethod
     def description(cls, context, properties):

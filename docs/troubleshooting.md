@@ -118,11 +118,12 @@ faces are the same ones ([Editing after a conversion](workflow.md#editing-after-
 
 - **Convert** shows its progress in the status bar, one mesh at a time. Press **Esc** to stop it without changing
   anything.
-- The first conversion after opening a `.blend` builds internal tables first, so it takes longer than the next ones.
+- The first conversion after opening a `.blend` builds internal tables first, so it takes longer than the next ones. The
+  status bar counts the locks and strands of a long step about once a second.
 - After an edit, **Convert** rebuilds only the meshes that changed.
 - Heavy work waits until you finish: sliders rebuild when you release them, and the Density brush rebuilds the loops
-  when you release the button. Before a long rebuild, the status bar says how many locks it will rebuild and roughly
-  how long it will take.
+  when you release the button. Before a long rebuild, the status bar says how many locks it will rebuild, how many
+  modifiers with a **Bend Angle** get a new surface, and roughly how long it will take.
 - Slow actions print a line starting with **HairMesh slow** in the system console (see below). Include these lines in a
   bug report about speed.
 

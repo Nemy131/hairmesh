@@ -755,13 +755,13 @@ def _set_item_name(self, v):
 
 
 class HairMeshRow(PropertyGroup):
-    gid: IntProperty(name='Group', default=-1)
+    gid: IntProperty(name='Group', description='The group shown in this row', default=-1)
     color: FloatVectorProperty(name='Group Color', default=(0x4a / 255.0, 0x7f / 255.0, 0xd6 / 255.0), description='The color of the curves and meshes of the group. A colored group above it covers it (the row then says "Color from" that group and the swatch, locked, shows that group’s color). Right click: Clear Group Color', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, get=_row_color_get, set=_row_color_set)
 
 
 class HairMeshExtraRow(PropertyGroup):
     """a line of the list of the Extras (ops_extra.HAIRMESH_UL_extras): a list needs a collection; nothing but the id"""
-    xid: IntProperty(name='Extra', default=-1)
+    xid: IntProperty(name='Extra', description='The Extra shown in this row', default=-1)
 
 
 def sync_rows(hm, P):
@@ -802,9 +802,9 @@ class HairMeshShaderMaterial(PropertyGroup):
 
 
 class HairMeshSceneProps(PropertyGroup):
-    subtool: EnumProperty(name='Sub-tool', items=SUBTOOLS, default='SELECT', update=_leave_pencil, get_transform=_known_subtool)
-    cut_mode: EnumProperty(name='Scissors', items=CUT_MODES, default='CURVE', update=_redraw)   # (switched by hairmesh.set_cut_mode: the NURBS mode may start on the selected wall)
-    guide_mode: EnumProperty(name='Guides', items=GUIDE_MODES, default='LINE', update=_leave_pencil)   # (4.2; switched by hairmesh.set_guide_mode: leaving the Pencil drops its loop)
+    subtool: EnumProperty(name='Sub-tool', description='The active sub-tool of the HairMesh tool', items=SUBTOOLS, default='SELECT', update=_leave_pencil, get_transform=_known_subtool)
+    cut_mode: EnumProperty(name='Scissors', description='What the Scissors cut', items=CUT_MODES, default='CURVE', update=_redraw)   # (switched by hairmesh.set_cut_mode: the NURBS mode may start on the selected wall)
+    guide_mode: EnumProperty(name='Guides', description='What the Guides sub-tool makes', items=GUIDE_MODES, default='LINE', update=_leave_pencil)   # (4.2; switched by hairmesh.set_guide_mode: leaving the Pencil drops its loop)
     # ours (the Draw page of the D): how the anchors the Draw sub-tool places are born (ops_draw.born)
     draw_anchors: EnumProperty(name='New Anchors', description='Set how the anchors placed by the Draw sub-tool are born', items=(
         ('SMOOTH', 'Smooth', 'The curve runs round through them (Smoothness 1)', 0), ('SHARP', 'Sharp', 'The curve makes a corner at them (Smoothness 0)', 1)), default='SMOOTH')
@@ -837,7 +837,7 @@ class HairMeshSceneProps(PropertyGroup):
     item_name: StringProperty(name='Name', description='The name of the selected item (the last one selected: a group, a curve, a wall...): type here to rename it', get=_get_item_name, set=_set_item_name)
     live_preview: BoolProperty(name='Live Preview', description='Show the walls between the curves as meshes (one "<group> live" object per group), rebuilt after every edit', default=True, update=_toggle_live)
     live_shader_source: bpy.props.PointerProperty(name='Shader From', description='Pick a mesh in this scene to copy its node material and Geometry Nodes modifiers', type=bpy.types.Object, poll=live_shader.source_poll)
-    live_shader: BoolProperty(name='Live Shader', default=False, options=set())   # changed only by the operators
+    live_shader: BoolProperty(name='Live Shader', description='The live meshes show the preview material (the Live Shader buttons change it)', default=False, options=set())   # changed only by the operators
     live_shader_template: bpy.props.PointerProperty(type=bpy.types.Object, options={'HIDDEN'})
     live_shader_color_source: bpy.props.PointerProperty(type=bpy.types.Object, options={'HIDDEN'})
     live_shader_mats: CollectionProperty(type=HairMeshShaderMaterial, options={'HIDDEN'})
@@ -850,14 +850,14 @@ class HairMeshSceneProps(PropertyGroup):
     gizmo_mode: EnumProperty(name='Gizmo', description='The gizmo on the selected anchors (Select sub-tool)', items=(
         ('NONE', 'Off', 'No gizmo on the selected anchors'), ('TRANSLATE', 'Move', 'Arrows: move the selected anchors'),
         ('ROTATE', 'Rotate', 'Rings: turn the selected anchors about their median point'), ('SCALE', 'Scale', 'Boxes: scale the selected anchors about their median point')), default='NONE', update=_redraw)
-    anchor_space: EnumProperty(name='Position Space', items=(
+    anchor_space: EnumProperty(name='Position Space', description='Set the space the position fields use', items=(
         ('WORLD', 'World', 'Blender world coordinates'), ('LOCAL', 'Root Local', 'Coordinates relative to the HairMesh root, independent of the curve gizmo')),
         default='WORLD', update=_redraw)
-    anchor_align_mode: EnumProperty(name='Align To', items=anchorcoords.ALIGN_MODES, default='LAST', update=_redraw)
+    anchor_align_mode: EnumProperty(name='Align To', description='Set what the selected anchors line up with', items=anchorcoords.ALIGN_MODES, default='LAST', update=_redraw)
     anchor_x: _anchor_coordinate(0)
     anchor_y: _anchor_coordinate(1)
     anchor_z: _anchor_coordinate(2)
-    gizmo_space: EnumProperty(name='Gizmo Axes', items=(('WORLD', 'World', 'The axes of the world'), ('LOCAL', 'Local', "The axes of the last anchor's curve and its groups")), default='WORLD', update=_redraw)
+    gizmo_space: EnumProperty(name='Gizmo Axes', description='Set the axes the gizmo works along', items=(('WORLD', 'World', 'The axes of the world'), ('LOCAL', 'Local', "The axes of the last anchor's curve and its groups")), default='WORLD', update=_redraw)
     gizmo_lock_x: BoolProperty(name='Lock X', description='The gizmo never moves the anchors along X (its X handles hide)', default=False, update=_redraw)
     gizmo_lock_y: BoolProperty(name='Lock Y', description='The gizmo never moves the anchors along Y (its Y handles hide)', default=False, update=_redraw)
     gizmo_lock_z: BoolProperty(name='Lock Z', description='The gizmo never moves the anchors along Z (its Z handles hide)', default=False, update=_redraw)

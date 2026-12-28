@@ -44,7 +44,7 @@ class HAIRMESH_OT_junction_preview(bpy.types.Operator):
     bl_label = 'Junction Preview'
     bl_options = {'UNDO'}
 
-    anchor: IntProperty(name='Anchor', default=-1, options={'SKIP_SAVE'})
+    anchor: IntProperty(name='Anchor', description='The shared anchor of the junction (-1: the last selected one)', default=-1, options={'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):

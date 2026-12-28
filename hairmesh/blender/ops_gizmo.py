@@ -732,11 +732,11 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
     se = None                                                       # fork.36: strand offsets only
 
-    mode: EnumProperty(name='Mode', items=MODES[1:], default='TRANSLATE', options={'SKIP_SAVE'})
+    mode: EnumProperty(name='Mode', description='What the gizmo does', items=MODES[1:], default='TRANSLATE', options={'SKIP_SAVE'})
     axis: EnumProperty(name='Axis', description='The handle: an axis of the gizmo (by the Blender axis it shows as), the view, or (non-modal) a vector of the model',
-                       items=(('X', 'X', ''), ('Y', 'Y', ''), ('Z', 'Z', ''), ('VIEW', 'View', 'The view plane / ring / uniform scale'), ('VECTOR', 'Vector', 'Non-modal: axis_vector (model space)')), default='X', options={'SKIP_SAVE'})
+                       items=(('X', 'X', 'The X axis'), ('Y', 'Y', 'The Y axis'), ('Z', 'Z', 'The Z axis'), ('VIEW', 'View', 'The view plane / ring / uniform scale'), ('VECTOR', 'Vector', 'Non-modal: axis_vector (model space)')), default='X', options={'SKIP_SAVE'})
     # the non-modal form (tests, the stress test): the proxy's change, in the MODEL's space (the original's axes, Y up)
-    space: EnumProperty(name='Axes', items=SPACES, default='WORLD', options={'SKIP_SAVE'})
+    space: EnumProperty(name='Axes', description='The axes the gizmo works along', items=SPACES, default='WORLD', options={'SKIP_SAVE'})
     delta: FloatVectorProperty(name='Delta', description='Move: the proxy moved by this (model space)', size=3, default=(0.0, 0.0, 0.0), options={'SKIP_SAVE'})
     handles_follow: BoolProperty(name='Handles Follow', description=FOLLOW_DESCRIPTION, default=True, options={'SKIP_SAVE'})
     angle: FloatProperty(name='Angle', description='Rotate: radians about the axis', default=0.0, options={'SKIP_SAVE'})
@@ -1310,7 +1310,7 @@ class HAIRMESH_OT_gizmo_lock(bpy.types.Operator):
     bl_label = 'HairMesh Gizmo: Lock Axis'
     bl_options = {'REGISTER'}
 
-    axis: EnumProperty(name='Axis', items=(('X', 'X', ''), ('Y', 'Y', ''), ('Z', 'Z', '')), default='X')
+    axis: EnumProperty(name='Axis', description='The axis to lock or unlock', items=(('X', 'X', 'Along the X axis'), ('Y', 'Y', 'Along the Y axis'), ('Z', 'Z', 'Along the Z axis')), default='X')
 
     @classmethod
     def poll(cls, context):

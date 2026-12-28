@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0+fork.47 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.46 and were checked only in Blender 5.3.0.
+
+- **The waiting time counts the Bend Angle surfaces.** Before a long rebuild the status bar gives the time for the locks and
+  for the surfaces of the modifiers with a **Bend Angle**: "rebuilding 40 locks and the surface of 12 modifiers (~1.0 s)".
+  Before, it counted the locks alone. It also says so when only surfaces are made again.
+- **The first Convert says how far it is.** The first step of **Convert**, the longest after opening a file, showed one
+  text until it was over. Now the status bar counts its locks and strands about once a second.
+- **Tooltips.** Every setting that can be shown has one now (58 more), and so do the choices that had none.
+- The meshes and the project's data are the same as in fork.46.
+
 ## 1.2.0+fork.46 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.45 and were checked only in Blender 5.3.0.
