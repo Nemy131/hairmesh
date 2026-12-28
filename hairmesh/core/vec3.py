@@ -9,8 +9,8 @@ docs/js-para-python.md, "three.js"). Method names are the original ones on purpo
 """
 import math
 
-from math import acos as _acos
-from .js import clamp, js_or
+from math import acos as _acos, sqrt as _sqrt
+from .js import clamp
 
 
 class Vec3:
@@ -20,6 +20,10 @@ class Vec3:
         self.x = x
         self.y = y
         self.z = z
+
+    def __deepcopy__(self, memo):
+        # three numbers: nothing under them to copy (deepcopy itself keeps the memo, so a shared vector stays shared)
+        return Vec3(self.x, self.y, self.z)
 
     # ---- construction / copying ----
     def set(self, x, y, z):
@@ -103,8 +107,12 @@ class Vec3:
         return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
 
     def normalize(self):
-        # three.js: this.divideScalar(this.length() || 1)
-        return self.divideScalar(js_or(self.length(), 1))
+        # three.js: this.divideScalar(this.length() || 1)  (length, js_or and divideScalar written out)
+        x = self.x; y = self.y; z = self.z
+        l = _sqrt(x * x + y * y + z * z)
+        inv = 1 / l if l and l == l else 1.0
+        self.x = x * inv; self.y = y * inv; self.z = z * inv
+        return self
 
     def setLength(self, length):
         return self.normalize().multiplyScalar(length)
@@ -114,7 +122,8 @@ class Vec3:
         return dx * dx + dy * dy + dz * dz
 
     def distanceTo(self, v):
-        return math.sqrt(self.distanceToSquared(v))
+        dx = self.x - v.x; dy = self.y - v.y; dz = self.z - v.z     # (distanceToSquared, written out)
+        return _sqrt(dx * dx + dy * dy + dz * dz)
 
     def angleTo(self, v):
         denominator = math.sqrt(self.lengthSq() * v.lengthSq())

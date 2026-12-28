@@ -113,6 +113,8 @@ def truthy(x):
 
 def js_or(x, default):
     """`x || default` (NaN counts as false, unlike Python's `or`)."""
+    if x.__class__ is float:                                        # (truthy, inlined for a number: most calls)
+        return x if x == x and x != 0 else default
     return x if truthy(x) else default
 
 

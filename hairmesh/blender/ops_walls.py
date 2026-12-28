@@ -659,7 +659,7 @@ class HAIRMESH_OT_save_wall_preset(bpy.types.Operator):
     bl_label = 'Save Wall Preset'
     bl_options = {'UNDO'}
 
-    name: StringProperty(name='Name', options={'SKIP_SAVE'})
+    name: StringProperty(name='Name', description='The name the preset is listed under', options={'SKIP_SAVE'})
     overwrite: BoolProperty(name='Overwrite Existing', description='Replace the preset with this exact name',
                              default=False, options={'SKIP_SAVE'})
 

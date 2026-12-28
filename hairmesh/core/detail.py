@@ -10,26 +10,19 @@ doesn't skew them. A simple tube is built as before. Called by buildRowTables (r
 import math
 from math import hypot
 
+import numpy as np
+
 from .geom import atF, atF3, polyLen
 from .js import INF, NAN, clamp, js_max, js_or, js_pow, js_round, truthy
 from .vec3 import V3
 
 DETAIL_DENS = 0.15                                                  # (2785) the loops get up to this much denser in a detailed stretch (spineRows)
 
-# Speed (lot 1.2, F2), without changing a bit: the first port, line for line as the original, is kept in
-# tests/helpers/detailref.py and tests/test_detail_speed.py judges these against it (the example's every call, drawn
-# locks with NaN and signed zeros), every float by its bits and its type. What changed:
-#  - js_max / js_min of two or three values written out: `if v != v or m != m: m = NAN elif v > m: m = v` is
-#    js_max(m, v) exactly — NaN on either side gives NaN (the NAN js_max returns), else Python's max((m, v)), which keeps
-#    the first of two equal values (so the int 0 a loop starts from stays an int 0, and +0 / -0 keep js_max's choice);
-#    clamp and the smoothstep of the zones the same way (clamp's NaN test first, then its two comparisons);
-#  - the running maximum over a window (`m = 0; for j: m = js_max(m, raw[j])`) as max() of the slice: max() returns
-#    the first occurrence of the largest value, as the scan with a strict `>` does, and the 0 the scan starts from
-#    stays only when nothing is > 0: `mx if mx > 0 else 0`. Only for a row without NaN (max() over a NaN depends on
-#    where it is): a row with one takes the literal scan;
-#  - the crossing of each curve with the cross-section plane searched outward from i (see _crossing);
-#  - the per-edge length of the hull hoisted out of the per-point loop (the same
-#    expression on the same inputs); scalar forms of the Vector3 chains (the same operations, in the same order).
+# Speed, without changing a bit (tests/test_speed_exact.py judges it against an earlier version, NaN and signed zeros too):
+#  - everything along the spine is a numpy array, one operation of the original after the other (_lockDetail); hypot, the
+#    square and the hull stay Python's own, whose last bit numpy's may not share;
+#  - the hull is scanned only where the cross-section is not plainly a convex ring (_convexRings);
+#  - the crossing of each curve with the cross-section plane is searched outward from i (_crossing).
 
 
 def _crossing(Px, Py, Pz, i, j0, j1, ox, oy, oz, nx, ny, nz):
@@ -64,15 +57,34 @@ def _crossing(Px, Py, Pz, i, j0, j1, ox, oy, oz, nx, ny, nz):
 
 
 def _avg(n, w, val):
-    """lockDetail's avg (2792): moving average over ±w by prefix sums (the window shrinks at the ends: they stay put)"""
-    S = [0.0] * (n + 1)
-    for j in range(n):
-        S[j + 1] = S[j] + val[j]
-    out = []
-    for i in range(n):
-        r = min(w, i, n - 1 - i)
-        out.append((S[i + r + 1] - S[i - r]) / (2 * r + 1))
-    return out
+    """lockDetail's avg (2792): moving average over ±w by prefix sums (the window shrinks at the ends: they stay put).
+    val and the result: numpy arrays (cumsum adds one after the other, as the loop did: the same doubles)"""
+    S = np.cumsum(np.concatenate(([0.0], val))); i = np.arange(n)
+    r = np.minimum(np.minimum(w, i), n - 1 - i)
+    return (S[i + r + 1] - S[i - r]) / (2 * r + 1)
+
+
+def _hypot(x, y):
+    """math.hypot per element (np.hypot rounds some values otherwise)"""
+    return np.array(list(map(hypot, x.tolist(), y.tolist())))
+
+
+def _convexRings(X, Y):
+    """Per spine point, whether the C points (X[c][i], Y[c][i]) are surely the corners of a strictly convex ring: every one on
+    the hull, so (b) of lockDetail has nothing to do there. The ring's order is guessed at one spine point (any order will
+    do: a wrong one only fails the test). A ring whose every three neighbours turn the same way, once round (its edges
+    change side in x twice), is convex, and no three of its corners span less than the least three neighbours do; when
+    that is far over the rounding of _cr, the hull's scan reads every turn right and keeps every point. False where in
+    doubt (a zero, a NaN, a thin or folded ring): there the scan itself decides."""
+    m = X.shape[1] // 2
+    o = np.argsort(np.arctan2(Y[:, m] - Y[:, m].mean(), X[:, m] - X[:, m].mean()), kind='stable')
+    x = X[o]; y = Y[o]
+    dx = np.roll(x, -1, 0) - x; dy = np.roll(y, -1, 0) - y
+    turn = dx * np.roll(dy, -1, 0) - dy * np.roll(dx, -1, 0)
+    big = np.maximum(np.abs(x).max(0), np.abs(y).max(0)); lim = 1e-9 * big * big
+    side = dx > 0
+    return (((turn > lim).all(0) | (turn < -lim).all(0)) & (dx != 0).all(0) & ((side != np.roll(side, -1, 0)).sum(0) == 2)
+            & (big > 1e-100) & (big < 1e100))
 
 
 def _cr(o, a, b):
@@ -92,93 +104,91 @@ def lockDetail(L):
     C = len(L.Ps); N = len(L.sp)
     if C < 3 or N < 8 or not (L.rad > 0):
         return None
+    with np.errstate(all='ignore'):                                 # (a NaN or an infinity goes through as in the scalar form)
+        return _lockDetail(L, C, N)
+
+
+def _lockDetail(L, C, N):
+    # (numpy arrays along the spine, one operation of the original after the other: the same doubles. np.minimum and
+    # np.maximum hand a NaN on, as Math.min / Math.max; the sums over the curves are added curve by curve)
     sp = L.sp; rad = L.rad
     unit = js_or(polyLen(sp), 1e-9) / (N - 1)
     wS = clamp(js_round(1.5 * rad / unit), 2, math.floor(N / 6)); wH = clamp(js_round(2 * rad / unit), 3, math.floor(N / 4))
-    sx = _avg(N, wS, [p.x for p in sp]); sy = _avg(N, wS, [p.y for p in sp]); sz = _avg(N, wS, [p.z for p in sp])
-    sps = [V3(sx[i], sy[i], sz[i]) for i in range(N)]
-    t = []
-    for i in range(N):
-        v = sps[min(i + 1, N - 1)].clone().sub(sps[max(i - 1, 0)])
-        t.append(v.normalize() if v.lengthSq() > 1e-16 else None)
-    for i in range(N):
-        if t[i] is None:
-            t[i] = (t[i - 1] if i else (next((x for x in t if x is not None), None) or V3(0, 1, 0))).clone()
-    # the frame: u carried along (projected onto each cross-section plane), v = t × u
-    u = []; v = []
-    u0 = V3(0, 1, 0)
-    if abs(u0.dot(t[0])) > 0.9:
-        u0.set(1, 0, 0)
-    for i in range(N):
-        p = (u[i - 1] if i else u0).clone()
-        p.addScaledVector(t[i], -p.dot(t[i]))
-        if p.lengthSq() < 1e-12:
-            p.copy(u[i - 1] if i else u0)
-        u.append(p.normalize()); v.append(V3().crossVectors(t[i], p).normalize())
-    # cross-section points, in the frame
-    win = math.ceil(N * 0.15); X = []
-    para = L.para
-    spx = [o.x for o in sps]; spy = [o.y for o in sps]; spz = [o.z for o in sps]
-    fr = [(t[i].x, t[i].y, t[i].z, u[i].x, u[i].y, u[i].z, v[i].x, v[i].y, v[i].z) for i in range(N)]
-    for P in L.Ps:
-        out = []; Px = Py = Pz = None
-        if not para:
-            Px = [q.x for q in P]; Py = [q.y for q in P]; Pz = [q.z for q in P]
+    Sx, Sy, Sz = (_avg(N, wS, q) for q in np.array([(p.x, p.y, p.z) for p in sp], dtype=float).T)
+    i1 = np.minimum(np.arange(N) + 1, N - 1); i0 = np.maximum(np.arange(N) - 1, 0)
+    tx = Sx[i1] - Sx[i0]; ty = Sy[i1] - Sy[i0]; tz = Sz[i1] - Sz[i0]
+    l2 = tx * tx + ty * ty + tz * tz; ok = l2 > 1e-16; inv = 1 / np.where(ok, np.sqrt(l2), 1.0)
+    t = list(zip((tx * inv).tolist(), (ty * inv).tolist(), (tz * inv).tolist()))
+    if not ok.all():                                                # no direction there: the one before it (at the start, the first there is)
+        t = [q if o else None for q, o in zip(t, ok.tolist())]
         for i in range(N):
-            ox = spx[i]; oy = spy[i]; oz = spz[i]; nx, ny, nz, ux, uy, uz, vx, vy, vz = fr[i]
-            if para:
-                q = P[i]; qx = q.x; qy = q.y; qz = q.z
-            else:
-                bf = _crossing(Px, Py, Pz, i, max(0, i - win), min(N - 2, i + win), ox, oy, oz, nx, ny, nz)
-                if bf >= 0:
-                    qx, qy, qz = atF3(P, bf)
-                else:
-                    q = P[i]; qx = q.x; qy = q.y; qz = q.z
-            ex = qx - ox; ey = qy - oy; ez = qz - oz                # q.clone().sub(sps[i]), then .dot(u[i]) / .dot(v[i])
-            out.append((ex * ux + ey * uy + ez * uz, ex * vx + ey * vy + ez * vz))
-        X.append(out)
-    XT = list(zip(*X))                                              # XT[i][c] = X[c][i]
+            if t[i] is None:
+                t[i] = t[i - 1] if i else (next((x for x in t if x is not None), None) or (0, 1, 0))
+    # the frame: u carried along (projected onto each cross-section plane), v = t × u
+    u = []; v = []; sqrt = math.sqrt
+    px, py, pz = (1, 0, 0) if abs(0 * t[0][0] + 1 * t[0][1] + 0 * t[0][2]) > 0.9 else (0, 1, 0)
+    for nx, ny, nz in t:
+        k = -(px * nx + py * ny + pz * nz)
+        qx = px + nx * k; qy = py + ny * k; qz = pz + nz * k
+        if qx * qx + qy * qy + qz * qz < 1e-12:
+            qx = px; qy = py; qz = pz
+        k = sqrt(qx * qx + qy * qy + qz * qz); k = 1 / k if k and k == k else 1.0
+        px = qx * k; py = qy * k; pz = qz * k
+        u.append((px, py, pz))
+        qx = ny * pz - nz * py; qy = nz * px - nx * pz; qz = nx * py - ny * px
+        k = sqrt(qx * qx + qy * qy + qz * qz); k = 1 / k if k and k == k else 1.0
+        v.append((qx * k, qy * k, qz * k))
+    # cross-section points, in the frame
+    win = math.ceil(N * 0.15)
+    para = L.para
+    spx = Sx.tolist(); spy = Sy.tolist(); spz = Sz.tolist()
+    ux, uy, uz = np.array(u, dtype=float).T; vx, vy, vz = np.array(v, dtype=float).T
+    X = []; Y = []                                                  # (per curve, along the spine)
+    for P in L.Ps:
+        if para:
+            out = [(q.x, q.y, q.z) for q in P]
+        else:
+            out = []
+            Px = [q.x for q in P]; Py = [q.y for q in P]; Pz = [q.z for q in P]
+            for i in range(N):
+                bf = _crossing(Px, Py, Pz, i, max(0, i - win), min(N - 2, i + win), spx[i], spy[i], spz[i], *t[i])
+                out.append(atF3(P, bf) if bf >= 0 else (Px[i], Py[i], Pz[i]))
+        qx, qy, qz = np.array(out[:N], dtype=float).T
+        ex = qx - Sx; ey = qy - Sy; ez = qz - Sz                    # q.clone().sub(sps[i]), then .dot(u[i]) / .dot(v[i])
+        X.append(ex * ux + ey * uy + ez * uz); Y.append(ex * vx + ey * vy + ez * vz)
+    X = np.array(X); Y = np.array(Y)
     # ring radius (mean); where the tube is thin (a pointed tip) the shape counts less
-    Rm = []; fade = []
-    for i in range(N):
-        m = 0
-        for p in XT[i]:
-            m += hypot(p[0], p[1])
-        m /= C; Rm.append(js_max(m, 1e-9)); fade.append(clamp(m / (0.4 * rad), 0, 1))
-    Rr = [js_max(r, 0.3 * rad) for r in Rm]
+    m = np.zeros(N)
+    for c in range(C):
+        m = m + _hypot(X[c], Y[c])
+    m = m / C; Rm = np.maximum(m, 1e-9); fade = np.maximum(np.minimum(m / (0.4 * rad), 1.0), 0.0)
+    Rr = np.maximum(Rm, 0.3 * rad)
     # (a) high-pass of the cross-section's SHAPE (scaled by the ring radius): the ring against its smoothed course, less
     # what moves the whole ring alike — the best affine fit (a bend: the smoothed spine cuts its corner; a tube narrowing
     # to its tip, a flat lock widening, a twist). What is left moves single curves: a dent, a bump, a curve forking off.
-    nX = [[(p[0] / Rm[i], p[1] / Rm[i]) for i, p in enumerate(x)] for x in X]
-    sm = []
-    for x in nX:
-        ax = _avg(N, wH, [p[0] for p in x]); ay = _avg(N, wH, [p[1] for p in x])
-        sm.append([(ax[i], ay[i]) for i in range(N)])
-    smT = list(zip(*sm)); nXT = list(zip(*nX))                      # [i][c]: the sums below run over c in order, as before
-    dev = [[0] * N for _ in range(C)]
-    for i in range(N):
-        Si = smT[i]; Bi = nXT[i]
-        ax = 0; ay = 0; bx = 0; by = 0
-        for c in range(C):
-            sa = Si[c]; sb = Bi[c]
-            ax += sa[0]; ay += sa[1]; bx += sb[0]; by += sb[1]
-        ax /= C; ay /= C; bx /= C; by /= C
-        saa = 0; sab = 0; sbb = 0; pxa = 0; pxb = 0; pya = 0; pyb = 0   # Σ a'a'ᵀ and Σ b'a'ᵀ
-        for c in range(C):
-            sa = Si[c]; sb = Bi[c]
-            a0 = sa[0] - ax; a1 = sa[1] - ay; b0 = sb[0] - bx; b1 = sb[1] - by
-            saa += a0 * a0; sab += a0 * a1; sbb += a1 * a1; pxa += b0 * a0; pxb += b0 * a1; pya += b1 * a0; pyb += b1 * a1
-        eps = 1e-6 * (saa + sbb + 1e-12); saa += eps; sbb += eps     # (a flat ring: collinear points)
-        det2 = saa * sbb - sab * sab; i00 = sbb / det2; i01 = -sab / det2; i11 = saa / det2
-        m00 = pxa * i00 + pxb * i01; m01 = pxa * i01 + pxb * i11; m10 = pya * i00 + pyb * i01; m11 = pya * i01 + pyb * i11
-        fi = fade[i]
-        for c in range(C):
-            sa = Si[c]; sb = Bi[c]
-            a0 = sa[0] - ax; a1 = sa[1] - ay
-            dev[c][i] = hypot(sb[0] - bx - (m00 * a0 + m01 * a1), sb[1] - by - (m10 * a0 + m11 * a1)) * fi
+    Bx = X / Rm; By = Y / Rm
+    Ax = [_avg(N, wH, q) for q in Bx]; Ay = [_avg(N, wH, q) for q in By]
+    ax = 0; ay = 0; bx = 0; by = 0
+    for c in range(C):
+        ax = ax + Ax[c]; ay = ay + Ay[c]; bx = bx + Bx[c]; by = by + By[c]
+    ax = ax / C; ay = ay / C; bx = bx / C; by = by / C
+    saa = 0; sab = 0; sbb = 0; pxa = 0; pxb = 0; pya = 0; pyb = 0       # Σ a'a'ᵀ and Σ b'a'ᵀ
+    for c in range(C):
+        a0 = Ax[c] - ax; a1 = Ay[c] - ay; b0 = Bx[c] - bx; b1 = By[c] - by
+        saa = saa + a0 * a0; sab = sab + a0 * a1; sbb = sbb + a1 * a1
+        pxa = pxa + b0 * a0; pxb = pxb + b0 * a1; pya = pya + b1 * a0; pyb = pyb + b1 * a1
+    eps = 1e-6 * (saa + sbb + 1e-12); saa = saa + eps; sbb = sbb + eps   # (a flat ring: collinear points)
+    det2 = saa * sbb - sab * sab; i00 = sbb / det2; i01 = -sab / det2; i11 = saa / det2
+    m00 = pxa * i00 + pxb * i01; m01 = pxa * i01 + pxb * i11; m10 = pya * i00 + pyb * i01; m11 = pya * i01 + pyb * i11
+    dev = []
+    for c in range(C):
+        a0 = Ax[c] - ax; a1 = Ay[c] - ay
+        dev.append(_hypot(Bx[c] - bx - (m00 * a0 + m01 * a1), By[c] - by - (m10 * a0 + m11 * a1)) * fade)
     # (b) depth inside the hull of the cross-section, minus the curve's usual depth (20th percentile along the lock)
     conc: list[list[float]] = [[0] * N for _ in range(C)]
-    for i in range(N):
+    rows = np.flatnonzero(~_convexRings(X, Y)).tolist()             # (elsewhere every point is on the hull)
+    XT = list(zip(*(list(zip(x, y)) for x, y in zip(X.tolist(), Y.tolist())))) if rows else ()   # XT[i][c]: the point of curve c
+    for i in rows:
         pts = sorted(((p[0], p[1], ci) for ci, p in enumerate(XT[i])), key=_xy)   # (a.x - b.x || a.y - b.y; both sorts are stable)
         lo = []; hi = []
         for p in pts:
@@ -200,7 +210,7 @@ def lockDetail(L):
         for e in range(nH):
             a = H[e]; b = H[(e + 1) % nH]; ex = b[0] - a[0]; ey = b[1] - a[1]; h = hypot(ex, ey)
             edges.append((a[0], a[1], ex, ey, h if h != 0 and h == h else 1e-12))   # js_or(hypot(...), 1e-12)
-        rr = Rr[i]
+        rr = float(Rr[i])
         for p in pts:
             if p[2] in on:
                 continue
@@ -214,122 +224,80 @@ def lockDetail(L):
             conc[p[2]][i] = m / rr
     concEx = []
     for c in conc:
+        if not any(c):                                              # (nothing inside all along; a NaN counts as something)
+            concEx.append(np.zeros(N)); continue
         q = sorted(c)[math.floor(0.2 * (N - 1))]
         row = []
         for x in c:
             y = x - q
             row.append(NAN if y != y else y if y > 0 else 0)        # js_max(0, x - q)
-        concEx.append(row)
+        concEx.append(np.array(row, dtype=float))
     # (c) X / Y forks inside the lock: curves running together over a stretch (one point of the cross-section) and
     # parting — a cut across a wall (a V on it), a strand forking off. The extra curves go (`extra`): while some curve
     # still runs together with another one left, the one doing so over most of its length is dropped (on a tie, one with
     # anchors put in later — no section number); what's left is the simple tube. An extra curve is detail where it runs
     # on its own (the diagonal); where it lies on a curve of the tube it is that curve. (Only where the tube is thick: at
     # a pointed tip every curve meets.)
-    extra = set(); dT = [[0] * N for _ in range(C)]
-    tolC = 0.04; with_ = [[0] * C for _ in range(C)]; co = bytearray(N * C * C)   # co[(i·C + a)·C + b]: a and b share the point at spine point i
-    thick = 0
-    for i in range(N):
-        if fade[i] < 1:
-            continue
-        thick += 1; t2 = js_pow(tolC * Rr[i], 2); Xi = XT[i]
-        for a in range(C):
-            pa0, pa1 = Xi[a]
-            for b in range(a + 1, C):
-                pb = Xi[b]; dx = pa0 - pb[0]; dy = pa1 - pb[1]
-                if dx * dx + dy * dy < t2:
-                    co[(i * C + a) * C + b] = co[(i * C + b) * C + a] = 1; with_[a][b] += 1; with_[b][a] += 1
-    minRun = max(3, math.ceil(0.05 * thick)); noSec = [sum(1 for a in c.anchors if a.sec is None) for c in L.cs]
+    extra = set(); dT = [np.zeros(N) for _ in range(C)]
+    tolC = 0.04; with_ = [[0] * C for _ in range(C)]; co = {}         # co[a, b]: a and b share the point, at every spine point
+    thick = ~(fade < 1); t2 = np.array([js_pow(x, 2) for x in (tolC * Rr).tolist()])
+    for a in range(C):
+        for b in range(a + 1, C):
+            dx = X[a] - X[b]; dy = Y[a] - Y[b]
+            co[a, b] = co[b, a] = near = thick & (dx * dx + dy * dy < t2)
+            with_[a][b] = with_[b][a] = int(near.sum())
+    minRun = max(3, math.ceil(0.05 * int(thick.sum())))
 
-    def onAny(a, i):
-        o = (i * C + a) * C
+    def onAny(a):
+        on = np.zeros(N, dtype=bool)
         for b in range(C):
-            if b != a and co[o + b] and b not in extra:
-                return True
-        return False
+            if b != a and b not in extra:
+                on |= co[a, b]
+        return on
     while True:
         live = [c for c in range(C) if c not in extra]
         cand = [a for a in live if any(b != a and with_[a][b] >= minRun for b in live)]
         if not cand or len(live) <= 3:
             break
         # (the share of the curve lying on ANY other: a curve two cut curves start from runs with both, but only before the fork)
-        share = {a: sum(1 for i in range(N) if onAny(a, i)) for a in cand}
+        noSec = [sum(1 for a in c.anchors if a.sec is None) for c in L.cs]
+        share = {a: int(onAny(a).sum()) for a in cand}
         cand.sort(key=lambda a: (-share[a], -noSec[a], -a))         # share.get(b) - share.get(a) || noSec[b] - noSec[a] || b - a
         extra.add(cand[0])
     for e in extra:
-        for i in range(N):
-            if fade[i] >= 1 and not onAny(e, i):
-                dT[e][i] = 1
+        dT[e][(fade >= 1) & ~onAny(e)] = 1
     r2 = math.ceil(wH / 2)
-    d = []; nanD = False
+    d = []
     ba1 = 0.3 - 0.15; ba2 = 0.2 - 0.08                               # (_sstep's b - a, the same value on every call)
     for ci in range(C):
         # (hand-drawn curves wobble by up to ~0.15 of the radius — no detail)
         # raw[i] = js_max(sstep(dev, 0.15, 0.3), sstep(concEx, 0.08, 0.2), dT), sstep(x, a, b) = t * t * (3 - 2 * t)
-        # with t = clamp((x - a) / (b - a), 0, 1): a NaN argument of the clamp makes it NaN and js_max then NaN; dT is 0 or 1
-        dv = dev[ci]; ce = concEx[ci]; dt = dT[ci]; raw = []; nan = False
-        for i in range(N):
-            x1 = (dv[i] - 0.15) / ba1; x2 = (ce[i] - 0.08) / ba2
-            if x1 != x1 or x2 != x2:
-                raw.append(NAN); nan = True; continue
-            x1 = x1 if x1 < 1 else 1; x1 = x1 if x1 > 0 else 0       # clamp(x, 0, 1)
-            x2 = x2 if x2 < 1 else 1; x2 = x2 if x2 > 0 else 0
-            m = x1 * x1 * (3 - 2 * x1); y = x2 * x2 * (3 - 2 * x2); z = dt[i]
-            if y > m:
-                m = y
-            if z > m:
-                m = z
-            raw.append(m)
-        row = []
-        if not nan:                                                 # max() of the window (see the top of the module)
-            for i in range(N):
-                mx = max(raw[max(0, i - r2):min(N - 1, i + r2) + 1])
-                row.append(mx if mx > 0 else 0)
-        else:
-            nanD = True
-            for i in range(N):
-                m = 0
-                for j in range(max(0, i - r2), min(N - 1, i + r2) + 1):
-                    m = js_max(m, raw[j])
-                row.append(m)
-        d.append(row)
-    w0 = []
-    if not nanD:
-        for col in zip(*d):
-            mx = max(col)
-            w0.append(mx if mx > 0 else 0)
-    else:
-        for i in range(N):
-            m = 0
-            for x in d:
-                m = js_max(m, x[i])
-            w0.append(m)
-    if js_max(*w0) < 0.05:
+        # with t = clamp((x - a) / (b - a), 0, 1); then the most in the window of ±r2
+        x1 = _unit((dev[ci] - 0.15) / ba1); x2 = _unit((concEx[ci] - 0.08) / ba2)
+        raw = np.maximum(np.maximum(x1 * x1 * (3 - 2 * x1), x2 * x2 * (3 - 2 * x2)), dT[ci])
+        if raw.any():                                               # (a NaN counts)
+            pad = np.zeros(r2)
+            raw = np.lib.stride_tricks.sliding_window_view(np.concatenate((pad, raw, pad)), 2 * r2 + 1).max(axis=1)
+        d.append(raw)
+    w0 = d[0]
+    for x in d[1:]:
+        w0 = np.maximum(w0, x)
+    if w0.max() < 0.05:                                             # (a NaN: not under it)
         return None
     w = _avg(N, r2, w0)
-    s0 = []
-    for di, vi, ei, ti in zip(zip(*d), zip(*dev), zip(*concEx), zip(*dT)):
-        m = 0
-        for ci in range(C):
-            # m = js_max(m, d * clamp(js_max((dev - 0.15) / 0.35, (concEx - 0.08) / 0.3, dT), 0, 1))
-            e = (vi[ci] - 0.15) / 0.35; y = (ei[ci] - 0.08) / 0.3
-            if e != e or y != y:
-                e = NAN
-            else:
-                if y > e:
-                    e = y
-                z = ti[ci]
-                if z > e:
-                    e = z
-                e = e if e < 1 else 1; e = e if e > 0 else 0
-            x = di[ci] * e
-            if x != x or m != m:
-                m = NAN
-            elif x > m:
-                m = x
-        s0.append(m)
-    s = [x * (1 if w[i] > 0.01 else 0) for i, x in enumerate(_avg(N, r2, s0))]
-    return {'d': d, 'w': w, 's': s, 'sps': sps, 't': t, 'extra': extra, 'dev': dev, 'concEx': concEx}
+    s0 = np.zeros(N)
+    for ci in range(C):
+        # js_max(s0, d * clamp(js_max((dev - 0.15) / 0.35, (concEx - 0.08) / 0.3, dT), 0, 1))
+        s0 = np.maximum(s0, d[ci] * _unit(np.maximum(np.maximum((dev[ci] - 0.15) / 0.35, (concEx[ci] - 0.08) / 0.3), dT[ci])))
+    s = _avg(N, r2, s0) * np.where(w > 0.01, 1.0, 0.0)
+    lists = lambda rows: [x.tolist() for x in rows]
+    return {'d': lists(d), 'w': w.tolist(), 's': s.tolist(), 'sps': [V3(*p) for p in zip(spx, spy, spz)], 't': [V3(*p) for p in t],
+            'extra': extra, 'dev': lists(dev), 'concEx': lists(concEx)}
+
+
+def _unit(x):
+    """clamp(x, 0, 1): a NaN stays"""
+    return np.maximum(np.minimum(x, 1.0), 0.0)
 
 
 def _xy(p):

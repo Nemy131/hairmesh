@@ -262,7 +262,7 @@ class HAIRMESH_OT_save_profile_preset(bpy.types.Operator):
     bl_label = 'Save Preset'
     bl_options = {'REGISTER', 'INTERNAL'}
 
-    name: StringProperty(name='Name', default='My profile')
+    name: StringProperty(name='Name', description='The name the preset is listed under', default='My profile')
 
     @classmethod
     def poll(cls, context):

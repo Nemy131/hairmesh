@@ -9,9 +9,11 @@ from math import cos as _cos, sin as _sin, hypot
 from dataclasses import dataclass, field
 from itertools import product
 
+import numpy as np
+
 from . import model as M
 from .curves import juncLine, rebuildCurve
-from .geom import faceCenter, faceNormal, nearestF
+from .geom import arcLengths, faceCenter, faceNormal, nearestF
 from .hairmesh_io import defaultStep
 from .js import at, clamp, includes, index_of, js_max, js_min, js_or, js_sign, nullish, to_int32, truthy
 from .raycast import Box3
@@ -466,6 +468,16 @@ def _ekey(a, b):
     return (a, b) if a <= b else (b, a)
 
 
+def _edgeCount(faces):
+    """{_ekey of an edge: how many times the faces have it}, the edges as they come"""
+    ec = {}; get = ec.get
+    for f in faces:
+        a = f[0] if f else None
+        for b in (*f[1:], a) if f else ():
+            key = (a, b) if a <= b else (b, a); ec[key] = get(key, 0) + 1; a = b
+    return ec
+
+
 def _remapBorders(borders, remap, split=None):
     """Keep each source column's order through a weld, edge split or reindex.
     A removed vertex breaks the chain. Never bridge it by proximity."""
@@ -519,11 +531,11 @@ def sewSeams(d, tol, borders=None):
 # odd), starting where the rungs come out shortest. Winding follows the surrounding faces.
 def fillHoles(faces, pos, keepOpen):
     # port of fillHoles (hair-modeler.clean.html:8918)
-    cnt = {}; nxt = {}; bad = set()
+    cnt = _edgeCount(faces); nxt = {}; bad = set()
+    free = {v for key, c in cnt.items() if c == 1 for v in key}    # (the ends of the open edges: the other faces have none)
     for f in faces:
-        for k, a in enumerate(f):
-            key = _ekey(a, f[(k + 1) % len(f)]); cnt[key] = cnt.get(key, 0) + 1
-    for f in faces:
+        if free.isdisjoint(f):
+            continue
         for k, a in enumerate(f):
             b = f[(k + 1) % len(f)]
             if cnt.get(_ekey(a, b)) != 1:
@@ -580,13 +592,13 @@ def closeSmallHoles(faces, ok, maxN):
     used = set(); res = []
 
     def dfsL(s, path, lim):
-        v = path[len(path) - 1]
-        for w in adj.get(v, []):
-            if _ekey(v, w) in used or (len(path) > 1 and w == path[len(path) - 2]):
+        v = path[-1]; n = len(path); back = path[-2] if n > 1 else None
+        for w in adj[v]:
+            if w == back or (used and _ekey(v, w) in used):
                 continue
-            if w == s and len(path) >= 3:
+            if w == s and n >= 3:
                 return path
-            if w in path or len(path) >= lim:
+            if n >= lim or w in path:
                 continue
             r = dfsL(s, path + [w], lim)
             if r:
@@ -599,7 +611,20 @@ def closeSmallHoles(faces, ok, maxN):
             if r:
                 return r
         return None
+    # (speed: a vertex on no cycle of up to maxN open edges finds none however often it is tried. Where every open edge
+    # around it belongs to one chain — each vertex on two of them —, that chain is followed instead)
+    skip = set()
+    for s in adj:
+        if s in skip or len(adj[s]) != 2:
+            continue
+        chain = [s]; prev = s; v = adj[s][0]
+        while v != s and len(adj[v]) == 2:
+            chain.append(v); a, b = adj[v]; prev, v = v, b if a == prev else a
+        if v == s and len(chain) > maxN:
+            skip.update(chain)
     for s in list(adj):
+        if s in skip:
+            continue
         found = dfs(s, [s])
         while found:
             for k, v in enumerate(found):
@@ -1189,12 +1214,14 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
     # locks may lie to be welded; auto — ¼ loop step (the open edges after removing double walls: ×1.4)
     md = mergeDist if _num(mergeDist) and mergeDist > 0 else None
     gapTol = md if md is not None else h * nullish(opts.get('gap'), 0.25); snapTol = md * 1.4 if md else h * 0.35
-    tips = _trunkTips(lockCurves)
+    tips = [(t.x, t.y, t.z) for t in _trunkTips(lockCurves)]
     hh = h * h
 
     def nearTip(p):
-        for t in tips:
-            if t.distanceToSquared(p) < hh:
+        px = p.x; py = p.y; pz = p.z
+        for x, y, z in tips:
+            x -= px; y -= py; z -= pz
+            if x * x + y * y + z * z < hh:
                 return True
         return False
     info = WeldInfo(alone=nearTip)
@@ -1249,11 +1276,7 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
     # vertices on the open ends of their own lock (roots, open tips) — never welded across or closed
     wasOpen = set()
     for di, d in enumerate(parts):
-        ec = {}
-        for f in d.faces:
-            for k, a in enumerate(f):
-                key = _ekey(a, f[(k + 1) % len(f)]); ec[key] = ec.get(key, 0) + 1
-        for key, c in ec.items():
+        for key, c in _edgeCount(d.faces).items():
             if c == 1:
                 for i in key:
                     j = info.vmap[di].get(i)
@@ -1264,9 +1287,15 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
     def remap(rep):
         nonlocal F, wasOpen
         _remapBorders(borders, rep)
-        nf = []
+        nf = []; to = {}                                            # (vertex -> rep of it)
         for f in F:
-            g0 = [rep(i) for i in f['v']]; g = [x for k, x in enumerate(g0) if x != g0[(k + len(g0) - 1) % len(g0)]]
+            g0 = []
+            for i in f['v']:
+                r = to.get(i)
+                if r is None:
+                    r = to[i] = rep(i)
+                g0.append(r)
+            g = [x for k, x in enumerate(g0) if x != g0[k - 1]]
             if len(g) >= 3 and len(set(g)) == len(g):
                 nf.append({'v': g, 'src': f['src']})
         F = nf
@@ -1313,25 +1342,17 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
     # never open the surface: a face whose removal would leave a kept neighbour with a free edge stays
     if opts.get('keepClosed') is not False:
         changed = True
-        while changed:
+        while changed and drop:
             changed = False
-            cnt = {}
-            for i, f in enumerate(F):
-                if i not in drop:
-                    for k, a in enumerate(f['v']):
-                        key = _ekey(a, f['v'][(k + 1) % len(f['v'])]); cnt[key] = cnt.get(key, 0) + 1
+            cnt = _edgeCount(f['v'] for i, f in enumerate(F) if i not in drop)
             for i in list(drop):
                 f = F[i]
                 if any(cnt.get(_ekey(a, f['v'][(k + 1) % len(f['v'])])) == 1 for k, a in enumerate(f['v'])):
                     del drop[i]; why['kept'] = why.get('kept', 0) + 1; changed = True
     F = [f for i, f in enumerate(F) if i not in drop]
     # 3) open edges across small gaps between connected locks are welded, remaining holes get quads
-    ec = {}
-    for f in F:
-        for k, a in enumerate(f['v']):
-            key = _ekey(a, f['v'][(k + 1) % len(f['v'])]); ec[key] = ec.get(key, 0) + 1
     bv = {}
-    for key, c in ec.items():
+    for key, c in _edgeCount(f['v'] for f in F).items():
         if c == 1:
             for i in key:
                 if i not in wasOpen and not nearTip(m.pos[i]):
@@ -1339,12 +1360,8 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, partBo
     if opts.get('snap') is not False:
         sn = weldClusters(list(bv), m.pos, snapTol, linked, [f['v'] for f in F]); why['snapped'] = sn['merged']; remap(sn['rep'])
     if jPts and opts.get('snap') is not False:                      # along junction lines the locks' loops land further apart
-        ec2 = {}
-        for f in F:
-            for k, a in enumerate(f['v']):
-                key = _ekey(a, f['v'][(k + 1) % len(f['v'])]); ec2[key] = ec2.get(key, 0) + 1
         jv = {}
-        for key, c in ec2.items():
+        for key, c in _edgeCount(f['v'] for f in F).items():
             if c == 1:
                 for i in key:
                     if i not in wasOpen and not nearTip(m.pos[i]) and nearJunc(m.pos[i]):
@@ -1703,11 +1720,11 @@ def sewAnchorSeams(d, h, dbg=None, borders=None, src=None, guard=(), reach=1):
     # port of sewAnchorSeams (hair-modeler.clean.html:13669)
     # fork.42: src (the lock of each face) follows the faces; the locks in guard reach `reach` × as far onto themselves
     onTol = 0.06 * h; tolS = 0.4 * h
-    ec = {}
+    ec = {}; get = ec.get
     for f in d.faces:
-        n = len(f)
-        for k, a in enumerate(f):
-            kk = _ek(a, f[(k + 1) % n]); ec[kk] = ec.get(kk, 0) + 1
+        a = f[0]
+        for b in (*f[1:], a):
+            kk = (a, b) if a < b else (b, a); ec[kk] = get(kk, 0) + 1; a = b   # (_ek)
     # every open edge: only the ones lying on another open edge get sewn (a lock's own open end lies on nothing)
     edges = [kk for kk, c in ec.items() if c == 1]
     if not edges:
@@ -1751,31 +1768,48 @@ def sewAnchorSeams(d, h, dbg=None, borders=None, src=None, guard=(), reach=1):
     pos0 = d.pos
     C = []
     for vs in chains:
-        L = [0]
-        for i in range(1, len(vs)):
-            L.append(L[i - 1] + pos0[vs[i]].distanceTo(pos0[vs[i - 1]]))
-        C.append((vs, L))
+        C.append((vs, arcLengths([pos0[v] for v in vs])))
 
     # where vertex v lies on chain B: its position along B, or None (farther than onTol). On its own chain (the two
     # sides of a slit are one chain, joined at the slit's ends) the edges at v itself don't count
-    def onChain(B, v):
-        Bv, BL = B
-        p = pos0[v]; best = None
-        for i in range(len(Bv) - 1):
-            if Bv[i] == v or Bv[i + 1] == v:
-                continue
-            a = pos0[Bv[i]]; b = pos0[Bv[i + 1]]; ab = b.clone().sub(a); l2 = ab.lengthSq()
-            t = clamp(p.clone().sub(a).dot(ab) / l2, 0, 1) if l2 > 0 else 0
-            dd = a.clone().addScaledVector(ab, t).distanceTo(p)
-            if dd < onTol and (best is None or dd < best[2]) and (dd < onTol * reach or not within(v, Bv[i], Bv[i + 1])):
-                best = (BL[i] + t * (BL[i + 1] - BL[i]), i, dd)
-        return best
-    boxes = []
+    # (speed: the distances of all of chain A's vertices to all of B's edges at once, on numpy arrays — the same
+    # operations on doubles, in the same order —, then the test for the few near enough. Per chain, as arrays: its
+    # points, its edges' starts, directions and squared lengths)
+    arr = []
     for vs, _L in C:
-        bx = Box3()
-        for v in vs:
-            bx.expandByPoint(pos0[v])
-        boxes.append(bx.expandByScalar(onTol))
+        X = np.array([(q.x, q.y, q.z) for q in (pos0[v] for v in vs)], dtype=float).reshape(-1, 3)
+        x, y, z = X.T; bx, by, bz = (X[1:] - X[:-1]).T
+        arr.append((x[:, None], y[:, None], z[:, None], x[:-1], y[:-1], z[:-1], bx, by, bz, bx * bx + by * by + bz * bz))
+
+    def onChain(j, i):
+        """[(v, where it lies on chain j: (along it, its edge, how far))] of chain i's vertices that do"""
+        Bv, BL = C[j]; Av = C[i][0]
+        ax, ay, az, bx, by, bz, l2 = arr[j][3:]
+        near = []; rows = max(1, 100000 // len(Bv))                 # (so many of A's vertices at a time: long chains stay small in memory)
+        for a0 in range(0, len(Av), rows):
+            px, py, pz = (q[a0:a0 + rows] for q in arr[i][:3])
+            with np.errstate(all='ignore'):
+                t = ((px - ax) * bx + (py - ay) * by + (pz - az) * bz) / np.where(l2 > 0, l2, 1.0)
+                t = np.where(l2 > 0, np.maximum(np.minimum(t, 1.0), 0.0), 0.0)   # clamp(…, 0, 1)
+                dx = ax + bx * t - px; dy = ay + by * t - py; dz = az + bz * t - pz
+                dist = np.sqrt(dx * dx + dy * dy + dz * dz)
+            A, E = np.nonzero(dist < onTol)                         # (vertex by vertex, each one's edges in order)
+            near.extend(zip((A + a0).tolist(), E.tolist(), dist[A, E].tolist(), t[A, E].tolist()))
+        out = []; last = -1; best = None
+        for a, e, dd, tt in near:
+            if a != last:
+                if best is not None:
+                    out.append((Av[last], best))
+                last = a; best = None
+            v = Av[a]
+            if Bv[e] == v or Bv[e + 1] == v:
+                continue
+            if (best is None or dd < best[2]) and (dd < onTol * reach or not within(v, Bv[e], Bv[e + 1])):
+                best = (BL[e] + tt * (BL[e + 1] - BL[e]), e, dd)
+        if best is not None:
+            out.append((Av[last], best))
+        return out
+    boxes = [Box3().setFromPoints([pos0[v] for v in vs]).expandByScalar(onTol) for vs, _L in C]
     par = {}
 
     def fd(x):
@@ -1788,10 +1822,10 @@ def sewAnchorSeams(d, h, dbg=None, borders=None, src=None, guard=(), reach=1):
         for j in range(nC):
             if not boxes[i].intersectsBox(boxes[j]):
                 continue
-            A = C[i]; B = C[j]; self_ = i == j
+            B = C[j]; self_ = i == j
             Bv, BL = B
             # A's vertices lying on B, in B's terms
-            hits = [(v, on) for v, on in ((v, onChain(B, v)) for v in A[0]) if on is not None]
+            hits = onChain(j, i)
             if len(hits) < (1 if self_ else 2):
                 continue
             nB = len(Bv); closed = Bv[0] == Bv[nB - 1]
@@ -1836,7 +1870,10 @@ def sewAnchorSeams(d, h, dbg=None, borders=None, src=None, guard=(), reach=1):
             acc.add(pos0[v])
         pos[r] = acc.divideScalar(len(l))
     faces = []
+    cut = {v for kk in split for v in kk}                           # (the ends of the edges that get vertices)
     for f in d.faces:
+        if cut.isdisjoint(f):
+            faces.append(f); continue
         out = []; n = len(f)
         for k in range(n):
             a = f[k]; b = f[(k + 1) % n]; out.append(a)
@@ -1848,8 +1885,12 @@ def sewAnchorSeams(d, h, dbg=None, borders=None, src=None, guard=(), reach=1):
         faces.append(out)
     seen = set(); kept = []; ksrc = []
     for fi, f in enumerate(faces):
-        g0 = [fd(x) for x in f]; n = len(g0)
-        g = [x for k, x in enumerate(g0) if x != g0[(k + n - 1) % n]]
+        if par.keys().isdisjoint(f):
+            g0 = f                                                  # (fd of a vertex not in par: itself)
+        else:
+            g0 = [fd(x) for x in f]
+        n = len(g0)
+        g = [x for k, x in enumerate(g0) if x != g0[k - 1]]
         if len(g) < 3 or len(set(g)) != len(g):
             continue
         key = tuple(sorted(g))

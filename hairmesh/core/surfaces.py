@@ -11,7 +11,7 @@ from .crown import connT
 from .geom import ease, pointOnCurve, segPos   # noqa: F401 (segPos re-exported: it lives in geom to avoid an import cycle with crown.py)
 from .js import at, clamp, includes, js_max, js_or, js_sign, nullish, to_int32, truthy
 from .trace import br as _br, dec as _dec
-from .vec3 import V3
+from .vec3 import V3, Vec3
 
 
 def wallCrownRoot(P, sf, crowns=None):
@@ -48,10 +48,12 @@ def surfaceData(P, sf, T):
     segs = js_max(1, to_int32(nullish(sf.p.get('segs'), 0))); Mw = segs + 1
     pos = []; nr = []; wd = []; prev = None
     for k in range(R):
-        w = B[k].clone().sub(A[k]); wd.append(w.length())
-        k0 = max(k - 1, 0); k1 = min(k + 1, R - 1)
-        t = A[k1].clone().add(B[k1]).sub(A[k0]).sub(B[k0])
-        n = V3().crossVectors(t, w)
+        # w = B[k] - A[k], n = t × w with t = A[k1] + B[k1] - A[k0] - B[k0]
+        a = A[k]; b = B[k]; wx = b.x - a.x; wy = b.y - a.y; wz = b.z - a.z; wd.append(math.sqrt(wx * wx + wy * wy + wz * wz))
+        k0 = k - 1 if k else 0; k1 = k + 1 if k < R - 1 else k
+        a = A[k1]; b = B[k1]; c = A[k0]; d = B[k0]
+        tx = a.x + b.x - c.x - d.x; ty = a.y + b.y - c.y - d.y; tz = a.z + b.z - c.z - d.z
+        n = Vec3(ty * wz - tz * wy, tz * wx - tx * wz, tx * wy - ty * wx)
         if _dec('surfaceData.nLengthSq', n.lengthSq(), 1e-16) < 1e-16:
             _br('surfaceData.degenerateNormal')
             n = prev.clone() if prev else V3(0, 0, 1)
@@ -135,11 +137,12 @@ def surfaceData(P, sf, T):
         else:
             tf = lambda k, kTip=kTip, Lf2=Lf2: ease(clamp(abs(k - kTip) / Lf2, 0, 1))
     bulge = nullish(sf.p.get('bulge'), math.nan)
+    cols = [(s, _sin(math.pi * s)) for s in (segPos(j / segs, sf.p, segs) for j in range(Mw))]   # (the same on every row)
     for k in range(R):
-        w = B[k].clone().sub(A[k]); f = fade(k); ft = f if tf is None else f * tf(k)
-        for j in range(Mw):
-            s = segPos(j / segs, sf.p, segs)
-            q = A[k].clone().addScaledVector(w, s).addScaledVector(nr[k], bulge * ft * wd[k] * _sin(math.pi * s))
+        a = A[k]; b = B[k]; n = nr[k]; ax = a.x; ay = a.y; az = a.z; wx = b.x - ax; wy = b.y - ay; wz = b.z - az; nx = n.x; ny = n.y; nz = n.z
+        f = fade(k); ft = f if tf is None else f * tf(k); up = bulge * ft * wd[k]
+        for j, (s, sn) in enumerate(cols):
+            u = up * sn; q = Vec3(ax + wx * s + nx * u, ay + wy * s + ny * u, az + wz * s + nz * u)
             if delta:
                 q.addScaledVector(delta[j], 1 - f)
             pos.append(q)
@@ -148,10 +151,12 @@ def surfaceData(P, sf, T):
         relaxGrid(P, sf, A, B, pos, Mw)
     faces = []; vote = 0
     for k in range(R - 1):
+        n = nr[k]; nx = n.x; ny = n.y; nz = n.z
         for j in range(segs):
-            q = [k * Mw + j, k * Mw + j + 1, (k + 1) * Mw + j + 1, (k + 1) * Mw + j]
-            fn = V3().crossVectors(pos[q[2]].clone().sub(pos[q[0]]), pos[q[3]].clone().sub(pos[q[1]]))
-            vote += js_sign(fn.dot(nr[k]))
+            i = k * Mw + j; q = [i, i + 1, i + Mw + 1, i + Mw]
+            a = pos[i]; b = pos[i + 1]; c = pos[i + Mw + 1]; d = pos[i + Mw]
+            ax = c.x - a.x; ay = c.y - a.y; az = c.z - a.z; bx = d.x - b.x; by = d.y - b.y; bz = d.z - b.z   # its diagonals
+            vote += js_sign((ay * bz - az * by) * nx + (az * bx - ax * bz) * ny + (ax * by - ay * bx) * nz)
             faces.append(q)
     if _dec('surfaceData.vote', vote, 0) < 0:                       # one consistent outward winding per wall
         for q in faces:
@@ -174,51 +179,57 @@ def _cell(x, eps):
 
 def mergeWeld(datas, eps, info=None):
     # port of mergeWeld (hair-modeler.clean.html:4072): weld vertices closer than eps across parts, drop degenerate faces
-    pos = []; faces = []; grid = {}
+    pos = []; faces = []; grid = {}; cells = []; e2 = eps * eps
     alone = info.alone if info is not None else None
 
     # info.alone(p): such a vertex is shared only within its own part (lock tips — never welded to another lock)
-    def find(v, di):
-        cx = _cell(v.x, eps); cy = _cell(v.y, eps); cz = _cell(v.z, eps); own = alone is not None and alone(v)
+    def ok(i, v, di):
+        vs = info.vsrc.get(i)
+        return not vs or (len(vs) == 1 and di in vs) or not alone(v)
 
-        def ok(i):
-            if not own:
-                return True
-            vs = info.vsrc.get(i) if info is not None else None   # (own: alone, so info, is set)
-            return not vs or (len(vs) == 1 and di in vs)
+    # The first vertex near enough, looking through the 27 cells around v's in ascending order and each cell in the order
+    # its vertices came. (speed: `grid` holds blocks of 4 × 4 × 4 cells — one to eight of them have the 27 —, and the
+    # first in that order is the least (cell, vertex) of those near enough)
+    def find(v, di):
+        x = v.x; y = v.y; z = v.z
+        cx = _cell(x, eps); cy = _cell(y, eps); cz = _cell(z, eps); k = (cx, cy, cz)
         if isinstance(cx, int) and isinstance(cy, int) and isinstance(cz, int):
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for dz in (-1, 0, 1):
-                        l = grid.get((cx + dx, cy + dy, cz + dz))
-                        if l:
-                            for i in l:
-                                if pos[i].distanceToSquared(v) <= eps * eps and ok(i):
-                                    return i
+            best = -1; first = None
+            y0 = cy - 1 >> 2; y1 = cy + 1 >> 2; z0 = cz - 1 >> 2; z1 = cz + 1 >> 2
+            for bx in range(cx - 1 >> 2, (cx + 1 >> 2) + 1):
+                for by in (y0, y1) if y1 != y0 else (y0,):
+                    for bz in (z0, z1) if z1 != z0 else (z0,):
+                        for i in grid.get((bx, by, bz), ()):
+                            p = pos[i]; dx = p.x - x; dy = p.y - y; dz = p.z - z
+                            if dx * dx + dy * dy + dz * dz <= e2:
+                                c = cells[i]
+                                if ((best < 0 or c < first or c == first and i < best) and abs(c[0] - cx) < 2 and abs(c[1] - cy) < 2 and abs(c[2] - cz) < 2
+                                        and (alone is None or ok(i, v, di))):
+                                    best = i; first = c
+            if best >= 0:
+                return best
+            b = (cx >> 2, cy >> 2, cz >> 2)
         else:
-            l = grid.get((cx, cy, cz))
-            if l:
-                for i in l:
-                    if pos[i].distanceToSquared(v) <= eps * eps and ok(i):
-                        return i
-        i = len(pos); pos.append(v.clone()); k = (cx, cy, cz)
-        grid.setdefault(k, []).append(i)
+            b = ('far', *k)                                         # (a coordinate that is no finite number: its own cell alone)
+            for i in grid.get(b, ()):
+                if pos[i].distanceToSquared(v) <= e2 and (alone is None or ok(i, v, di)):
+                    return i
+        i = len(pos); pos.append(v.clone()); cells.append(k)
+        grid.setdefault(b, []).append(i)
         return i
 
     for di, d in enumerate(datas):
-        mp = {}                                                     # only vertices used by faces survive
+        mp = {}; dpos = d.pos                                       # only vertices used by faces survive
         if info is not None:
             info.vmap[di] = mp
-
-        def mv(i, mp=mp, d=d, di=di):
-            if i not in mp:
-                j = find(d.pos[i], di); mp[i] = j
-                if info is not None:
-                    info.vsrc.setdefault(j, {})[di] = True
-            return mp[i]
         for f in d.faces:
-            g0 = [mv(i) for i in f]
-            g = [x for k, x in enumerate(g0) if x != g0[(k + len(g0) - 1) % len(g0)]]
+            for i in f:
+                if i not in mp:
+                    j = mp[i] = find(dpos[i], di)
+                    if info is not None:
+                        info.vsrc.setdefault(j, {})[di] = True
+            g0 = [mp[i] for i in f]
+            g = [x for k, x in enumerate(g0) if x != g0[k - 1]]
             if len(set(g)) >= 3 and len(g) == len(set(g)):          # quad or collapsed -> tri
                 faces.append(g)
                 if info is not None:

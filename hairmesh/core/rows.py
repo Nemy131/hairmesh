@@ -14,13 +14,13 @@ from bisect import bisect_left, bisect_right
 
 from .density import lockTip, tipConvert
 from .detail import DETAIL_DENS, lockDetail, proxyLoops
-from .geom import _grid_key, atF, chunkBoxes, inBox, nearBoxes, nearestF, nearestWithin, polyBox, polyIndex, polyLen, resample, zoneWeight
+from .geom import _grid_key, arcLengths, atF, chunkBoxes, inBox, nearBoxes, nearestF, nearestWithin, polyBox, polyIndex, polyLen, resample, zoneWeight
 from .guides import lockGuideRows
 from .js import at, clamp, includes, index_of, js_max, js_min, js_or, js_round, js_str, nullish, to_fixed, to_int32, truthy
 from .junction import lockJunctionRows
 from .raycast import Box3
 from .rowbase import Comp, Lock, Ring, Row, RowBuild, RowTable, convOf, levelH, proxyOn, rowPlane, settings_conv   # noqa: F401 (re-exported)
-from .sections import bArgLeast, bCeil, bGe, bGt, bLt, bRound, lockSecs, resampleParallel
+from .sections import bArgLeast, bCeil, bGe, bGt, bLt, bRound, lockSecs, points, polylineArray, resampleParallel, spineArray
 from .shell import shellAdopt, shellKeep, shellParaCut, shellSets
 from .trace import br as _br, dec as _dec, dec_near, set_ctx
 from .trunks import curveRowF, forkSnap, trunkFade, trunkLevels, trunkOnly, trunkOwnFs
@@ -158,7 +158,26 @@ def _lockBend(L):
 
 def _turn(u, v):
     """fork.40: angle between u and v without acos's loss near 0 (Bend Angle locks only)."""
-    return math.atan2(u.clone().cross(v).length(), u.dot(v))
+    ax = u.x; ay = u.y; az = u.z; bx = v.x; by = v.y; bz = v.z
+    x = ay * bz - az * by; y = az * bx - ax * bz; z = ax * by - ay * bx   # u × v
+    return math.atan2(math.sqrt(x * x + y * y + z * z), ax * bx + ay * by + az * bz)
+
+
+def turns(pts):
+    """the turn (_turn) of the polyline at each inner point, on scalars; None where a segment there has no length"""
+    sqrt = math.sqrt; atan2 = math.atan2; out = []
+    a = pts[0]; b = pts[1]; x = b.x; y = b.y; z = b.z
+    ux = x - a.x; uy = y - a.y; uz = z - a.z; ul = ux * ux + uy * uy + uz * uz
+    for i in range(2, len(pts)):
+        q = pts[i]; x1 = q.x; y1 = q.y; z1 = q.z
+        vx = x1 - x; vy = y1 - y; vz = z1 - z; vl = vx * vx + vy * vy + vz * vz
+        if ul > 1e-20 and vl > 1e-20:
+            cx = uy * vz - uz * vy; cy = uz * vx - ux * vz; cz = ux * vy - uy * vx
+            out.append(atan2(sqrt(cx * cx + cy * cy + cz * cz), ux * vx + uy * vy + uz * vz))
+        else:
+            out.append(None)
+        x = x1; y = y1; z = z1; ux = vx; uy = vy; uz = vz; ul = vl
+    return out
 
 
 def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GRADE):
@@ -169,9 +188,8 @@ def bendSteps(sp, L, h, base, prio, sparse, deg, floor=BEND_FLOOR, grade=BEND_GR
     if N < 3 or not (deg > 0):
         return None
     tot = L[N - 1]; A = [0.0] * N
-    for i in range(1, N - 1):
-        u = sp[i].clone().sub(sp[i - 1]); v = sp[i + 1].clone().sub(sp[i])
-        A[i] = A[i - 1] + (_turn(u, v) if u.lengthSq() > 1e-20 and v.lengthSq() > 1e-20 else 0.0)   # fork.40
+    for i, a in enumerate(turns(sp), 1):
+        A[i] = A[i - 1] + (a if a is not None else 0.0)             # fork.40
     A[N - 1] = A[N - 2]
 
     def Aat(d):
@@ -203,18 +221,14 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
     _rnd = bRound if use_stable else js_round
     S = ctx.P.S; CP = ctx.CP
     N = len(sp)
-    L = [0]
-    for i in range(1, N):
-        L.append(L[i - 1] + sp[i].distanceTo(sp[i - 1]))
+    L = arcLengths(sp)
     tot = js_or(L[N - 1], 1e-9)
 
     def arcAt(f):
         i = clamp(math.floor(f), 0, N - 2); return L[i] + (L[i + 1] - L[i]) * (f - i)
 
     def fAt(d):
-        i = 0
-        while i < N - 2 and L[i + 1] < d:
-            i += 1
+        i = bisect_left(L, d, 1, N - 1) - 1                         # (the first i with L[i + 1] >= d, up to N - 2: the lengths never fall)
         s = L[i + 1] - L[i]
         return i + (clamp((d - L[i]) / s, 0, 1) if s > 0 else 0)
     h = levelH(ctx); yRef = S.yRef; dev = clamp(nullish(CP.get('dev'), 0.3), 0, 1)   # noqa: F841 (yRef unused since 10.10)
@@ -229,25 +243,36 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
     DETZ = ctx.DETZ
     detM = (lambda d: 1 + DETAIL_DENS * DETZ['s'][clamp(_rnd(fAt(d)), 0, N - 1)]) if DETZ else (lambda d: 1)
 
+    plain = not gz and not TIPZ and not DETZ                        # (nothing asks for more loops anywhere: 1 all along)
+
     def mult(d):
+        if plain:
+            return 1
         m = 1
         for g in gz:
             m += (g['dens'] - 1) * gw(g, abs(d - g['d']))
         return js_max(m, 0.1) * tipM(d) * detM(d)
     # Bends: loops get closer where the lock turns — by up to `deviation` (30° of turn per step = full effect)
-    tanAt = lambda i: sp[min(i + 1, N - 1)].clone().sub(sp[max(i - 1, 0)]).normalize()
+    tan = [sp[min(i + 1, N - 1)].clone().sub(sp[max(i - 1, 0)]).normalize() for i in range(N)]
     bendK = [0] * N
     for i in range(1, N - 1):
-        a = _turn(tanAt(i - 1), tanAt(i + 1)) if use_stable else tanAt(i - 1).angleTo(tanAt(i + 1))   # fork.40
+        a = _turn(tan[i - 1], tan[i + 1]) if use_stable else tan[i - 1].angleTo(tan[i + 1])   # fork.40
         bendK[i] = a / js_max(L[i + 1] - L[i - 1], 1e-9)
 
     w4 = js_round(4 * (N - 1) / (NS - 1)) if bend > 0 else 4       # fork.40: keep window length constant when resampled
 
-    def bendAt(d):
-        f = fAt(d); i = clamp(_rnd(f), 0, N - 1); s = 0; n = 0
-        for j in range(max(0, i - w4), min(N - 1, i + w4) + 1):
-            s += bendK[j]; n += 1
-        return clamp((s / n) * h / (math.pi / 6), 0, 1)
+    bent = {}                                                       # spine sample -> the bend there (the same mean, asked for many places)
+
+    def bendOf(i):
+        b = bent.get(i)
+        if b is None:
+            s = 0; n = 0
+            for x in bendK[max(0, i - w4):min(N - 1, i + w4) + 1]:
+                s += x; n += 1
+            b = bent[i] = clamp((s / n) * h / (math.pi / 6), 0, 1)
+        return b
+
+    bendAt = lambda d: bendOf(clamp(_rnd(fAt(d)), 0, N - 1))
 
     def prioAt(d):
         p = 0
@@ -255,7 +280,15 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
             if g['prio'] > 0:
                 p = js_max(p, g['prio'] * gw(g, abs(d - g['d'])))
         return p
-    stepAt = lambda d: h * js_max(1 - dev * bendAt(d) * (1 - prioAt(d)), 0.25) / mult(d)
+    steps = {}                                                      # (plain: the step of a spine sample, wherever it is asked for)
+
+    def stepAt(d):
+        if not plain:
+            return h * js_max(1 - dev * bendAt(d) * (1 - prioAt(d)), 0.25) / mult(d)
+        i = clamp(_rnd(fAt(d)), 0, N - 1); s = steps.get(i)
+        if s is None:
+            s = steps[i] = h * js_max(1 - dev * bendOf(i), 0.25)
+        return s
     # 0) loops shared with the neighbouring lock (a plane leaning more than ALIGN_TILT from the lock's own is left out;
     #    loops on a welded trunk are always taken)
     aligned = []; tiltCos = _cos(ALIGN_TILT * math.pi / 180)
@@ -317,8 +350,11 @@ def spineRows(ctx, sp, refPlanes, guideRows=(), welded=False, junctionRows=(), b
     bs = None
     plan = {}
     if bend > 0:                                                    # fork.40: integer loop-count plan under BEND_CAP
-        bs = bendSteps(sp, L, h, [stepAt(L[i]) for i in range(N)], [prioAt(L[i]) for i in range(N)],
-                       [min(1, mult(L[i])) for i in range(N)], bend, BEND_FLOOR, BEND_GRADE)
+        if plain and all(a < b for a, b in zip(L, L[1:])):          # (the place of sample i along rising lengths is i itself: fAt(L[i]) == i)
+            at_i = [h * js_max(1 - dev * bendOf(i), 0.25) for i in range(N)], [0] * N, [1] * N
+        else:
+            at_i = [stepAt(d) for d in L], [prioAt(d) for d in L], [min(1, mult(d)) for d in L]
+        bs = bendSteps(sp, L, h, *at_i, bend, BEND_FLOOR, BEND_GRADE)
         if bs is None:
             ctx._bend_res = 'none'
         else:
@@ -1140,15 +1176,30 @@ def _lock_key(cs):
     return ','.join(str(i) for i in sorted(c.id for c in cs))
 
 
-def _whole(ctx, P, cs):
+def curveWalls(cs, wallsAt):
+    """the walls on any of the curves `cs`, in P.surfaces() order, each once (wallsAt: buildRowTables)"""
+    found = {n: s for c in cs for n, s in wallsAt.get(c.id, ())}
+    return [found[n] for n in sorted(found)]
+
+
+def _measured(L, Ps, A):
+    """the lock's curves as resampled (Ps, and as arrays A) with what buildRowTables measures of them: the spine, the
+    radius, the lengths and the stretch boxes — the scalar loops' values, bit for bit"""
+    sp, L.rad = spineArray(A)
+    L.Ps = Ps; L.sp = points(sp)
+    L.Pidx, L.plen = map(list, zip(*(polylineArray(a) for a in A)))
+    L.spIdx, L.spLen = polylineArray(sp)
+
+
+def _whole(ctx, cs, wallsAt):
     """every curve of the lock between two of its walls (buildRowTables, hair-modeler.clean.html:2811)"""
     if ctx.DBG['mergeOpts'].get('paraOpen') is False:
         return True
     ids = {c.id for c in cs}
     for c in cs:
         n = 0
-        for s in P.surfaces():
-            if s.a in ids and s.b in ids and (s.a == c.id or s.b == c.id):
+        for _n, s in wallsAt.get(c.id, ()):
+            if s.a in ids and s.b in ids:
                 n += 1
         if n < 2:
             _br('_whole.open')                                      # (an open lock: Unite's V, a bevel — 2808)
@@ -1224,6 +1275,11 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     if trace_ids is not None:
         ctx.DBG['trace'] = set(trace_ids)
     T = {}; locks = []; ctx.MODEL_CHANGED = False; ctx.STALE_CURVES = set(); ctx.BEND_STATE = {}; ctx.BEND_COVERED = set()
+    segKey = lambda a, b: (a.id, b.id) if a.id < b.id else (b.id, a.id)
+    wallsAt = {}                                                    # curve id -> its walls, each with its place in P.surfaces()
+    for n, s in enumerate(P.surfaces()):
+        for cid in {s.a, s.b}:
+            wallsAt.setdefault(cid, []).append((n, s))
     comps = [cs for cs in ([c for c in (P.items.get(i) for i in ids) if c and len(c.samples) >= 2] for ids in surfaceComponents(P)) if cs]
     keys = [_lock_key(cs) for cs in comps]; keyset = set(keys)
     dirty = None
@@ -1262,8 +1318,8 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     # inputs it has now (an undo) takes those entries back; the entries built below are kept for that (at the end)
     ctx.LOCKS_RESTORED = set()
     hist_comps = None
-    if ctx.HISTORY is not None and ctx.DBG['trace'] is None and keys:
-        from . import rowhist
+    if (ctx.HISTORY is not None or ctx.SEEDS is not None) and ctx.DBG['trace'] is None and keys:
+        from . import rowhist, rowseed
         from .scene import tables_signature
         byA2 = {}
         for i, cs in enumerate(comps):
@@ -1275,8 +1331,19 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         hist_comps = rowhist.components(keys, lockA, byA2)
         conv0 = {g.id: dict(g.conv) if g.conv else None for g in P.of_type('group')}
         sig = gpart = None
+        seeds = rowseed.Canon(P, ctx, ctx.HIST_SAMPLES) if ctx.SEEDS == 'take' and dirty else None
         for comp in hist_comps:
             if dirty is None or not any(k in dirty for k in comp):
+                continue
+            can = seeds.canon([comps[at_key[k]] for k in comp]) if seeds is not None else None
+            got = rowseed.take(P, can, comp, ctx.DBG['rowKinds']) if can is not None else None
+            if got is not None:                                     # (the same component built elsewhere: its preview's, the session's)
+                for k, e in zip(comp, got):
+                    ctx.LOCK_CACHE[k] = e
+                    del dirty[k]
+                    ctx.LOCKS_RESTORED.update(c.id for c in e['L'].cs)
+                continue
+            if ctx.HISTORY is None:
                 continue
             if sig is None:
                 sig = tables_signature(P); gpart = rowhist.global_part(P, sig, ctx.HIST_SAMPLES)
@@ -1301,7 +1368,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     ctx.SHELL_PREV = (prev_sets, {id(L) for L in ctx.locks}) if prev_sets else None   # (shell.reused: the locks of the build before, alive in ctx.locks until the end)
     ctx.SHELL_BUILT = []; ctx.SHELL_REUSED = []; ctx.SHELL_INP = {}
     while True:                                                     # (ours, lot 1.4c: once more when a Proxy shell's set changed — its locks, described anew)
-        locks = []
+        locks = []; resampled = {}                                  # (id of a `para` lock -> resampleParallel's memo, for its finer sampling below)
         for ci0, cs in enumerate(comps):
             key = keys[ci0]
             if dirty is not None and key not in dirty:
@@ -1310,14 +1377,13 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             if dirty is not None:
                 for c in cs:
                     ctx.LOCKS_REBUILT.add(c.id)
-            own = [[s.p for s in c.samples] for c in cs]; lens = [polyLen(o) for o in own]; Lmax = js_max(*lens)
             # a converted modifier (c.para on every curve, the same anchor count): anchor k of every curve is one cross-section
             # (port of the `para` branch, hair-modeler.clean.html:2805-2826)
             # — only while its tube is whole (every curve between two of its walls): a wall taken out and the gap filled by other
             # locks (Unite's V, a bevel) makes it an open lock like any other; its loops are plane cuts then. Its sections are
             # twisted a little (the tube follows its curve) — the locks filling the gap only had plane cuts to go on: the twist
             # landed on them as a zigzag across the diagonal curves, while the same hair with one curve over the gap was even
-            secs = lockSecs(cs) if len(cs) > 1 and all(c.para for c in cs) and _whole(ctx, P, cs) else None; para = secs is not None
+            secs = lockSecs(cs) if len(cs) > 1 and all(c.para for c in cs) and _whole(ctx, cs, wallsAt) else None; para = secs is not None
             # a lock from a file without section numbers (numbered by index now): they are written down at once — an anchor put
             # in later must not turn the others of its curve into ones counted by arc length
             if para and all(a.sec is None for c in cs for a in c.anchors):
@@ -1329,10 +1395,15 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             places = None
             if para:
                 _br('buildRowTables.para')
-                places = []
-                Ps = resampleParallel(cs, NS, secs, places)         # (no extendAlongHost: `!para && …`)
+                places = []; per = {}
+                Ps = resampleParallel(cs, NS, secs, places, per)    # (no extendAlongHost: `!para && …`)
+                if per['A'] is not None:                            # (the descriptor below, from the arrays the points came from)
+                    L = Lock(cs=cs, topo=None, key=key, para=para); _measured(L, Ps, per['A']); L.len = L.spLen
+                    locks.append(L); L.secs_ = secs; L.places_ = places; resampled[id(L)] = per
+                    continue
                 ref = Ps[0]
             else:
+                own = [[s.p for s in c.samples] for c in cs]; lens = [polyLen(o) for o in own]; Lmax = js_max(*lens)
                 src = [extendAlongHost(P, c, cs, Lmax - lens[i], byAnchor) or own[i] for i, c in enumerate(cs)]
                 ref = resample(src[0], NS)
                 Ps = []
@@ -1396,6 +1467,11 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
     for c in P.curves():
         for a in c.anchors:
             ctx.ANCHOR_CURVES.setdefault(a.id, []).append(c)
+    segLocks = {}                                                   # a segment (two neighbouring anchors) -> the place in `locks` of every curve on it
+    for li, L in enumerate(locks):
+        for c in L.cs:
+            for k in range(len(c.anchors) - 1):
+                segLocks.setdefault(segKey(c.anchors[k], c.anchors[k + 1]), []).append(li)
     ctx.DBG['locks'] = []
     progress = getattr(ctx, 'PROGRESS', None); built_n = 0          # (ours, 4.2c: the caller counts the locks built — the cursor's number)
     for L in locks:
@@ -1422,26 +1498,26 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         tolOn = 0.02 * hL
         onLock = lambda pl: pl['pts'] is not None and any(any(nearestWithin(Pc, q, tolOn, L.grids, L.plen[ci] if L.plen is not None else None) is not None for ci, Pc in enumerate(L.Ps)) for q in pl['pts'])
         # welded = sharing at least one SEGMENT (two neighbouring anchors) — a common trunk. The longest common trunk first.
-        segKey = lambda a, b: (a.id, b.id) if a.id < b.id else (b.id, a.id)
         mySegs = set()
         for c in L.cs:
             for k in range(len(c.anchors) - 1):
                 mySegs.add(segKey(c.anchors[k], c.anchors[k + 1]))
 
-        def weldScore(D):
-            n = 0
-            for c in D.cs:
-                for k in range(len(c.anchors) - 1):
-                    if segKey(c.anchors[k], c.anchors[k + 1]) in mySegs:
-                        n += 1
-            return n
-        welded = [x['D'] for x in sorted(({'D': D, 's': weldScore(D)} for D in done), key=lambda x: -x['s']) if x['s'] > 0]
-        weldedAny = any(D is not L and weldScore(D) > 0 for D in locks)
-        gRowsL = lockGuideRows(P, ctx.CP, L); jRowsL = [] if weldedAny else lockJunctionRows(ctx, L)
-        ctx.TIPZ = lockTip(P, L)
-        # detailed stretches (1.0.3, 3729: proxyLoops); the parameter is on unless it is false
-        det = lockDetail(L) if proxyOn(ctx.CP.get('proxy')) and ctx.DBG['mergeOpts'].get('proxy') is not False else None
-        ctx.DETZ = det
+        score = {}                                                  # place of a lock in `locks` -> its segments on this one's
+        for sk in mySegs:
+            for li in segLocks[sk]:
+                score[li] = score.get(li, 0) + 1
+        me = len(done)                                              # (`done` holds the locks before this one, in the order of `locks`)
+        welded = [locks[li] for li in sorted((li for li in score if li < me), key=lambda li: (-score[li], li))]
+        weldedAny = any(li != me for li in score)
+        # what the rows read of the lock as it is sampled now: guide hits, Y junctions, the Density zone and the
+        # detailed stretches (1.0.3, 3729: proxyLoops; the parameter is on unless it is false)
+        proxy = proxyOn(ctx.CP.get('proxy')) and ctx.DBG['mergeOpts'].get('proxy') is not False
+
+        def reads():
+            gRows = lockGuideRows(P, ctx.CP, L); jRows = [] if weldedAny else lockJunctionRows(ctx, L)
+            ctx.TIPZ = lockTip(P, L); ctx.DETZ = lockDetail(L) if proxy else None
+            return gRows, jRows, ctx.DETZ
         lock_bend = _lockBend(L)                                    # fork.40: active Bend Angle lock
         bendCovered = bool(lock_bend > 0 and SHS.get(L))
         if bendCovered:
@@ -1451,17 +1527,25 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         bendState = None
         old_bend = None
         if bendDeg > 0:
-            old_bend = (L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, dict(L.grids), gRowsL, jRowsL, det, ctx.TIPZ)
+            old_bend = (L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, dict(L.grids))
             n_ = int(clamp(bCeil(L.len / (0.1 * hL)), NS, 640)) if hL > 0 and math.isfinite(L.len / (0.1 * hL)) else NS
             if n_ > NS:
-                pl_ = []
-                L.Ps = resampleParallel(L.cs, n_, L.secs_, pl_); L.places_ = pl_
-                L.sp = [_mean3(q) for q in zip(*L.Ps)]
-                L.Pidx = [polyIndex(Pc) for Pc in L.Ps]; L.spIdx = polyIndex(L.sp)
-                L.plen = [polyLen(Pc) for Pc in L.Ps]; L.spLen = polyLen(L.sp); L.grids = {}
-                gRowsL = lockGuideRows(P, ctx.CP, L); jRowsL = lockJunctionRows(ctx, L); ctx.TIPZ = lockTip(P, L)
-                if proxyOn(ctx.CP.get('proxy')) and ctx.DBG['mergeOpts'].get('proxy') is not False:
-                    det = ctx.DETZ = lockDetail(L)
+                pl_ = []; per = resampled.get(id(L)) or {}
+                Ps = resampleParallel(L.cs, n_, L.secs_, pl_, per); L.places_ = pl_; L.grids = {}
+                if per['A'] is not None:
+                    rad = L.rad; _measured(L, Ps, per['A']); L.rad = rad   # (the lock's radius stays the one of NS samples)
+                else:
+                    L.Ps = Ps
+                    L.sp = [_mean3(q) for q in zip(*L.Ps)]
+                    L.Pidx = [polyIndex(Pc) for Pc in L.Ps]; L.spIdx = polyIndex(L.sp)
+                    L.plen = [polyLen(Pc) for Pc in L.Ps]; L.spLen = polyLen(L.sp)
+        resampled.pop(id(L), None)
+        gRowsL, jRowsL, det = reads()
+
+        def unbend():                                               # back to the lock at NS samples, and what is read of it there
+            L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, L.grids = old_bend
+            L.grids = dict(L.grids)
+            return reads()
         while True:
             if ctx.DBG['trace'] is not None and any(c.id in ctx.DBG['trace'] for c in L.cs):
                 ctx.DBG['traceOut']['detail'] = det                 # (3731: the last traced lock's)
@@ -1482,13 +1566,11 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
                 res = ctx._bend_res
                 if res == 'off':
                     bendState = 'off'; bendDeg = 0.0
-                    L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, L.grids, gRowsL, jRowsL, det, ctx.TIPZ = old_bend
-                    L.grids = dict(L.grids); ctx.DETZ = det
+                    gRowsL, jRowsL, det = unbend()
                     continue
                 if res == 'none':
                     bendState = 'none'; L.bendState_ = 'none'
-                    L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, L.grids, gRowsL, jRowsL, det, ctx.TIPZ = old_bend
-                    L.grids = dict(L.grids); ctx.DETZ = det
+                    gRowsL, jRowsL, det = unbend()
                     if ctx.DBG['trace'] is not None and any(c.id in ctx.DBG['trace'] for c in L.cs):
                         ctx.DBG['traceOut']['detail'] = det
                     rows = spineRows(ctx, L.sp, None, gRowsL, False, jRowsL, stable=True)
@@ -1512,7 +1594,7 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             if Fo:
                 trunkFade(ctx, L, rows, Fs, Fo)
             if not L.para and ctx.DBG['mergeOpts'].get('fork') is not False:
-                forkSnap(ctx, L, rows, Fs)
+                forkSnap(ctx, L, rows, Fs, lambda a, b: min(segLocks[segKey(a, b)]) < me)
             if any(truthy(r.shell) for r in rows):                  # (1.0.3, 3730)
                 shellParaCut(ctx, L, rows, Fs)
             ctx.TRUNK_PTS = None
@@ -1542,15 +1624,17 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             rows, Fs = enforceMaxGap(ctx, rows, Fs, L.Ps, L.sp, clamp(nullish(ctx.CP.get('dev'), 0.3), 0, 1), L.trunkSpans, L.plen, L.spLen, L)
             if L.bendOff_ or (L.bendState_ is not None and len(rows) > BEND_CAP):
                 bendState = 'off'; bendDeg = 0.0
-                L.Ps, L.sp, L.Pidx, L.spIdx, L.plen, L.spLen, L.places_, L.grids, gRowsL, jRowsL, det, ctx.TIPZ = old_bend
-                L.grids = dict(L.grids); ctx.DETZ = det; L.trunkSpans = None
+                gRowsL, jRowsL, det = unbend(); L.trunkSpans = None
                 continue
             ctx.DBG['locks'].append(dbg_lock)
             snapT('maxgap')
             break
         pairs = []                                                  # (1.0.2: also for the open edges below, L.ringB)
-        for s in P.surfaces():
-            i = next((k for k, c in enumerate(L.cs) if c.id == s.a), -1); j = next((k for k, c in enumerate(L.cs) if c.id == s.b), -1)
+        at_ci = {}
+        for k, c in enumerate(L.cs):
+            at_ci.setdefault(c.id, k)
+        for s in curveWalls(L.cs, wallsAt):
+            i = at_ci.get(s.a, -1); j = at_ci.get(s.b, -1)
             if i >= 0 and j >= 0 and i != j:
                 pairs.append([i, j, bool(s.p and truthy(s.p.get('clean')))])
         detC = _detC(det, rows, len(L.sp) - 1) if det else None
@@ -1668,6 +1752,15 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
         backfillTrunk(ctx, T, locks)
     if hist_comps is not None and not truthy(P.settings.step) and any((dict(g.conv) if g.conv else None) != conv0.get(g.id) for g in P.of_type('group')):
         hist_comps = None                                           # (no step of its own and a conv filled meanwhile: the default step may have changed mid-build)
+    if hist_comps is not None and ctx.SEEDS is not None:
+        seeds = rowseed.Canon(P, ctx, ctx.HIST_SAMPLES)             # (after the build, as the history below: what it read, with the sections it wrote down)
+        for comp in hist_comps:
+            if dirty is None or any(k in dirty for k in comp):
+                can = seeds.canon([comps[at_key[k]] for k in comp])
+                if can is not None:
+                    rowseed.keep(can, [ctx.LOCK_CACHE[k] for k in comp], ctx.DBG['rowKinds'])
+    if ctx.HISTORY is None:
+        hist_comps = None
     if hist_comps is not None:
         # the entries just built, under the fingerprint of what they read: taken AFTER the build, which may have filled
         # the groups' conv (groupConv) — a conv without the defaults and the same conv filled are other fingerprints

@@ -215,7 +215,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
         except Exception as e:
             self._end(context)
             session.forget_model(self.root.name)
-            self.report({'ERROR'}, f'Conversion failed: {e!r}')
+            self.report({'ERROR'}, f'Conversion failed, nothing changed: {e!r}')
             return {'CANCELLED'}
         wm = context.window_manager
         if self.n is None and n:
@@ -228,7 +228,7 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
             first = ' (building the row tables first: a few seconds after opening the file)' if i == 0 and self.cold else ''
             self._say(context, f'HairMesh: converting {i + 1}/{n}: {name}{first}… (Esc stops)')
         else:
-            self._say(context, f'HairMesh: {n} meshes converted, making the objects…')
+            self._say(context, f'HairMesh: {n} mesh{"" if n == 1 else "es"} converted, making the objects…')
         return {'RUNNING_MODAL'}
 
     def _next_name(self, i):

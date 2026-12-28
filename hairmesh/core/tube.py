@@ -55,7 +55,8 @@ from .density import MASK_N                                         # (6431 in 1
 from .geom import pointOnCurve, polyLen, resample
 from .groups import convShown, convTargets, projectStep
 from .js import INF, NAN, clamp, index_of, js_cos, js_max, js_min, js_or, js_pow, js_round, js_sin, nullish, to_int32, truthy
-from .mat4 import Quat, applyQuaternion
+from .mat4 import EPSILON as QUAT_EPS, Quat, applyQuaternion   # noqa: F401  (applyQuaternion: written out in framesAlong)
+from .model import share_samples
 from .sections import BEND_EPS, bArgBest, bCeil, bGe, bGt, bLe, bLt, bRound, bTol
 from .vec3 import V3, Vec3
 from .walls import makeSurface
@@ -68,7 +69,7 @@ BEND_MAX = 90.0                                                     # fork.40: m
 BEND_SEC_ANGLES = (20, 25, 30, 35, 40, 45)                          # fork.40: candidate section-split turn thresholds (degrees)
 BEND_SEC_RATIO = 3                                                  # fork.40: max neighbouring section width ratio
 SEC_CAP = 160                                                       # fork.40: section budget for bendSections
-_PLAN_CACHE_MAX = 64                                                # fork.40: max cached TubePlan entries
+_PLAN_CACHE_MAX = 1024                                              # fork.40: max cached TubePlan entries (64 forgot every plan of a scene with more strands: each pass over them began anew)
 _PLAN_CACHE = {}                                                    # fork.40: LRU cache keyed by planKey(P, it)
 PLAN_STATS = {'computed': 0, 'hits': 0}                             # fork.40: tubePlan cache counters
 _COVER_SHELL_VER = itertools.count(1)                               # fork.40: monotonic version for cover-shell memo entries
@@ -163,11 +164,16 @@ def framesAlong(P, pts):
     outwards from the model's vertical axis (through S.center: P.S.center), up if the curve runs along that direction;
     then it is carried along the curve without twisting (parallel transport: THREE.Quaternion.setFromUnitVectors of
     one tangent to the next). B = N × T."""
-    NR = len(pts)
+    # (the Vector3 and Quaternion chains of the loops written out on scalars, the same operations in the same order)
+    NR = len(pts); sqrt = math.sqrt
     T = []
     for i in range(NR):
-        t = pts[min(i + 1, NR - 1)].clone().sub(pts[max(i - 1, 0)])
-        T.append(t.normalize() if t.lengthSq() > 1e-20 else V3(0.0, -1.0, 0.0))
+        a = pts[i + 1 if i < NR - 1 else i]; b = pts[i - 1 if i else 0]
+        x = a.x - b.x; y = a.y - b.y; z = a.z - b.z; l2 = x * x + y * y + z * z
+        if l2 > 1e-20:
+            l = 1 / sqrt(l2); T.append(Vec3(x * l, y * l, z * l))
+        else:
+            T.append(V3(0.0, -1.0, 0.0))
     ctr = P.S.center
     h = V3(pts[0].x - ctr.x, 0.0, pts[0].z - ctr.z)
     N = _perp(h, T[0])
@@ -176,16 +182,40 @@ def framesAlong(P, pts):
     if N.lengthSq() < 1e-12:
         N = _perp(V3(1.0, 0.0, 0.0), T[0])
     N.normalize()
-    out = []
+    nx = N.x; ny = N.y; nz = N.z
+    out = []; ax = ay = az = 0
     for i, p in enumerate(pts):
+        t = T[i]; bx = t.x; by = t.y; bz = t.z
         if i:
-            applyQuaternion(N, Quat().setFromUnitVectors(T[i - 1], T[i]))
-            N = _perp(N, T[i])
-            if N.lengthSq() < 1e-12:
-                N = _perp(V3(0.0, 1.0, 0.0), T[i])
-            N.normalize()
-        out.append(Frame(p, T[i], N.clone(), V3().crossVectors(N, T[i]).normalize()))
+            # Quat().setFromUnitVectors(T[i - 1], T[i]) ...
+            w = ax * bx + ay * by + az * bz + 1
+            if w < QUAT_EPS:
+                q = Quat().setFromUnitVectors(T[i - 1], t); qx = q.x; qy = q.y; qz = q.z; w = q.w
+            else:
+                qx = ay * bz - az * by; qy = az * bx - ax * bz; qz = ax * by - ay * bx
+                l = 1 / sqrt(qx * qx + qy * qy + qz * qz + w * w)
+                qx = qx * l; qy = qy * l; qz = qz * l; w = w * l
+            # ... applyQuaternion(N, it) ...
+            tx = 2 * (qy * nz - qz * ny); ty = 2 * (qz * nx - qx * nz); tz = 2 * (qx * ny - qy * nx)
+            nx, ny, nz = nx + w * tx + qy * tz - qz * ty, ny + w * ty + qz * tx - qx * tz, nz + w * tz + qx * ty - qy * tx
+            d = -(nx * bx + ny * by + nz * bz)                      # ... N = _perp(N, T[i]) ...
+            nx += bx * d; ny += by * d; nz += bz * d
+            l2 = nx * nx + ny * ny + nz * nz
+            if l2 < 1e-12:
+                N = _perp(V3(0.0, 1.0, 0.0), t); nx = N.x; ny = N.y; nz = N.z; l2 = N.lengthSq()
+            l = _unitInv(l2)                                        # ... normalized
+            nx *= l; ny *= l; nz *= l
+        x = ny * bz - nz * by; y = nz * bx - nx * bz; z = nx * by - ny * bx   # B = N × T
+        l = _unitInv(x * x + y * y + z * z)
+        out.append(Frame(p, t, Vec3(nx, ny, nz), Vec3(x * l, y * l, z * l)))
+        ax = bx; ay = by; az = bz
     return out
+
+
+def _unitInv(l2):
+    """what normalize() multiplies by: 1 / (length || 1)"""
+    l = math.sqrt(l2)
+    return 1 / l if l and l == l else 1.0
 
 
 def sweepFrames(P, c, NR):
@@ -824,16 +854,20 @@ def tubeRings(P, it, c, NR):
     return _rings(P, it, c, NR, None)                               # fork.32
 
 
-def ringsAt(P, it, c, ts, NR=TUBE_NR):
-    """fork.32: sample the profile at the requested arc fractions without replacing the brush's centre line."""
-    return _rings(P, it, c, NR, ts)
+def ringsAt(P, it, c, ts, NR=TUBE_NR, frames=None):
+    """fork.32: sample the profile at the requested arc fractions without replacing the brush's centre line. frames:
+    _frames(P, it, c, NR, ...) when the caller has it (only read here)."""
+    return _rings(P, it, c, NR, ts, frames)
 
 
-def _rings(P, it, c, NR, ts):
+def _rings(P, it, c, NR, ts, frames=None):
     p = it.p
     ev = TA.evaluator(c, p)                                        # fork.32
-    F, twist, thick = _frames(P, it, c, NR, ev)                     # fork.36
+    F, twist, thick = frames if frames is not None else _frames(P, it, c, NR, ev)   # fork.36
     rot0 = _num(p, 'rot0'); rot1 = _num(p, 'rot1'); rot2 = _num(p, 'rot2')
+    # (one profile all along: profAt gives q + (q - q) * ease = q + 0.0 at every t)
+    A, B, C = tubeProfs(it)
+    same = [(q[0] + 0.0, q[1] + 0.0) for q in A] if A is B and B is C and all(v - v == 0 for q in A for v in q[:2]) else None
 
     def ring(t, center, N, B, turn, size):
         r = tubeRadius(p, t) * size
@@ -841,10 +875,16 @@ def _rings(P, it, c, NR, ts):
         if ev is not None:                                         # fork.32
             s, d, _ = ev(t)
             r *= s; a += degToRad(d)
-        ca = js_cos(a); sa = js_sin(a)
-        n = N.clone().multiplyScalar(ca).addScaledVector(B, sa)
-        b = B.clone().multiplyScalar(ca).addScaledVector(N, -sa)
-        return [center.clone().addScaledVector(b, x * r).addScaledVector(n, y * r) for x, y in profAt(it, t)]
+        ca = js_cos(a); sa = js_sin(a); ms = -sa
+        # n = N * ca + B * sa, b = B * ca - N * sa; a point: center + b * (x * r) + n * (y * r)
+        Nx = N.x; Ny = N.y; Nz = N.z; Bx = B.x; By = B.y; Bz = B.z; cx = center.x; cy = center.y; cz = center.z
+        nx = Nx * ca + Bx * sa; ny = Ny * ca + By * sa; nz = Nz * ca + Bz * sa
+        bx = Bx * ca + Nx * ms; by = By * ca + Ny * ms; bz = Bz * ca + Nz * ms
+        out = []
+        for x, y in same or profAt(it, t):
+            x = x * r; y = y * r
+            out.append(Vec3(cx + bx * x + nx * y, cy + by * x + ny * y, cz + bz * x + nz * y))
+        return out
 
     last = len(F) - 1
     if ts is None:
@@ -1386,16 +1426,20 @@ def bendSections(cl, fr, ratio=BEND_SEC_RATIO, cap=SEC_CAP, angles=BEND_SEC_ANGL
     than `angles[0]` or when no candidate fits."""
     if len(cl) < 2 or len(fr) < 2 or not angles:
         return list(fr)
-    from .rows import _turn                                         # fork.40: avoid acos amplification on near-parallel tangents
+    from .rows import turns                                         # fork.40: avoid acos amplification on near-parallel tangents
     n = len(cl); A = [0.0] * n
-    for i in range(1, n - 1):
-        u = cl[i].clone().sub(cl[i - 1]); v = cl[i + 1].clone().sub(cl[i])
-        A[i] = A[i - 1] + (_turn(u, v) * 180 / math.pi if u.lengthSq() > 1e-20 and v.lengthSq() > 1e-20 else 0.0)   # fork.40:
+    for i, a in enumerate(turns(cl), 1):
+        A[i] = A[i - 1] + (a * 180 / math.pi if a is not None else 0.0)   # fork.40:
     A[n - 1] = A[n - 2]
 
+    n1 = n - 1; n2 = n - 2
+
     def Aa(f):
-        x = clamp(f, 0, 1) * (n - 1); i = min(math.floor(x), n - 2)
-        return A[i] + (A[i + 1] - A[i]) * (x - i)
+        x = (0 if f <= 0 else 1 if f >= 1 else f) * n1; i = int(x)   # (clamp(f, 0, 1); x >= 0: int is its floor)
+        if i > n2:
+            i = n2
+        a = A[i]
+        return a + (A[i + 1] - a) * (x - i)
 
     turn = [Aa(b) - Aa(a) for a, b in zip(fr, fr[1:])]
     if bLe(max(turn), angles[0], angles[0]):
@@ -1832,9 +1876,9 @@ def _runPlan(P, it, c, conv, use_deg):
     """fork.40: run _convertTube + settle + buildRowTables in a normalised temporary project Q."""
     import copy
     from .guides import discRings, guideExcludes, guideOn
-    from .rows import buildRowTables
+    from .rows import RowBuild, buildRowTables
     from .scene import settle
-    memo = {}
+    memo = share_samples({}, [c])
     for v in (c.ribF, c.ribRings, c.ribX, c.rib_geom, c.rib_key):
         if v is not None:
             memo[id(v)] = None
@@ -1853,7 +1897,7 @@ def _runPlan(P, it, c, conv, use_deg):
     for gd in P.guides():
         if gd.kind != 'disc' or not guideOn(P, gd) or guideExcludes(P, gd, c):
             continue
-        rs = [copy.deepcopy(r, memo) for r in discRings(P, gd)]
+        rs = [copy.deepcopy(r, share_samples(memo, [r])) for r in discRings(P, gd)]
         d = copy.deepcopy(gd, memo); d.parent = None
         d.p = {k: v for k, v in gd.p.items() if k not in ('excl', 'exclMode')}
         d.hits = []; d.hitPts = None; d.dirty = True
@@ -1886,7 +1930,8 @@ def _runPlan(P, it, c, conv, use_deg):
     if not made:
         return None, None, None, None, None
     settle(Q)
-    ctx = buildRowTables(Q)
+    ctx = RowBuild(Q); ctx.SEEDS = 'keep'
+    ctx = buildRowTables(Q, ctx=ctx)
     if ctx.STALE_CURVES:                                        # fork.40: an old Tip item was painted into a mask (tipConvert):
         from .scene import spread_changed                       # build its locks again, as live.row_tables does
         ctx = buildRowTables(Q, changed=sorted(spread_changed(Q, sorted(ctx.STALE_CURVES))), ctx=ctx)
@@ -1950,12 +1995,12 @@ def tubePlan(P, it) -> TubePlan | None:
 def _tubeRowsOff(P, it):
     """fork.39 tubeRows path (used verbatim when Bend Angle is 0)."""
     import copy
-    from .rows import buildRowTables
+    from .rows import RowBuild, buildRowTables
     from .scene import settle
     c = P.items.get(it.src); conv = tubeConv(P, it)
     if c is None or conv is None or len(c.samples) < 2:
         return None
-    memo = {}
+    memo = share_samples({}, [c])
     for v in (c.ribF, c.ribRings, c.ribX, c.rib_geom, c.rib_key):   # (a flat lock's derived state is not copied: the copy's frame makes its own)
         if v is not None:
             memo[id(v)] = None
@@ -1974,7 +2019,8 @@ def _tubeRowsOff(P, it):
     if not made:
         return None
     settle(Q)
-    ctx = buildRowTables(Q)
+    ctx = RowBuild(Q); ctx.SEEDS = 'keep'
+    ctx = buildRowTables(Q, ctx=ctx)
     T = [ctx.T.get(e.id) for e in made] if ctx.T is not None else []
     if not T or any(r is None or not r.rows for r in T) or len({len(r.rows) for r in T}) != 1:
         return None
@@ -2058,7 +2104,7 @@ def _pickOptional(M, pool, room):
     return sorted((*M, *picked))
 
 
-def _bendFr(P, it, c, anc, fr6, ex, ev, moved, cl, nr):
+def _bendFr(P, it, c, anc, fr6, ex, ev, moved, cl, nr, frames=None):
     """fork.40: section arc shares for a Bend Angle conversion — required anchors and knots first, then optional
     Extras, Tilt and Bend sections inside SEC_CAP."""
     tol = BEND_EPS
@@ -2082,7 +2128,7 @@ def _bendFr(P, it, c, anc, fr6, ex, ev, moved, cl, nr):
         near = [u for u in M if abs(t - u) < tol]
         if near:
             # A fold can put different frames at almost equal shares. Compare at Convert's resolution.
-            rt, *others = ringsAt(P, it, c, [t, *near], nr)
+            rt, *others = ringsAt(P, it, c, [t, *near], nr, frames)
             if any(bLe(max(p.distanceTo(q) for p, q in zip(rt, ru)), 0, scale) for ru in others):
                 return
         M.append(t)
@@ -2231,13 +2277,13 @@ def _convertTube(P, it, bend=None, want_info=False, use=None, keep_src=False):
         ev = TA.evaluator(c, it.p)                                     # fork.32
         moved = SUB.moved(it.p)                                        # fork.36: keep each edited stretch and its half steps
         nrB = bendRingCount(P, it, c)
-        F = _frames(P, it, c, nrB, ev)[0]
+        frames = _frames(P, it, c, nrB, ev); F = frames[0]
         cl = [f.p for f in F]
-        fr = _bendFr(P, it, c, anc, fr, ex, ev, moved, cl, nrB)
+        fr = _bendFr(P, it, c, anc, fr, ex, ev, moved, cl, nrB, frames)
         if len(fr) < 2:
             return None, 'The source curve needs two distinct sections', None
         exact = True
-        rings = ringsAt(P, it, c, fr, nrB)
+        rings = ringsAt(P, it, c, fr, nrB, frames)
         NR = len(rings)
         nr_used = len(F)
     else:

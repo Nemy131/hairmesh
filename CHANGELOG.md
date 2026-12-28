@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0+fork.46 (unofficial fork, github.com/Nemy131/hairmesh)
+
+These changes build on fork.45 and were checked only in Blender 5.3.0.
+
+- **Faster first build and first Convert.** With many strands that have a **Bend Angle**, opening or building a project and
+  the first **Convert** take less than half the time, and **Convert** takes over the rows the preview already made. The
+  locks and meshes are the same to the last digit. A project without such strands gains little (the Wolfcut example: about 15 %).
+- **Clearer waiting and messages.** After the locks, the status bar and the cursor also count the surfaces of the
+  modifiers, and an import shows the wait cursor from the start. **Align Anchors** and **Align Anchors to Curve** say
+  why they changed nothing. More fields have tooltips.
+- The project's data is the same as in fork.45.
+
 ## 1.2.0+fork.45 (unofficial fork, github.com/Nemy131/hairmesh)
 
 These changes build on fork.44 and were checked only in Blender 5.3.0.

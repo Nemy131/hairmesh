@@ -616,13 +616,13 @@ def remember(root, P, ms):
     sigs = signatures(root, P)
     recent = _recent.setdefault(root.name, {})
     made = st.get('baked') or {}
-    fps = st.setdefault('mesh_fp', {})
+    fps = st.setdefault('mesh_fp', {}); memo = {}
     for m in ms:
         made.pop(m.token, None)                                     # (a build gave it: what was baked, or came in a file, has its signature from now on)
         (st.get('baked_fp') or {}).pop(m.token, None)
-        sig = CONV.meshSignature(P, m, rev)
+        sig = CONV.meshSignature(P, m, rev, memo)
         sigs[m.token] = sig
-        fps[m.token] = _content_signature(st, P, m)
+        fps[m.token] = _content_signature(st, P, m, memo)
         if sig is not None and m.data is not None:
             k = _recent_key(m, sig)
             recent.pop(k, None)
@@ -669,13 +669,13 @@ def baked(root, P):
             st.setdefault('baked_fp', {})[tok] = _content_signature(st, P, m) if m is not None else None
 
 
-def _content_signature(st, P, m):
+def _content_signature(st, P, m, memo=None):
     """lot 1.1e (issue #4): the signature of mesh m with each wall's grid named by what it was computed from (live.py's
     grid_fp: the fingerprint of its lock's tables and the wall itself) instead of its revision. The revisions are
     counters of this session: Ctrl+Z then Ctrl+Shift+Z computes the grids of the walls in between again, equal, under
     new numbers, and the signature by revision no longer matches although nothing of the walls changed. None when a
     wall's grid has no fingerprint (its lock built without the history): unknown"""
-    return CONV.meshSignature(P, m, st.get('grid_fp') or {})
+    return CONV.meshSignature(P, m, st.get('grid_fp') or {}, memo)
 
 
 def _walls_changed(st, P, m, then, then_fp):
@@ -786,6 +786,10 @@ def reuser(root, P):
     stats = {'reused': 0, 'built': 0}
 
     def reuse(new):
+        recent = _recent.get(root.name, {})
+        if not by_group.get(new.parent) and not any(k[0] == new.parent for k in recent):
+            stats['built'] += 1
+            return None                                             # (no mesh of this group to compare with: the signature would say nothing)
         rev = session.state(root, P).get('grid_rev') or {}
         sigs = signatures(root, P)
         sig = CONV.meshSignature(P, new, rev)
@@ -795,7 +799,7 @@ def reuser(root, P):
                     and sigs.get(old.token) == sig):
                 stats['reused'] += 1
                 return old.data, old.symBaked, old.token, old.srcOrder
-        got = _recent.get(root.name, {}).get(_recent_key(new, sig)) if sig is not None else None
+        got = recent.get(_recent_key(new, sig)) if sig is not None else None
         if got is not None:
             stats['reused'] += 1
             return got
