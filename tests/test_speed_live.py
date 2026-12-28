@@ -128,20 +128,27 @@ def test_estimate():
         got = live._rebuild_plan(P, ctx, None, None); check('the preview off: the locks alone', near(got, (1, 0, curve)), got)
         got = live._rebuild_plan(P, ctx, [wall], prev); check('a curve of a wall: its lock alone', near(got, (1, 0, 0.01)), got)
         was_r1 = bent[1].p['r1']; bent[1].p['r1'] = 0.31
-        got = live._rebuild_plan(P, ctx, (), prev); check('a setting of a modifier: no lock, its surface', near(got, (0, 1, 0.5)), got)
+        got = live._rebuild_plan(P, ctx, [wall], prev); check('and a setting of a modifier: its surface too', near(got, (1, 1, 0.51)), got)
+        live.WARN_AT = 0.02
+        got = live._rebuild_plan(P, ctx, [wall], prev); check('a short row build: the surfaces are looked at later', near(got, (0, 0, 0.01)), got)
+        live.WARN_AT = 0.0; due = live._tubes_due(P, prev)[0]
+        check('that surface alone', due == [bent[1]] and live._tubes_time(P, due) == 0.5, due)
         bent[1].p['r1'] = was_r1; bent[1].visible = False
-        got = live._rebuild_plan(P, ctx, (), prev); check('its eye alone: nothing to say', near(got, (0, 0, 0.0)), got)
+        check('its eye alone: no surface', live._tubes_due(P, prev)[0] == [])
         bent[1].visible = True
         words = [live._rebuild_words(*x) for x in ((1, 0), (3, 1), (0, 12))]
         check('the words', words == ['1 lock', '3 locks and the surface of 1 modifier', 'the surface of 12 modifiers'], words)
         # what an operator's update() really makes again is what was announced
-        plans = []; announce = live._announce
-        live._announce = lambda root, P, ctx, changed: plans.append(live._rebuild_plan(P, ctx, changed, m('blender.session').state(root, P).get('tube_prev') or {})[:2])
+        plans = []; names = '_tell', '_may_say', '_say', '_draw_now', '_tube_reads'; old = {k: getattr(live, k) for k in names}; reads = []
+        live._tell = lambda root, n, mods, sec: (plans.append((n, mods)), old['_tell'](root, n, mods, sec))
+        live._may_say = lambda root: root.name in live._ui and root.name not in live._said   # (as with a window)
+        live._say = lambda *a, **k: None; live._draw_now = lambda rec: None
+        live._tube_reads = lambda P, t: (reads.append(t.id), old['_tube_reads'](P, t))[1]
         try:
             def edit(name, want, change):
                 root, P = state(); ids = change(P); plans.clear(); made.clear(); H.commit(root, P, ids)
                 did = [i for i in made if P.items[i].p.get('bend')]
-                check(f'{name}: announced as made', plans and plans[0] == want and len(did) == want[1], (plans, did))
+                check(f'{name}: announced as made', plans == [want] and len(did) == want[1], (plans, did))
             def turn(P):
                 t = next(t for t in P.tubes() if t.p.get('bend')); t.p['r1'] = 0.2; t.dirty = True
                 return []
@@ -160,10 +167,37 @@ def test_estimate():
             edit('the loop step of the project', (0, 3), project)
             root, P = state(); live.invalidate_rows(root); plans.clear(); made.clear(); live.update(bpy.context, root)
             did = [i for i in made if state()[1].items[i].p.get('bend')]
-            check('Rebuild: the surfaces are kept', plans and plans[0] == (1, 0) and not did, (plans, did))
-            plans.clear(); live.update(bpy.context, root); check('nothing changed: looked at once', plans == [(0, 0)], plans)
+            check('Rebuild: the surfaces are kept', plans == [(1, 0)] and not did, (plans, did))
+            plans.clear(); reads.clear(); live.update(bpy.context, root)
+            check('nothing changed: nothing said, each modifier read once', not plans and sorted(reads) == sorted(t.id for t in P.tubes()), (plans, reads))
+            # a surface that cannot be made is tried once, and announced once
+            TB = m('core.tube'); build = TB.rebuildTube; bad = next(t.id for t in P.tubes() if t.p.get('bend'))
+            def broken(P, t, *a, **k):
+                if t.id == bad:
+                    raise ValueError('test')
+                return build(P, t, *a, **k)
+            TB.rebuildTube = broken
+            try:
+                P.items[bad].p['r1'] = 0.17; plans.clear(); live.update(bpy.context, root); first = list(plans)
+                plans.clear(); live.update(bpy.context, root); check('a surface that failed: said once', first == [(0, 1)] and not plans, (first, plans))
+            finally:
+                TB.rebuildTube = build
+            P.items[bad].p['r1'] = 0.18; live.update(bpy.context, root)
+            # a row build that fails leaves no operator behind in the tables
+            row = live.RW.buildRowTables; seen = []
+            def fails(P, changed=None, ctx=None):
+                seen.append((ctx, ctx.PROGRESS is not None)); raise ValueError('test')
+            live.RW.buildRowTables = fails
+            try:
+                P.items[wall].anchors[1].pos.x += 0.01; P.items[wall].dirty = True; live.touch(root, [wall]); live.update(bpy.context, root)
+            finally:
+                live.RW.buildRowTables = row
+            check('a failed row build: the callback is dropped', seen and seen[0][1] and seen[0][0].PROGRESS is None, seen)
+            check('nothing is left of the announcements', not live._ui and not live._said)
+            live.invalidate_rows(root); live.update(bpy.context, root)
         finally:
-            live._announce = announce
+            for k, f in old.items():
+                setattr(live, k, f)
     finally:
         live._cost.update(was[1]); live.WARN_AT = was[2]
     same('after the estimates')
